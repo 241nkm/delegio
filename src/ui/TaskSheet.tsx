@@ -1,0 +1,235 @@
+// Карточка дела: срок, исполнитель, критерий «готово, когда», подзадачи, материал ассистента и история.
+// Если по делу нужно решение владельца (приёмка, перенос, вопрос, черновик сообщения), оно стоит первым.
+
+import { useEffect, useRef, useState } from 'react'
+import { detectPlan, planTitle } from '../ai/plans'
+import { candidates, roleOfText } from '../ai/roles'
+import { isOverdue } from '../core/metrics'
+import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
+import { channelName, useStore } from '../store'
+import type { Prepared, Task } from '../types'
+import { Check, OwnerLabel, Sheet, useNow, type OwnerOption } from './kit'
+
+function preparedText(p: Prepared): string {
+  if (p.kind === 'text') return p.text ?? ''
+  if (p.kind === 'list') return (p.items ?? []).map((x, i) => `${i + 1}. ${x}`).join('\n')
+  return (p.links ?? []).map((l) => `${l.label}: ${l.url}`).join('\n')
+}
+
+function PreparedBlock({ p, mine }: { p: Prepared; mine: boolean }) {
+  const say = useStore((s) => s.say)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(preparedText(p))
+      say('Скопировал')
+    } catch {
+      say('Не получилось скопировать: выделите текст вручную')
+    }
+  }
+  return (
+    <div className="prep">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <b>{mine ? 'Подготовил ассистент' : 'Заготовка ассистента'}: {p.title}</b>
+        {p.kind !== 'links' && <button className="btn line" onClick={copy}>Скопировать</button>}
+      </div>
+      {p.kind === 'text' && <pre>{p.text}</pre>}
+      {p.kind === 'list' && <ol>{(p.items ?? []).map((x) => <li key={x}>{x}</li>)}</ol>}
+      {p.kind === 'links' && (p.links ?? []).map((l) => <a className="go" key={l.url} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}
+      {p.note && <div className="tiny muted">{p.note}</div>}
+    </div>
+  )
+}
+
+export function TaskSheet({ task: t }: { task: Task }) {
+  const now = useNow()
+  const people = useStore((s) => s.people)
+  const tasks = useStore((s) => s.tasks)
+  const goal = useStore((s) => s.goals.find((g) => g.id === t.goalId))
+  const a = useStore.getState
+  const person = people.find((p) => p.id === t.assigneeId)
+  const [note, setNote] = useState('')
+  const [answer, setAnswer] = useState('')
+  const [draft, setDraft] = useState(t.decision?.kind === 'draft' ? t.decision.draft : '')
+  const [item, setItem] = useState('')
+  const [reply, setReply] = useState('')
+  const [allHistory, setAllHistory] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { setDraft(t.decision?.kind === 'draft' ? t.decision.draft : '') }, [t.id, t.decision])
+  useEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = el.scrollHeight + 'px'
+  }, [t.title])
+
+  const done = t.status === 'done'
+  const ai = t.by === 'assistant'
+  const cands = candidates(roleOfText(t.title), { people, tasks, spaceId: t.spaceId, now }, t.title)
+  const best = !t.assigneeId && !ai && !done ? cands[0] : undefined
+  const options: OwnerOption[] = [
+    { id: 'me', label: 'Вы', hint: 'Дело в вашем плане', on: !t.assigneeId },
+    ...cands.map((c) => ({ id: c.person.id, label: c.person.name, hint: c.why, on: t.assigneeId === c.person.id })),
+    ...people.filter((p) => !cands.some((c) => c.person.id === p.id)).map((p) => ({ id: p.id, label: p.name, hint: p.role || undefined, on: t.assigneeId === p.id })),
+  ]
+  const groups: Record<number, string> = {}
+  if (cands.length) groups[1] = 'Подходят по профилю'
+  if (people.length > cands.length) groups[1 + cands.length] = cands.length ? 'Остальные' : 'Люди'
+  const d = t.decision
+  const history = allHistory ? t.history : t.history.slice(-3)
+  const plan = !t.goalId && !done && !ai ? detectPlan(t.title) : null
+  const setDue = (date: string, time: string) => a().updateTask(t.id, fromDateTimeInput(date, time))
+
+  return (
+    <Sheet title={ai ? 'Сделал ассистент' : person ? `Поручение · ${person.name}` : 'Дело'} onClose={() => a().openTask(null)}>
+      <div>
+        <textarea ref={titleRef} className={`title-inp ${done && !ai ? 'strike' : ''}`} rows={1} value={t.title} onChange={(e) => a().updateTask(t.id, { title: e.target.value.replace(/\n/g, ' ') })} aria-label="Название дела" />
+        <div className="small muted">
+          {goal ? <>Проект: <button className="link" style={{ padding: 0, fontWeight: 500 }} onClick={() => a().openGoal(goal.id)}>{goal.title}</button>{t.phase ? ` · этап «${t.phase}»` : ''}</> : null}
+          {!goal && (done ? 'Готово' : isOverdue(t, now) ? <span className="bad">Срок прошёл</span> : t.due ? `Срок: ${fmtDue(t.due, t.hasTime, now)}` : 'Без срока')}
+        </div>
+      </div>
+
+      {d && !done && (
+        <div className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <b>{d.kind === 'draft' ? `Сообщение для: ${person?.name ?? 'исполнителя'}${person ? `, ${channelName(person.channel)}` : ''}` : d.text}</b>
+          {d.kind === 'accept' && (
+            <>
+              {d.note && <div className="small" style={{ color: 'var(--text2)' }}>{d.note}</div>}
+              <textarea className="inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Если нужно доработать, напишите что именно" aria-label="Замечание" />
+              <div className="row">
+                <button className="btn dark" onClick={() => a().decide(t.id, true)}>Принять</button>
+                <button className="btn line" onClick={() => a().decide(t.id, false, note)}>Вернуть на доработку</button>
+              </div>
+            </>
+          )}
+          {d.kind === 'reschedule' && (
+            <div className="row">
+              <button className="btn dark" onClick={() => a().decide(t.id, true)}>Согласиться: {fmtDue(d.due, d.hasTime, now)}</button>
+              <button className="btn line" onClick={() => a().decide(t.id, false)}>Отказать</button>
+            </div>
+          )}
+          {d.kind === 'question' && (
+            <form className="row" onSubmit={(e) => { e.preventDefault(); a().answer(t.id, answer); setAnswer('') }}>
+              <input className="inp grow" style={{ flex: '1 1 200px' }} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Ваш ответ" aria-label="Ваш ответ" />
+              <button className="btn dark" type="submit" disabled={!answer.trim()}>Ответить</button>
+              <button className="btn line" type="button" onClick={() => a().decide(t.id, true)}>Вопрос снят</button>
+            </form>
+          )}
+          {d.kind === 'draft' && (
+            <>
+              <textarea className="inp" style={{ minHeight: 120 }} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Текст сообщения" />
+              <div className="row">
+                <button className="btn dark" onClick={() => a().sendDraft(t.id, draft)}>Отправить</button>
+                <button className="btn line" onClick={() => a().dropDraft(t.id)}>Скажу сам</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {t.prepared && <PreparedBlock p={t.prepared} mine={ai} />}
+
+      {!ai && (
+        <>
+          <div className="two">
+            <div className="field">
+              <label htmlFor="t-date">Срок</label>
+              <input id="t-date" className="inp" type="date" value={toDateInput(t.due)} onChange={(e) => setDue(e.target.value, toTimeInput(t.due, t.hasTime))} />
+            </div>
+            <div className="field">
+              <label htmlFor="t-time">Время, если важно</label>
+              <input id="t-time" className="inp" type="time" value={toTimeInput(t.due, t.hasTime)} disabled={!t.due} onChange={(e) => setDue(toDateInput(t.due), e.target.value)} />
+            </div>
+          </div>
+          <div className="field">
+            <span className="label">Кто делает</span>
+            <div className="row">
+              <OwnerLabel kind={person ? 'them' : 'me'} text={person ? `→ ${firstName(person.name)}` : 'Вы'} options={done ? undefined : options} groups={groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} />
+              {person && !done && <button className="btn line" onClick={() => a().remind(t.id)}>Напомнить</button>}
+            </div>
+            {best && (
+              <div className="note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ flex: '1 1 220px' }}>Можно поручить: <b>{best.person.name}</b>. {best.why[0].toUpperCase() + best.why.slice(1)}.</span>
+                <button className="btn line" onClick={() => a().setAssignee(t.id, best.person.id)}>Поручить</button>
+              </div>
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="t-crit">Готово, когда</label>
+            <textarea id="t-crit" className="inp" style={{ minHeight: 56 }} value={t.criterion ?? ''} onChange={(e) => a().updateTask(t.id, { criterion: e.target.value || undefined })} placeholder="По этому признаку я сверю результат: «КП ушло клиенту, вы в копии»" />
+          </div>
+        </>
+      )}
+
+      {(t.checklist?.length || (!ai && !done)) && (
+        <div className="field">
+          <span className="label">Шаги внутри{t.checklist?.length ? ` · ${t.checklist.filter((c) => c.done).length} из ${t.checklist.length}` : ''}</span>
+          {t.checklist?.map((c) => (
+            <div className="listrow" key={c.id} style={{ alignItems: 'center' }}>
+              <Check on={c.done} onClick={() => a().toggleCheck(t.id, c.id)} label={c.text} />
+              <span className={`t ${c.done ? 'strike' : ''}`}>{c.text}</span>
+              <button className="x" onClick={() => a().removeCheck(t.id, c.id)} aria-label={`Удалить шаг: ${c.text}`}>×</button>
+            </div>
+          ))}
+          {!done && (
+            <form className="row" onSubmit={(e) => { e.preventDefault(); a().addCheck(t.id, item); setItem('') }}>
+              <input className="inp grow" style={{ flex: '1 1 180px' }} value={item} onChange={(e) => setItem(e.target.value)} placeholder="Добавить шаг" aria-label="Новый шаг" />
+              <button className="btn line" type="submit" disabled={!item.trim()}>Добавить</button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {!ai && (
+        <div className="field">
+          <label htmlFor="t-notes">Заметка</label>
+          <textarea id="t-notes" className="inp" style={{ minHeight: 56 }} value={t.notes ?? ''} onChange={(e) => a().updateTask(t.id, { notes: e.target.value || undefined })} placeholder="Контекст, ссылки, детали" />
+        </div>
+      )}
+
+      {person && !done && (
+        <div className="field">
+          <span className="label">Ответ человека</span>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (reply.trim()) { a().incoming(person.id, reply, t.id); setReply('') } }}>
+            <input className="inp grow" style={{ flex: '1 1 180px' }} value={reply} onChange={(e) => setReply(e.target.value)} placeholder={`Что ответил ${firstName(person.name)}: «готово», «можно до пятницы?»`} aria-label="Ответ человека" />
+            <button className="btn line" type="submit" disabled={!reply.trim()}>Записать</button>
+          </form>
+          <span className="tiny muted">Мессенджеры ко мне ещё не подключены, поэтому ответ записываете вы. Я разберу его сам: «готово» вынесу на приёмку, просьбу о переносе на ваше решение.</span>
+        </div>
+      )}
+
+      {plan && (
+        <div className="note ai" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ flex: '1 1 220px' }}>Похоже, это больше, чем одно дело. Могу разложить на этапы и взять часть на себя.</span>
+          <button className="btn accent" onClick={() => a().startFlow({ raw: t.title, title: plan.title, archetype: plan.archetype, fit: plan.fit, spaceId: t.spaceId, fromTaskId: t.id })}>Разложить</button>
+        </div>
+      )}
+
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="row">
+          {!ai && <button className="btn dark" onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done'); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : 'Готово'}</button>}
+          {!plan && !t.goalId && !done && !ai && (
+            <button className="btn line" onClick={() => a().startFlow({ raw: t.title, title: planTitle(t.title) || t.title, archetype: 'generic', fit: 'generic', spaceId: t.spaceId, fromTaskId: t.id })}>Разложить на шаги</button>
+          )}
+        </span>
+        {confirm ? (
+          <span className="row"><button className="btn danger" onClick={() => a().deleteTask(t.id)}>Удалить</button><button className="btn line" onClick={() => setConfirm(false)}>Отмена</button></span>
+        ) : (
+          <button className="link muted" onClick={() => setConfirm(true)}>Удалить</button>
+        )}
+      </div>
+
+      <div className="field">
+        <span className="label">История</span>
+        {history.map((h, i) => (
+          <div className="listrow" key={i} style={{ fontSize: 14 }}>
+            <span className="muted num" style={{ flex: '0 0 auto', width: 124, whiteSpace: 'nowrap' }}>{fmtDue(h.at, true, now)}</span>
+            <span className="t">{h.text}</span>
+          </div>
+        ))}
+        {t.history.length > 3 && <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setAllHistory((v) => !v)}>{allHistory ? 'Свернуть' : `Вся история · ${t.history.length}`}</button>}
+      </div>
+    </Sheet>
+  )
+}

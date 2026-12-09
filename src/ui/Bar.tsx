@@ -1,0 +1,193 @@
+// Строка ассистента: единственный вход. Текстом или голосом человек говорит цель, дело, расход,
+// срок или рассказывает о человеке. Ассистент показывает, как понял фразу, и сразу действует.
+
+import { ArrowUp, Mic } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { parsePhrase, type ParseResult } from '../ai/parser'
+import { archetypeById, planTitle } from '../ai/plans'
+import { firstName, fmtDate, fmtDue, fmtMoney } from '../lib/format'
+import { useStore, type State } from '../store'
+
+interface Recognition {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
+  onerror: ((e: { error: string }) => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+}
+
+function recognition(): Recognition | null {
+  const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
+  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
+  return Ctor ? new Ctor() : null
+}
+
+const INTROS = ['Лейла — моя сестра, живёт в Москве, работает риелтором', 'Рустам — мой брат, живёт в Казани, работает инженером', 'Марина — моя подруга, работает бухгалтером']
+
+/** Как ассистент понял фразу: показываем до отправки, чтобы не было сюрпризов. */
+function describe(r: ParseResult, s: State): { kind: string; text: string } {
+  const name = (id?: string) => s.people.find((p) => p.id === id)?.name ?? ''
+  switch (r.kind) {
+    case 'plan':
+      return { kind: 'План', text: r.fit === 'exact' ? `${archetypeById(r.archetype).label.toLowerCase()}: задам вопросы и соберу карту` : 'задам вопросы и соберу карту' }
+    case 'task': {
+      const parts = [r.assigneeId ? `поручу: ${name(r.assigneeId)}` : 'вам', r.due ? fmtDue(r.due.toISOString(), r.hasTime) : 'без срока']
+      if (r.recur) parts.push('с повтором')
+      return { kind: r.assigneeId ? 'Поручение' : 'Дело', text: parts.join(' · ') }
+    }
+    case 'expense':
+    case 'income':
+      return { kind: r.kind === 'expense' ? 'Расход' : 'Доход', text: `${fmtMoney(r.amount, s.settings.currency)} · ${r.category.toLowerCase()}` }
+    case 'memo':
+      return { kind: 'Запомню срок', text: `${r.memo.title}, до ${fmtDate(r.memo.until.toISOString())}` }
+    case 'person':
+      return { kind: 'Новый человек', text: `${r.draft.name}, ${r.draft.role}` }
+    case 'event':
+      return { kind: 'В календарь', text: fmtDue(r.start.toISOString(), true) }
+    case 'fact':
+      return { kind: 'Запомню о человеке', text: name(r.personId) }
+    case 'promise':
+      return { kind: 'Обещание', text: name(r.personId) }
+  }
+}
+
+export function Bar() {
+  const tab = useStore((s) => s.ui.tab)
+  const more = useStore((s) => s.ui.more)
+  const prefill = useStore((s) => s.ui.prefill)
+  const someone = useStore((s) => s.people[0]?.name)
+  // Пример знакомства берём с именем, которого в «Людях» ещё нет, чтобы он не задел знакомого человека
+  const introExample = useStore((s) => INTROS.find((x) => !s.people.some((p) => firstName(p.name) === x.split(' ')[0])) ?? INTROS[0])
+  const [text, setText] = useState('')
+  const [listening, setListening] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const rec = useRef<Recognition | null>(null)
+
+  const parse = (raw: string) => {
+    const s = useStore.getState()
+    return parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
+  }
+  const heard = useMemo(() => {
+    const raw = text.trim()
+    if (raw.length < 3) return null
+    const r = parse(raw)
+    return { r, ...describe(r, useStore.getState()) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text])
+
+  const submit = (value = text) => {
+    const raw = value.trim()
+    if (!raw) return
+    const s = useStore.getState()
+    s.apply(parse(raw), raw)
+    setText('')
+  }
+
+  useEffect(() => {
+    if (prefill === null) return
+    setText(prefill)
+    useStore.getState().prefill(null)
+    input.current?.focus()
+  }, [prefill])
+
+  useEffect(() => {
+    // «/» ставит курсор в строку ассистента из любого места
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return
+      e.preventDefault()
+      input.current?.focus()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  const mic = () => {
+    if (listening) { rec.current?.stop(); return }
+    const r = recognition()
+    if (!r) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
+    rec.current = r
+    r.lang = 'ru-RU'
+    r.interimResults = true
+    r.continuous = false
+    let final = ''
+    r.onresult = (e) => {
+      let all = ''
+      for (let i = 0; i < e.results.length; i++) {
+        all += e.results[i][0].transcript
+        if (e.results[i].isFinal) final = all
+      }
+      setText(all)
+    }
+    r.onerror = (e) => {
+      setListening(false)
+      useStore.getState().say(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Нет доступа к микрофону. Разрешите его в браузере или наберите текстом' : 'Не расслышал. Повторите или наберите текстом')
+    }
+    r.onend = () => {
+      setListening(false)
+      // Сказанное сразу идёт в работу: большая цель откроет вопросы, простое дело запишется
+      if (final.trim()) submit(final)
+    }
+    setText('')
+    setListening(true)
+    try { r.start() } catch { setListening(false) }
+  }
+
+  const examples = more === 'money' ? ['Потратил 2500 на продукты', 'Получил 150 000 зарплата']
+    : more === 'calendar' ? ['Встреча с банком завтра в 15:00', 'Созвон с командой в пятницу в 11:00']
+    : tab === 'people' && !more ? [introExample, ...(someone ? [`Запомни, что ${firstName(someone)} в отпуске до 20-го`] : [])]
+    : tab === 'memory' && !more ? ['Оформил ОСАГО на машину', 'Загранпаспорт действует до 12 мая 2031', 'Гарантия на ноутбук до марта 2027']
+    : ['Организовать производство эндоскопов в Москве', 'Хочу испечь торт', 'Купить билет в Стамбул на пятницу']
+
+  const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && heard.r.title.split(' ').length >= 3
+
+  return (
+    <section className="bar-wrap" aria-label="Ассистент">
+      <div className="bar">
+        <div className="line">
+          <label htmlFor="cmd" className="sr">Цель, дело или вопрос</label>
+          {listening ? (
+            <div className="listening" aria-live="polite">
+              <span className="waves" aria-hidden="true">{[0, 1, 2, 3, 4, 5].map((i) => <i key={i} style={{ animationDelay: `${i * 0.1}s` }} />)}</span>
+              {text || 'Слушаю…'}
+            </div>
+          ) : (
+            <input
+              id="cmd" ref={input} value={text} autoComplete="off" enterKeyHint="send"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
+              placeholder="Скажите цель или дело. Я разложу и возьму часть на себя"
+            />
+          )}
+          {text.trim() && !listening ? (
+            <button className="mic live" onClick={() => submit()} aria-label="Отправить"><ArrowUp size={22} /></button>
+          ) : (
+            <button className={`mic ${listening ? 'live' : ''}`} onClick={mic} aria-label={listening ? 'Остановить запись' : 'Сказать голосом'}><Mic size={22} strokeWidth={1.9} /></button>
+          )}
+        </div>
+        <div className="under">
+          {heard && !listening ? (
+            <>
+              <span className="heard"><b>{heard.kind}</b>{heard.text ? ` · ${heard.text}` : ''}</span>
+              {canSplit && heard.r.kind === 'task' && (
+                <button className="pill" onClick={() => {
+                  const s = useStore.getState()
+                  const raw = text.trim()
+                  s.startFlow({ raw, title: planTitle(raw) || raw, archetype: 'generic', fit: 'generic', spaceId: heard.r.kind === 'task' ? heard.r.spaceId : s.ui.spaceId })
+                  setText('')
+                }}>Разложить на шаги</button>
+              )}
+            </>
+          ) : !listening ? (
+            examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
+          ) : (
+            <span className="heard">Говорите: когда закончите, я сразу начну</span>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}

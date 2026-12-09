@@ -1,5 +1,15 @@
-export type Face = 'work' | 'home'
+// Модель данных по разделу 5.1 ТЗ: пространство, дело, человек, событие времени,
+// денежная запись, цель. Все записи принадлежат пространству.
+
+export type SpaceType = 'personal' | 'family' | 'company'
+export interface Space {
+  id: string
+  name: string
+  type: SpaceType
+}
+
 export type Channel = 'whatsapp' | 'telegram' | 'app' | 'email'
+/** Уровень самостоятельности ассистента: 0 «Спроси меня», 1 «Сделай и скажи», 2 «Делай молча». */
 export type Autonomy = 0 | 1 | 2
 export type Recur = 'daily' | 'weekdays' | 'weekly' | 'monthly' | null
 export type TaskStatus = 'todo' | 'doing' | 'review' | 'done'
@@ -9,40 +19,91 @@ export interface TaskHistory {
   text: string
 }
 
+/** Вопрос, который ассистент выносит на решение владельца. */
+export type Decision =
+  | { kind: 'accept'; text: string; note?: string }
+  | { kind: 'reschedule'; text: string; due: string; hasTime?: boolean }
+  | { kind: 'question'; text: string }
+  | { kind: 'draft'; text: string; draft: string }
+
+/** Подзадача внутри дела: пункт списка, который можно отметить. */
+export interface CheckItem {
+  id: string
+  text: string
+  done: boolean
+}
+
+/** То, что ассистент подготовил сам: текст письма, список или ссылки на готовый поиск. */
+export interface Prepared {
+  kind: 'text' | 'list' | 'links'
+  title: string
+  text?: string
+  items?: string[]
+  links?: { label: string; url: string }[]
+  /** Честная пометка о пределах: что именно сделано, а что остаётся человеку. */
+  note?: string
+}
+
 export interface Task {
   id: string
   title: string
   notes?: string
-  face: Face
+  /** Критерий результата: по нему ассистент сверяет то, что прислал исполнитель. */
+  criterion?: string
+  spaceId: string
   status: TaskStatus
-  priority: 1 | 2 | 3 // 1 — высокий
+  priority: 1 | 2 | 3 // 1 — важно
   due?: string // ISO
   hasTime?: boolean
   durationMin?: number
-  assigneeId?: string | null // null/undefined — я сам
+  assigneeId?: string // пусто — делаю сам
+  withIds?: string[] // люди, с которыми связано дело
   goalId?: string
   recur?: Recur
   createdAt: string
   doneAt?: string
   source: 'manual' | 'ai' | 'messenger' | 'inbox'
-  needsDecision?: string // текст вопроса к руководителю
-  aiDone?: boolean // выполнено ассистентом самостоятельно
-  checkNote?: string // результат проверки ИИ
-  proposedDue?: string // исполнитель просит перенести
+  decision?: Decision
   history: TaskHistory[]
+  /** Этап плана, к которому относится дело. */
+  phase?: string
+  checklist?: CheckItem[]
+  /** Когда к делу пора приступать (для дел из плана). */
+  startAt?: string
+  /** false — исполнителю ещё не сообщали: ассистент напишет, когда подойдёт срок начала. */
+  announced?: boolean
+  /** Дело взял на себя ассистент: он готовит результат, человек только принимает. */
+  by?: 'assistant'
+  prepared?: Prepared
+  /** Дела плана, которые должны закончиться раньше этого. */
+  after?: string[]
+  /** Владелец отказался раскладывать это дело на план: больше не предлагать. */
+  noPlan?: boolean
+}
+
+/** Согласие человека получать сообщения ассистента (раздел 14.5 ТЗ). */
+export interface Consent {
+  status: 'none' | 'invited' | 'yes' | 'stopped'
+  at?: string
+  via?: Channel
+  text?: string
 }
 
 export interface Person {
   id: string
   name: string
   role: string
-  face: Face
+  spaceId: string
   channel: Channel
   contact?: string
   autonomy: Autonomy
-  facts: string[] // CRM-память
+  formal: boolean // обращаться на «вы»
+  consent: Consent
+  facts: string[] // память о человеке
+  /** Чем человек может помочь: по этим словам ассистент подсказывает, кому поручить. */
+  skills: string[]
   birthday?: string // MM-DD
-  promises: string[] // что я обещал этому человеку
+  promises: string[] // что владелец обещал этому человеку
   color: string
 }
 
@@ -50,14 +111,25 @@ export interface Message {
   id: string
   personId: string
   at: string
-  from: 'me' | 'them' | 'assistant'
+  from: 'them' | 'assistant'
   text: string
   taskId?: string
+  /**
+   * sent — текст готов (для сообщений человека: получено); cancelled — отменено.
+   * queued и scheduled остались от первой версии: новые сообщения в эти состояния не попадают.
+   */
+  state: 'sent' | 'queued' | 'scheduled' | 'cancelled'
+  sendAt?: string
+  /**
+   * Мессенджеры к ассистенту ещё не подключены, поэтому сообщение отправляет сам владелец:
+   * ассистент открывает чат с готовым текстом. Здесь время, когда владелец это сделал.
+   */
+  handed?: string
 }
 
 export interface Txn {
   id: string
-  face: Face
+  spaceId: string
   type: 'expense' | 'income'
   amount: number
   category: string
@@ -67,15 +139,43 @@ export interface Txn {
 
 export interface Goal {
   id: string
-  face: Face
+  spaceId: string
   title: string
   deadline?: string
   why?: string
+  /** Этапы плана по порядку; пусто — простая цель со списком шагов. */
+  phases?: string[]
+  /** Вид плана из базы знаний ассистента (производство, поездка, выпечка…). */
+  archetype?: string
+  /** Что ассистент предположил, когда строил план. */
+  assumptions?: string[]
+  createdAt?: string
+  /** local — план собран на устройстве по базе знаний; ai — уточнён моделью. */
+  madeBy?: 'local' | 'ai'
+}
+
+/** Память о сроках: страховка, документы, обслуживание. Ассистент напоминает заранее. */
+export interface Memo {
+  id: string
+  spaceId: string
+  title: string
+  kind: string
+  /** Дата, когда срок истекает. */
+  until: string
+  /** На сколько месяцев обычно продлевается: нужно, чтобы после продления запомнить новый срок. */
+  termMonths?: number
+  /** За сколько дней начинать напоминать. */
+  leadDays: number
+  note?: string
+  createdAt: string
+  /** Дело на продление, если ассистент его уже создал. */
+  taskId?: string
+  snoozeUntil?: string
 }
 
 export interface CalEvent {
   id: string
-  face: Face
+  spaceId: string
   title: string
   start: string
   end: string
@@ -85,25 +185,64 @@ export interface CalEvent {
 export interface InboxItem {
   id: string
   at: string
-  source: 'email' | 'whatsapp' | 'telegram' | 'voice' | 'note'
+  spaceId: string
+  source: 'email' | 'whatsapp' | 'telegram' | 'app' | 'voice' | 'note'
   from: string
   text: string
   processed?: boolean
 }
 
+/** Запись журнала: что ассистент сделал сам. Действие с сообщением можно отменить, пока оно не ушло. */
+export interface AiAction {
+  id: string
+  at: string
+  spaceId: string
+  text: string
+  messageId?: string
+  undone?: boolean
+}
+
+/** Уведомление владельцу, которое не привязано к делу. */
+export interface Notice {
+  id: string
+  at: string
+  spaceId: string
+  text: string
+  personId?: string
+}
+
 export interface Settings {
   userName: string
   assistantName: string
+  /** Как ассистент представляется: именем или как «ассистент владельца». */
+  signature: 'name' | 'owner'
   currency: string
   aiAutonomy: Autonomy
   workStart: number // час
   workEnd: number
+  quietFrom: number // тихие часы: с какого часа не беспокоить
+  quietTo: number
   onboarded: boolean
+  /** Город, из которого владелец обычно выезжает: нужен для подготовки поездок. */
+  city?: string
+  /** Записи перенесены из первой версии: один раз рассказываем, что изменилось. */
+  fromV1?: boolean
 }
 
-export interface AiAction {
-  id: string
-  at: string
-  face: Face
-  text: string
+export interface Data {
+  schema: number
+  spaces: Space[]
+  tasks: Task[]
+  people: Person[]
+  messages: Message[]
+  txns: Txn[]
+  goals: Goal[]
+  events: CalEvent[]
+  inbox: InboxItem[]
+  aiLog: AiAction[]
+  notices: Notice[]
+  memos: Memo[]
+  /** Подсказки ассистента, которые владелец отложил: ключ карточки → до какого момента не показывать. */
+  hidden: Record<string, string>
+  settings: Settings
 }

@@ -1,0 +1,140 @@
+// Хранение на устройстве (local-first). Данные пользователя нельзя терять при обновлениях:
+// каждое изменение формата получает номер схемы и шаг переноса в migrate().
+
+import type { Data, Decision, Settings, Space } from '../types'
+
+export const SCHEMA = 2
+const KEY = 'delegio:v1' // имя ключа не меняется, версия формата лежит внутри записи
+
+const mem: Record<string, string> = {}
+const store = {
+  get(k: string): string | null {
+    try { return localStorage.getItem(k) } catch { return mem[k] ?? null }
+  },
+  set(k: string, v: string) {
+    try { localStorage.setItem(k, v) } catch { mem[k] = v }
+  },
+}
+
+export const DEFAULT_SPACES: Space[] = [
+  { id: 'work', name: 'Работа', type: 'company' },
+  { id: 'home', name: 'Дом', type: 'family' },
+]
+
+export const DEFAULT_SETTINGS: Settings = {
+  userName: '',
+  assistantName: '',
+  signature: 'owner',
+  currency: '₽',
+  aiAutonomy: 1,
+  workStart: 9,
+  workEnd: 19,
+  quietFrom: 21,
+  quietTo: 8,
+  onboarded: false,
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any
+
+/** Перенос данных первой версии (пара «Работа/Дом», поле face) в схему 2. */
+function v1to2(d: Any): Any {
+  const sp = (x: Any) => {
+    const { face, ...rest } = x
+    return { ...rest, spaceId: face === 'home' ? 'home' : 'work' }
+  }
+  const now = new Date().toISOString()
+  return {
+    ...d,
+    schema: 2,
+    spaces: DEFAULT_SPACES,
+    tasks: (d.tasks ?? []).map((t: Any) => {
+      const { needsDecision, proposedDue, checkNote, aiDone: _aiDone, ...rest } = sp(t)
+      let decision: Decision | undefined
+      if (needsDecision && rest.status !== 'done') {
+        if (proposedDue) decision = { kind: 'reschedule', text: needsDecision, due: proposedDue }
+        else if (rest.status === 'review') decision = { kind: 'accept', text: needsDecision, note: checkNote }
+        else decision = { kind: 'question', text: needsDecision }
+      }
+      return { ...rest, assigneeId: rest.assigneeId || undefined, decision }
+    }),
+    people: (d.people ?? []).map((p: Any) => {
+      const x = sp(p)
+      return { ...x, formal: x.spaceId !== 'home', consent: { status: 'yes', at: now, via: x.channel, text: 'Перенесено из первой версии' } }
+    }),
+    // Сообщения первой версии остаются историей: в список «К отправке» они не попадают
+    messages: (d.messages ?? []).map((m: Any) => ({ ...m, from: m.from === 'them' ? 'them' : 'assistant', state: 'sent', handed: m.from === 'them' ? undefined : 'old' })),
+    txns: (d.txns ?? []).map(sp),
+    goals: (d.goals ?? []).map(sp),
+    events: (d.events ?? []).map(sp),
+    inbox: (d.inbox ?? []).map((i: Any) => ({ ...i, spaceId: 'work' })),
+    aiLog: (d.aiLog ?? []).map(sp),
+    notices: [],
+    settings: { ...d.settings, signature: d.settings?.assistantName ? 'name' : 'owner', quietFrom: 21, quietTo: 8, fromV1: true },
+  }
+}
+
+/** Приводит сохранённые данные любой прошлой версии к текущей схеме. null — данные не читаются. */
+export function migrate(raw: unknown): Data | null {
+  if (!raw || typeof raw !== 'object') return null
+  let d = raw as Any
+  if (!Array.isArray(d.tasks) || !d.settings) return null
+  if ((d.schema ?? 1) < 2) d = v1to2(d)
+  // Подстраховка: новые поля получают значения по умолчанию, списки всегда существуют
+  const spaces: Space[] = Array.isArray(d.spaces) && d.spaces.length ? d.spaces : DEFAULT_SPACES
+  const list = (x: Any) => (Array.isArray(x) ? x : [])
+  return {
+    schema: SCHEMA,
+    spaces,
+    tasks: list(d.tasks).map((t: Any) => ({ ...t, history: list(t.history) })),
+    people: list(d.people).map((p: Any) => ({ ...p, facts: list(p.facts), promises: list(p.promises), skills: list(p.skills), formal: p.formal ?? true, consent: p.consent ?? { status: 'none' } })),
+    messages: list(d.messages).map((m: Any) => ({ ...m, state: m.state ?? 'sent' })),
+    txns: list(d.txns),
+    goals: list(d.goals),
+    events: list(d.events),
+    inbox: list(d.inbox),
+    aiLog: list(d.aiLog),
+    notices: list(d.notices),
+    memos: list(d.memos),
+    hidden: d.hidden && typeof d.hidden === 'object' ? d.hidden : {},
+    settings: { ...DEFAULT_SETTINGS, ...d.settings },
+  }
+}
+
+/** true — запись сделана более новой версией приложения: читать и перезаписывать её нельзя. */
+export let newerData = false
+
+export function loadData(): Data | null {
+  const raw = store.get(KEY)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    if (typeof parsed?.schema === 'number' && parsed.schema > SCHEMA) {
+      newerData = true
+      return null
+    }
+    const data = migrate(parsed)
+    if (data) return data
+  } catch {
+    /* запись не читается */
+  }
+  // Нечитаемую запись не стираем молча: откладываем копию, чтобы её можно было восстановить
+  store.set(KEY + ':broken', raw)
+  return null
+}
+
+export function saveData(d: Data) {
+  if (newerData) return
+  store.set(KEY, JSON.stringify(d))
+}
+
+/** Копия записей перед заменой примером: её можно вернуть в настройках. */
+export function backupData(d: Data) {
+  store.set(KEY + ':backup', JSON.stringify(d))
+}
+
+export function loadBackup(): Data | null {
+  const raw = store.get(KEY + ':backup')
+  if (!raw) return null
+  try { return migrate(JSON.parse(raw)) } catch { return null }
+}

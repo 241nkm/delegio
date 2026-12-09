@@ -1,403 +1,900 @@
+// Состояние приложения и действия. Всё, что ассистент делает с делами и людьми, проходит здесь:
+// разбор входящего → привязка к делу и человеку → решение по уровню самостоятельности →
+// действие или вопрос владельцу. Каждое действие ассистента пишется в журнал (раздел 10 ТЗ).
+
 import { create } from 'zustand'
 import { addDays } from './ai/dates'
-import { parseReply, breakdownGoal, type ParseResult } from './ai/parser'
-import { makeSeed, uid, type Data } from './seed'
-import type { Channel, Face, Message, Person, Recur, Task, TaskStatus } from './types'
+import * as say from './ai/compose'
+import { MEMO_KINDS } from './ai/life'
+import { checkResult, parseReply, type ParseResult } from './ai/parser'
+import { addMonths, type Plan } from './ai/planner'
+import { roleLabel as roleName } from './ai/roles'
+import { handoff, isPending } from './core/channels'
+import { canMessage, isOverdue, levelWith } from './core/metrics'
+import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
+import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
+import { makeEmpty, makeSeed } from './seed'
+import type { CalEvent, Channel, Data, Goal, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
 
-const KEY = 'delegio:v1'
-const SCHEMA = 1 // версия формата данных, повышается вместе с миграцией
+export type Tab = 'today' | 'projects' | 'people' | 'memory'
+export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'settings'
 
-// Хранилище с запасным вариантом в памяти (если localStorage недоступен)
-const mem: Record<string, string> = {}
-const storage = {
-  get(k: string) {
-    try { return localStorage.getItem(k) } catch { return mem[k] ?? null }
-  },
-  set(k: string, v: string) {
-    try { localStorage.setItem(k, v) } catch { mem[k] = v }
-  },
+/** Цель, которую ассистент сейчас раскладывает на план. */
+export interface FlowSeed {
+  raw: string
+  title: string
+  archetype: string
+  fit: 'exact' | 'generic'
+  spaceId: string
+  /** Дело, из которого вырос план: после запуска оно заменяется проектом. */
+  fromTaskId?: string
 }
 
-function load(): Data {
-  const raw = storage.get(KEY)
-  if (raw) {
-    try { return JSON.parse(raw) as Data } catch { /* повреждённые данные — берём демо */ }
-  }
-  return makeSeed()
+export interface Toast {
+  text: string
+  action?: { label: string; run: () => void }
 }
 
 export interface UI {
-  face: Face
-  view: string
+  /** Пространство по умолчанию для новых записей. */
+  spaceId: string
+  tab: Tab
+  goalId: string | null
   personId: string | null
+  /** Человек, раскрытый в списке «Люди». */
+  focusPersonId: string | null
   taskId: string | null
-  toast: string | null
+  memoId: string | null
+  more: MoreView | null
+  flow: FlowSeed | null
+  toast: Toast | null
+  /** Текст, который нужно подставить в строку ассистента. */
+  prefill: string | null
 }
 
+const closed = { goalId: null, personId: null, taskId: null, memoId: null, more: null, flow: null } as const
+
 interface Actions {
-  setFace(f: Face): void
-  go(view: string): void
+  setTab(tab: Tab): void
+  openGoal(id: string | null): void
   openPerson(id: string | null): void
+  focusPerson(id: string | null): void
   openTask(id: string | null): void
-  say(text: string): void
+  openMemo(id: string | null): void
+  openMore(view: MoreView | null): void
+  startFlow(seed: FlowSeed): void
+  closeFlow(): void
+  prefill(text: string | null): void
+  say(text: string, action?: Toast['action']): void
+  hide(key: string, days: number): void
+
   apply(r: ParseResult, raw: string): void
   addTask(t: Partial<Task> & { title: string }): Task
   updateTask(id: string, patch: Partial<Task>, note?: string): void
   setStatus(id: string, status: TaskStatus, note?: string): void
   deleteTask(id: string): void
-  decide(id: string, accept: boolean): void
-  simulateReply(taskId: string, text: string): void
-  remind(taskId: string): void
-  addPerson(p: Partial<Person> & { name: string }): void
+  setAssignee(taskId: string, personId: string | undefined): void
+  /** Владелец сказал «да» черновику поручения. open — сразу открыть чат с текстом, quiet — без подсказки. */
+  sendDraft(taskId: string, text: string, mode?: 'open' | 'quiet'): void
+  dropDraft(taskId: string): void
+  decide(taskId: string, accept: boolean, note?: string): void
+  answer(taskId: string, text: string): void
+  /** Готовит напоминание исполнителю; open — сразу открыть чат с текстом. */
+  remind(taskId: string, open?: boolean): void
+  shiftDue(taskId: string, days: number): void
+  moveToTomorrow(ids: string[]): void
+  toggleCheck(taskId: string, itemId: string): void
+  addCheck(taskId: string, text: string): void
+  removeCheck(taskId: string, itemId: string): void
+
+  /** Запускает план: создаёт проект и дела, своё ассистент готовит сразу. Возвращает id проекта. */
+  createPlan(plan: Plan, opts: { raw: string; fromTaskId?: string }): string
+
+  addMemo(m: Partial<Memo> & { title: string; until: string }): Memo
+  updateMemo(id: string, patch: Partial<Memo>): void
+  deleteMemo(id: string): void
+  /** Срок продлён: запоминаем новую дату (по обычному сроку действия или названную). */
+  renewMemo(id: string, until?: string): void
+  snoozeMemo(id: string): void
+  memoToTask(id: string, assigneeId?: string): void
+
+  incoming(personId: string, text: string, taskId?: string): void
+  tick(): void
+  undo(logId: string): void
+  sendNow(messageId: string): void
+  /**
+   * Передать готовое сообщение человеку. Мессенджеры к ассистенту ещё не подключены, поэтому он открывает
+   * чат с готовым текстом (или копирует текст), а отправляет владелец. said — владелец уже сказал сам.
+   */
+  handOff(messageId: string, how?: 'copy' | 'said'): void
+  /** Не отправлять подготовленное сообщение. */
+  skipMessage(messageId: string): void
+  dismissNotice(id: string): void
+
+  addPerson(p: Partial<Person> & { name: string }): Person
   updatePerson(id: string, patch: Partial<Person>): void
-  addTxn(t: { type: 'expense' | 'income'; amount: number; category: string; note: string; face: Face }): void
+  deletePerson(id: string): void
+
+  addTxn(t: { type: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }): void
   deleteTxn(id: string): void
-  addGoal(title: string, face: Face, deadline?: string, withSteps?: boolean): void
+  updateGoal(id: string, patch: Partial<Goal>): void
+  /** Удаляет проект: незакрытые дела уходят вместе с ним, сделанные остаются в истории. */
   deleteGoal(id: string): void
+  addEvent(e: Omit<CalEvent, 'id'>): void
   deleteEvent(id: string): void
   inboxToTask(id: string): void
   inboxDismiss(id: string): void
+
+  addSpace(name: string, type: SpaceType): void
+  updateSpace(id: string, patch: Partial<Space>): void
+  deleteSpace(id: string): void
+
   setSettings(patch: Partial<Data['settings']>): void
   resetDemo(): void
   clearAll(): void
-  importData(d: Data): void
+  importData(raw: unknown): boolean
+  /** Есть ли копия записей, сделанная перед загрузкой примера. */
+  restoreBackup(): boolean
 }
 
 export type State = Data & { ui: UI } & Actions
 
-const now = () => new Date().toISOString()
+const iso = () => new Date().toISOString()
 
-export function channelName(c: Channel) {
-  return { whatsapp: 'WhatsApp', telegram: 'Telegram', app: 'Приложение', email: 'Почта' }[c]
+export function channelName(c: Channel | 'voice' | 'note'): string {
+  return { whatsapp: 'WhatsApp', telegram: 'Telegram', app: 'приложение', email: 'почта', voice: 'голос', note: 'заметка' }[c]
 }
 
-function nextDue(due: string | undefined, recur: Recur): string | undefined {
+export function nextDue(due: string | undefined, recur: Recur, now = new Date()): string | undefined {
   if (!recur) return undefined
-  let d = due ? new Date(due) : new Date()
-  const today = new Date()
-  do {
+  let d = due ? new Date(due) : new Date(now)
+  const step = () => {
     if (recur === 'daily') d = addDays(d, 1)
     else if (recur === 'weekly') d = addDays(d, 7)
     else if (recur === 'monthly') { d = new Date(d); d.setMonth(d.getMonth() + 1) }
     else { d = addDays(d, 1); while (d.getDay() === 0 || d.getDay() === 6) d = addDays(d, 1) }
-  } while (d < today && d.toDateString() !== today.toDateString())
+  }
+  step()
+  // Если дело закрыли с опозданием, следующий повтор не должен оказаться в прошлом
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  while (d < today) step()
   return d.toISOString()
 }
 
-export const useStore = create<State>((set, get) => {
-  const msg = (personId: string, from: Message['from'], text: string, taskId?: string): Message => ({ id: uid(), personId, at: now(), from, text, taskId })
+const COLORS = ['#4B3FF0', '#1C7A4A', '#C2410C', '#7E22CE', '#BE185D', '#1D4ED8', '#0369A1', '#A16207']
 
-  const delegateText = (p: Person, t: Task) => {
-    const s = get().settings
-    const first = p.name.split(' ')[0]
-    const casual = p.face === 'home'
-    const when = t.due ? ` Срок: ${fmtDue(t.due, t.hasTime)}.` : ''
-    const what = s.userName ? `${s.userName} просит: «${t.title}».` : `Новое поручение: «${t.title}».`
-    const ask = casual
-      ? 'Ответь «готово», когда сделаешь, или напиши, если нужен другой срок.'
-      : 'Ответьте «готово», когда сделаете, или напишите, если нужен другой срок.'
-    return `${first}, ${casual ? 'привет' : 'здравствуйте'}! ${what}${when} ${ask} Это ${s.assistantName}, ИИ-ассистент.`
+function pickData(s: State): Data {
+  const { schema, spaces, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings } = s
+  return { schema, spaces, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings }
+}
+
+/** С какого слова начинается дело по сроку из «Памяти». */
+const MEMO_VERB: Record<string, string> = {
+  checkup: 'Пройти', dentist: 'Записаться', vaccine: 'Сделать', inspection: 'Пройти', 'car-service': 'Пройти',
+  warranty: 'Проверить до конца срока', filter: 'Заменить', tax: 'Оплатить', meter: 'Сделать', passport: 'Заменить', license: 'Заменить',
+}
+
+export const useStore = create<State>((set, get) => {
+  const person = (id?: string) => get().people.find((p) => p.id === id)
+  const task = (id?: string) => get().tasks.find((t) => t.id === id)
+
+  const patchTask = (id: string, patch: Partial<Task>, note?: string) =>
+    set((s) => ({
+      tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...patch, history: note ? [...t.history, { at: iso(), text: note }] : t.history } : t)),
+    }))
+
+  const log = (spaceId: string, text: string, messageId?: string) =>
+    set((s) => ({ aiLog: [{ id: uid(), at: iso(), spaceId, text, messageId }, ...s.aiLog].slice(0, 300) }))
+
+  const push = (m: Omit<Message, 'id' | 'at'>): Message => {
+    const full: Message = { id: uid(), at: iso(), ...m }
+    set((s) => ({ messages: [...s.messages, full] }))
+    return full
   }
 
-  return {
-    ...load(),
-    ui: { face: 'work', view: 'today', personId: null, taskId: null, toast: null },
+  /**
+   * Сообщение человеку. Мессенджеры к ассистенту ещё не подключены, поэтому он только готовит текст:
+   * сообщение ждёт в списке «К отправке», пока владелец не отправит его сам (handOff).
+   * null — человек просил ему не писать.
+   */
+  const post = (personId: string, text: string, taskId?: string): Message | null => {
+    const p = person(personId)
+    if (!p || !canMessage(p)) return null
+    return push({ personId, from: 'assistant', text, taskId, state: 'sent' })
+  }
 
-    setFace: (face) => set((s) => ({ ui: { ...s.ui, face, personId: null, taskId: null } })),
-    go: (view) => set((s) => ({ ui: { ...s.ui, view, personId: null, taskId: null } })),
-    openPerson: (personId) => set((s) => ({ ui: { ...s.ui, personId, taskId: null } })),
-    openTask: (taskId) => set((s) => ({ ui: { ...s.ui, taskId, personId: null } })),
-    say: (toast) => {
+  /** Подсказка с кнопкой, которая сразу открывает чат с готовым текстом. */
+  const offer = (text: string, m: Message | null, fallback?: Toast['action']) => {
+    const p = m ? person(m.personId) : undefined
+    get().say(text, m && p ? { label: handoff(p, m.text).label, run: () => get().handOff(m.id) } : fallback)
+  }
+
+  /** Готовит сообщение о поручении. null — человек просил не писать: поручение придётся передать лично. */
+  const sendAssignment = (taskId: string, text?: string): Message | null => {
+    const t = task(taskId)
+    const p = person(t?.assigneeId)
+    if (!t || !p) return null
+    const m = post(p.id, text ?? say.assign(p, t, get().settings), taskId)
+    if (!m) {
+      patchTask(taskId, {}, `${firstName(p.name)}: просил не писать, поручение передайте лично`)
+      return null
+    }
+    patchTask(taskId, {}, 'Сообщение о поручении готово')
+    log(t.spaceId, `Подготовил сообщение о поручении «${t.title}»: ${p.name}.`)
+    return m
+  }
+  const NO_WRITE = 'просил не писать: передайте лично'
+
+  /** К какому делу относится сообщение человека: названное, единственное открытое или то, о котором писали последним. */
+  const bindTask = (personId: string, taskId?: string): Task | undefined => {
+    if (taskId) return task(taskId)
+    const open = get().tasks.filter((t) => t.assigneeId === personId && t.status !== 'done')
+    if (open.length === 1) return open[0]
+    const last = [...get().messages].reverse().find((m) => m.personId === personId && m.from === 'assistant' && m.taskId && open.some((t) => t.id === m.taskId))
+    return last ? task(last.taskId) : undefined
+  }
+
+  const memo = (id?: string | null) => get().memos.find((m) => m.id === id)
+
+  /**
+   * Поручение из плана: ассистент предложил исполнителя сам, поэтому сообщение уходит только
+   * после «да» владельца. Без вопроса — лишь на уровне «Делай молча» и не близким людям.
+   */
+  const announce = (taskId: string) => {
+    const t = task(taskId)
+    const p = person(t?.assigneeId)
+    if (!t || !p) return
+    const close = get().spaces.find((x) => x.id === p.spaceId)?.type !== 'company'
+    if (levelWith(p, get().settings) >= 2 && !close) {
+      patchTask(taskId, { announced: true })
+      sendAssignment(taskId)
+    } else {
+      patchTask(taskId, { announced: true, decision: { kind: 'draft', text: `Поручить: ${p.name}`, draft: say.assign(p, t, get().settings) } })
+    }
+  }
+
+  /** Шаги плана, до которых дошла очередь: срок начала близко и всё, от чего они зависят, закрыто. */
+  const announceReady = (horizonMs: number) => {
+    const now = Date.now()
+    for (const t of get().tasks) {
+      if (t.announced !== false || !t.assigneeId || t.status === 'done' || t.decision) continue
+      if ((t.startAt ? new Date(t.startAt).getTime() : 0) - now > horizonMs) continue
+      if ((t.after ?? []).some((id) => { const d = task(id); return !!d && d.status !== 'done' })) continue
+      announce(t.id)
+    }
+  }
+
+  const initial = loadData() ?? makeSeed()
+
+  return {
+    ...initial,
+    ui: { spaceId: initial.spaces[0].id, tab: 'today', ...closed, focusPersonId: null, toast: null, prefill: null },
+
+    setTab: (tab) => set((s) => ({ ui: { ...s.ui, ...closed, tab, focusPersonId: null } })),
+    openGoal: (goalId) => set((s) => ({ ui: { ...s.ui, ...closed, goalId, tab: goalId ? 'projects' : s.ui.tab } })),
+    openPerson: (personId) => set((s) => ({ ui: { ...s.ui, personId, taskId: null, memoId: null } })),
+    focusPerson: (focusPersonId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'people', focusPersonId } })),
+    openTask: (taskId) => set((s) => ({ ui: { ...s.ui, taskId, personId: null, memoId: null } })),
+    openMemo: (memoId) => set((s) => ({ ui: { ...s.ui, memoId, taskId: null, personId: null } })),
+    openMore: (more) => set((s) => ({ ui: { ...s.ui, ...closed, more } })),
+    startFlow: (flow) => set((s) => ({ ui: { ...s.ui, ...closed, flow } })),
+    closeFlow: () => set((s) => ({ ui: { ...s.ui, flow: null } })),
+    prefill: (prefill) => set((s) => ({ ui: { ...s.ui, prefill } })),
+    say: (text, action) => {
+      if (!text) return
+      const toast: Toast = { text, action }
       set((s) => ({ ui: { ...s.ui, toast } }))
-      setTimeout(() => { if (get().ui.toast === toast) set((s) => ({ ui: { ...s.ui, toast: null } })) }, 3500)
+      setTimeout(() => {
+        if (get().ui.toast === toast) set((s) => ({ ui: { ...s.ui, toast: null } }))
+      }, action ? 7000 : 4000)
     },
+    hide: (key, days) => set((s) => ({ hidden: { ...s.hidden, [key]: addDays(new Date(), days).toISOString() } })),
+
+    // ───── Дела ─────
 
     addTask: (t) => {
-      const task: Task = {
-        id: uid(), face: get().ui.face, status: 'todo', priority: 2, createdAt: now(), source: 'manual',
-        history: [{ at: now(), text: 'Создано' }], ...t,
+      const full: Task = {
+        id: uid(), spaceId: get().ui.spaceId, status: 'todo', priority: 2, createdAt: iso(), source: 'manual',
+        history: [{ at: iso(), text: 'Создано' }], ...t,
       }
-      set((s) => ({ tasks: [task, ...s.tasks] }))
-      if (task.assigneeId) {
-        const p = get().people.find((x) => x.id === task.assigneeId)
-        if (p) {
-          set((s) => ({
-            messages: [...s.messages, msg(p.id, 'assistant', delegateText(p, task), task.id)],
-            aiLog: [{ id: uid(), at: now(), face: task.face, text: `Отправил поручение «${task.title}» — ${p.name}, ${channelName(p.channel)}.` }, ...s.aiLog],
-          }))
-        }
-      }
-      return task
+      set((s) => ({ tasks: [full, ...s.tasks] }))
+      return full
     },
 
-    updateTask: (id, patch, note) =>
-      set((s) => ({
-        tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...patch, history: note ? [...t.history, { at: now(), text: note }] : t.history } : t)),
-      })),
+    updateTask: (id, patch, note) => patchTask(id, patch, note),
 
     setStatus: (id, status, note) => {
-      const t = get().tasks.find((x) => x.id === id)
-      if (!t) return
+      const t = task(id)
+      if (!t || t.status === status) return
       const labels: Record<TaskStatus, string> = { todo: 'Возвращено в работу', doing: 'В работе', review: 'На проверке', done: 'Выполнено' }
-      get().updateTask(id, { status, doneAt: status === 'done' ? now() : undefined, needsDecision: status === 'done' ? undefined : t.needsDecision }, note ?? labels[status])
-      // автоповтор
-      if (status === 'done' && t.recur && t.status !== 'done') {
-        const due = nextDue(t.due, t.recur)
-        set((s) => ({
-          tasks: [{ ...t, id: uid(), status: 'todo', due, doneAt: undefined, needsDecision: undefined, checkNote: undefined, proposedDue: undefined, createdAt: now(), history: [{ at: now(), text: 'Создано автоповтором' }] }, ...s.tasks],
+      patchTask(id, { status, doneAt: status === 'done' ? iso() : undefined, decision: status === 'done' ? undefined : t.decision }, note ?? labels[status])
+      if (status === 'done' && t.recur) {
+        // Автоповтор: закрытое дело сразу создаёт следующее
+        const next: Task = { ...t, id: uid(), status: 'todo', due: nextDue(t.due, t.recur), doneAt: undefined, decision: undefined, createdAt: iso(), checklist: t.checklist?.map((c) => ({ ...c, id: uid(), done: false })), history: [{ at: iso(), text: 'Создано автоповтором' }] }
+        set((s) => ({ tasks: [next, ...s.tasks] }))
+      }
+      if (status === 'done') {
+        // Закрытый шаг плана открывает следующие; закрытое дело о сроке обновляет «Память»
+        announceReady(24 * 3600e3)
+        const m = get().memos.find((x) => x.taskId === id)
+        if (m) {
+          if (m.termMonths) get().renewMemo(m.id)
+          else {
+            get().updateMemo(m.id, { taskId: undefined })
+            get().openMemo(m.id)
+            get().say('Дело закрыто. Впишите новый срок, и я напомню заранее')
+          }
+        }
+      }
+    },
+
+    deleteTask: (id) =>
+      set((s) => ({
+        tasks: s.tasks.filter((t) => t.id !== id).map((t) => (t.after?.includes(id) ? { ...t, after: t.after.filter((x) => x !== id) } : t)),
+        memos: s.memos.map((m) => (m.taskId === id ? { ...m, taskId: undefined } : m)),
+        messages: s.messages.map((m) => (m.taskId === id && (m.state === 'queued' || m.state === 'scheduled' || isPending(m)) ? { ...m, state: 'cancelled' as const } : m)),
+        ui: { ...s.ui, taskId: s.ui.taskId === id ? null : s.ui.taskId },
+      })),
+
+    setAssignee: (taskId, personId) => {
+      const t = task(taskId)
+      if (!t || (t.assigneeId ?? undefined) === personId) return
+      const prev = person(t.assigneeId)
+      // Неотправленные сообщения прежнему исполнителю больше не нужны
+      set((s) => ({ messages: s.messages.map((m) => (m.taskId === taskId && (m.state === 'queued' || m.state === 'scheduled' || isPending(m)) ? { ...m, state: 'cancelled' as const } : m)) }))
+      // Если он уже получил поручение, готовим сообщение, что дело с него снято
+      const told = get().messages.some((m) => m.taskId === taskId && m.personId === prev?.id && m.state === 'sent' && m.from === 'assistant' && !!m.handed)
+      if (prev && told) post(prev.id, say.takenBack(prev, t), taskId)
+      const p = person(personId)
+      if (!p) {
+        patchTask(taskId, { assigneeId: undefined, decision: undefined, announced: undefined }, 'Беру на себя')
+        return
+      }
+      // Дело проекта остаётся в пространстве проекта, отдельное дело переезжает к человеку
+      patchTask(taskId, { assigneeId: p.id, spaceId: t.goalId ? t.spaceId : p.spaceId, decision: undefined, announced: true, by: undefined, status: t.status === 'review' ? 'todo' : t.status }, `Исполнитель: ${p.name}`)
+      const fresh = task(taskId)!
+      if (levelWith(p, get().settings) >= 1) {
+        const m = sendAssignment(taskId)
+        offer(m ? `Поручил: ${p.name}. Сообщение готово` : `${p.name} ${NO_WRITE}`, m)
+      } else {
+        // «Спроси меня»: ассистент показывает черновик и ждёт подтверждения
+        patchTask(taskId, { decision: { kind: 'draft', text: `Поручить: ${p.name}`, draft: say.assign(p, fresh, get().settings) } })
+        get().say(`Подготовил сообщение: ${p.name}. Оно ждёт вашего «да»`)
+      }
+    },
+
+    sendDraft: (taskId, text, mode) => {
+      const t = task(taskId)
+      if (!t || t.decision?.kind !== 'draft') return
+      patchTask(taskId, { decision: undefined })
+      const m = sendAssignment(taskId, text.trim() || t.decision.draft)
+      const p = person(t.assigneeId)
+      if (m && mode === 'open') get().handOff(m.id)
+      else if (mode !== 'quiet') offer(m ? `Сообщение готово: ${p?.name ?? 'исполнитель'}` : `${p?.name ?? 'Исполнитель'} ${NO_WRITE}`, m)
+    },
+
+    dropDraft: (taskId) => {
+      if (task(taskId)?.decision?.kind !== 'draft') return
+      patchTask(taskId, { decision: undefined }, 'Сообщение не отправлено: расскажете сами')
+    },
+
+    decide: (taskId, accept, note) => {
+      const t = task(taskId)
+      const d = t?.decision
+      if (!t || !d) return
+      const pid = t.assigneeId
+      if (d.kind === 'reschedule') {
+        if (accept) {
+          patchTask(taskId, { due: d.due, hasTime: !!d.hasTime, decision: undefined }, `Перенос согласован: ${fmtDue(d.due, d.hasTime)}`)
+          offer('Перенос согласован. Ответ исполнителю готов', pid ? post(pid, say.rescheduleOk(d.due, d.hasTime), taskId) : null)
+        } else {
+          patchTask(taskId, { decision: undefined }, 'В переносе отказано')
+          offer('В переносе отказано. Ответ исполнителю готов', pid ? post(pid, say.rescheduleNo(t), taskId) : null)
+        }
+      } else if (d.kind === 'accept') {
+        if (accept) {
+          get().setStatus(taskId, 'done', 'Результат принят')
+          offer('Принято, дело закрыто. Ответ исполнителю готов', pid ? post(pid, say.accepted(t), taskId) : null)
+        } else {
+          patchTask(taskId, { status: 'doing', decision: undefined }, note?.trim() ? `Возвращено с замечанием: ${note.trim()}` : 'Возвращено на доработку')
+          offer('Вернул на доработку. Сообщение исполнителю готово', pid ? post(pid, say.returned(t, note ?? ''), taskId) : null)
+        }
+      } else if (d.kind === 'draft') {
+        if (accept) get().sendDraft(taskId, d.draft)
+        else get().dropDraft(taskId)
+      } else {
+        patchTask(taskId, { decision: undefined })
+      }
+    },
+
+    answer: (taskId, text) => {
+      const t = task(taskId)
+      const body = text.trim()
+      if (!t || !body) return
+      patchTask(taskId, { decision: undefined }, `Ваш ответ: «${body}»`)
+      offer('Ответ записал. Сообщение исполнителю готово', t.assigneeId ? post(t.assigneeId, body, taskId) : null)
+    },
+
+    remind: (taskId, open) => {
+      const t = task(taskId)
+      const p = person(t?.assigneeId)
+      if (!t || !p) return
+      const m = post(p.id, say.remind(p, t), taskId)
+      if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
+      patchTask(taskId, {}, 'Напоминание готово')
+      if (open) get().handOff(m.id)
+      else offer(`Напоминание готово: ${p.name}`, m)
+    },
+
+    shiftDue: (taskId, days) => {
+      const t = task(taskId)
+      if (!t?.due) return
+      const base = isOverdue(t) ? new Date() : new Date(t.due)
+      const due = addDays(base, days)
+      if (t.hasTime) { const old = new Date(t.due); due.setHours(old.getHours(), old.getMinutes(), 0, 0) }
+      patchTask(taskId, { due: due.toISOString() }, `Срок сдвинут: ${fmtDue(due.toISOString(), t.hasTime)}`)
+      const m = t.assigneeId ? post(t.assigneeId, say.rescheduleOk(due.toISOString(), t.hasTime), taskId) : null
+      offer(`Новый срок: ${fmtDue(due.toISOString(), t.hasTime)}${m ? '. Сообщение исполнителю готово' : ''}`, m)
+    },
+
+    moveToTomorrow: (ids) => {
+      const d = addDays(new Date(), 1)
+      d.setHours(12, 0, 0, 0)
+      for (const id of ids) patchTask(id, { due: d.toISOString(), hasTime: false }, 'Перенесено на завтра')
+      get().say('Перенёс на завтра')
+    },
+
+    toggleCheck: (taskId, itemId) => {
+      const t = task(taskId)
+      if (!t?.checklist) return
+      patchTask(taskId, { checklist: t.checklist.map((c) => (c.id === itemId ? { ...c, done: !c.done } : c)), status: t.status === 'todo' ? 'doing' : t.status })
+    },
+    addCheck: (taskId, text) => {
+      const t = task(taskId)
+      const body = text.trim()
+      if (!t || !body) return
+      patchTask(taskId, { checklist: [...(t.checklist ?? []), { id: uid(), text: body, done: false }] })
+    },
+    removeCheck: (taskId, itemId) => {
+      const t = task(taskId)
+      if (!t?.checklist) return
+      patchTask(taskId, { checklist: t.checklist.filter((c) => c.id !== itemId) })
+    },
+
+    // ───── План: проект, дела, свои шаги ассистента ─────
+
+    createPlan: (plan, opts) => {
+      const goalId = uid()
+      const on = plan.steps.filter((x) => x.on)
+      const ids = new Map(on.map((x) => [x.key, uid()]))
+      // Если желаемый срок недостижим, владелец запускает план с реальными сроками: они и становятся сроком проекта.
+      // Иначе проект с первого дня числился бы опаздывающим. Само предупреждение остаётся в заметках к плану.
+      const deadline = plan.deadline && plan.finish <= plan.deadline ? plan.deadline : plan.finish
+      const goal: Goal = {
+        id: goalId, spaceId: plan.spaceId, title: plan.title, deadline, phases: plan.phases,
+        archetype: plan.archetype, assumptions: [...plan.warnings, ...plan.assumptions], createdAt: iso(), madeBy: 'local',
+        why: opts.raw && opts.raw !== plan.title ? `Вы сказали: «${opts.raw}»` : undefined,
+      }
+      const tasks: Task[] = on.map((x) => {
+        const p = x.who === 'delegate' ? person(x.assigneeId) : undefined
+        const ai = x.who === 'assistant' && !!x.prepared
+        const role = x.who === 'delegate' && !p && x.role ? `Некому поручить: в «Людях» нет человека с навыком «${roleName(x.role)}».` : ''
+        return {
+          id: ids.get(x.key)!, title: x.title, spaceId: plan.spaceId, status: ai ? 'done' : 'todo', priority: x.critical ? 1 : 2,
+          due: x.dueAt, hasTime: x.hasTime || undefined, durationMin: x.durationMin, goalId, phase: plan.phases[x.phase],
+          criterion: x.crit, notes: [x.note, role].filter(Boolean).join(' ') || undefined,
+          checklist: x.sub?.map((text) => ({ id: uid(), text, done: false })),
+          startAt: x.startAt, after: (x.after ?? []).map((k) => ids.get(k)).filter((v): v is string => !!v),
+          createdAt: iso(), doneAt: ai ? iso() : undefined, source: 'ai',
+          assigneeId: p?.id, announced: p ? false : undefined, by: ai ? 'assistant' : undefined, prepared: x.prepared,
+          history: [{ at: iso(), text: ai ? 'Подготовил ассистент' : p ? `Шаг плана. Исполнитель: ${p.name}${x.why ? ` (${x.why})` : ''}` : 'Шаг плана' }],
+        } satisfies Task
+      })
+      const events: CalEvent[] = plan.events.map((e) => ({ id: uid(), spaceId: plan.spaceId, title: e.title, start: e.start, end: e.end }))
+      set((s) => ({
+        goals: [...s.goals, goal],
+        tasks: [...tasks, ...s.tasks.filter((t) => t.id !== opts.fromTaskId)],
+        events: [...s.events, ...events],
+      }))
+      const mine = tasks.filter((t) => t.by === 'assistant').length
+      const theirs = tasks.filter((t) => t.assigneeId).length
+      log(plan.spaceId, `Собрал план «${plan.title}»: ${tasks.length} ${plural(tasks.length, ['дело', 'дела', 'дел'])}.${mine ? ` Своё подготовил сразу: ${mine}.` : ''}${theirs ? ` Поручений: ${theirs}: каждое покажу вам перед отправкой.` : ''}`)
+      // Поручения, которые начинаются в ближайшие дни, сразу выносим на подтверждение
+      announceReady(3 * 24 * 3600e3)
+      return goalId
+    },
+
+    // ───── Память о сроках ─────
+
+    addMemo: (m) => {
+      const full: Memo = { id: uid(), spaceId: get().ui.spaceId, kind: 'other', leadDays: 30, createdAt: iso(), ...m }
+      set((s) => ({ memos: [...s.memos, full] }))
+      return full
+    },
+    updateMemo: (id, patch) => set((s) => ({ memos: s.memos.map((m) => (m.id === id ? { ...m, ...patch, id } : m)) })),
+    deleteMemo: (id) => set((s) => ({ memos: s.memos.filter((m) => m.id !== id), ui: { ...s.ui, memoId: s.ui.memoId === id ? null : s.ui.memoId } })),
+
+    renewMemo: (id, until) => {
+      const m = memo(id)
+      if (!m) return
+      const now = new Date()
+      // Продлили с опозданием — новый срок считается от сегодняшнего дня
+      const base = new Date(m.until) > now ? new Date(m.until) : now
+      const next = until ? new Date(until) : addMonths(base, m.termMonths || 12)
+      next.setHours(12, 0, 0, 0)
+      const open = task(m.taskId)
+      get().updateMemo(id, { until: next.toISOString(), snoozeUntil: undefined, taskId: undefined })
+      if (open && open.status !== 'done') patchTask(open.id, { status: 'done', doneAt: iso(), decision: undefined }, 'Срок продлён')
+      log(m.spaceId, `Запомнил новый срок: ${m.title}, до ${fmtDate(next.toISOString())}.`)
+      get().say(`Запомнил: ${m.title}, до ${fmtDate(next.toISOString())}. Напомню за ${m.leadDays} ${plural(m.leadDays, ['день', 'дня', 'дней'])}`, { label: 'Поправить дату', run: () => get().openMemo(id) })
+    },
+
+    snoozeMemo: (id) => {
+      const m = memo(id)
+      if (!m) return
+      // Лестница напоминаний: за неделю, накануне, в день срока
+      const until = new Date(m.until).getTime()
+      const now = Date.now()
+      const steps = [until - 7 * 864e5, until - 864e5, until].filter((x) => x > now + 12 * 3600e3)
+      const next = new Date(steps[0] ?? now + 864e5)
+      next.setHours(8, 0, 0, 0)
+      get().updateMemo(id, { snoozeUntil: next.toISOString() })
+      get().say(`Хорошо, напомню ${fmtDue(next.toISOString())}`)
+    },
+
+    memoToTask: (id, assigneeId) => {
+      const m = memo(id)
+      if (!m) return
+      if (task(m.taskId) && task(m.taskId)!.status !== 'done') { get().openTask(m.taskId!); return }
+      const kind = MEMO_KINDS.find((k) => k.kind === m.kind)
+      const tomorrow = addDays(new Date(), 1)
+      const due = new Date(Math.max(tomorrow.getTime(), new Date(m.until).getTime() - 3 * 864e5))
+      due.setHours(12, 0, 0, 0)
+      const t = get().addTask({
+        title: `${MEMO_VERB[m.kind] ?? 'Продлить'}: ${m.title[0].toLowerCase() === m.title[0] ? m.title : m.title[0].toLowerCase() + m.title.slice(1)}`.replace(/: (осаго|каско|дмс|то)(?=[^а-яё]|$)/i, (x) => x.toUpperCase()),
+        spaceId: m.spaceId, due: due.toISOString(), source: 'ai', priority: 1,
+        criterion: 'Новый срок записан в «Памяти»',
+        checklist: kind?.todo.map((text) => ({ id: uid(), text, done: false })),
+        history: [{ at: iso(), text: `Из «Памяти»: срок до ${fmtDate(m.until)}` }],
+      })
+      get().updateMemo(id, { taskId: t.id, snoozeUntil: undefined })
+      log(m.spaceId, `Поставил дело по сроку: ${m.title}, до ${fmtDate(m.until)}.`)
+      if (assigneeId) get().setAssignee(t.id, assigneeId)
+      else get().say(`Поставил дело на ${fmtDue(due.toISOString())}`, { label: 'Открыть', run: () => get().openTask(t.id) })
+    },
+
+    // ───── Входящее сообщение человека ─────
+    // Сейчас его вводят вручную в карточке; после подключения мессенджеров сюда же придёт вебхук.
+
+    incoming: (personId, text, taskId) => {
+      const body = text.trim()
+      const p = person(personId)
+      if (!p || !body) return
+      const first = firstName(p.name)
+      const s = get().settings
+      const intent = parseReply(body)
+      const t = bindTask(personId, taskId)
+      push({ personId, from: 'them', text: body, taskId: t?.id, state: 'sent' })
+
+      if (intent.type === 'stop') {
+        // Человек просит не писать: ассистент перестаёт готовить для него сообщения
+        get().updatePerson(personId, { consent: { status: 'stopped', at: iso(), via: p.channel, text: body } })
+        set((st) => ({
+          messages: st.messages.map((m) => (m.personId === personId && m.from === 'assistant' && (m.state === 'queued' || m.state === 'scheduled' || isPending(m)) ? { ...m, state: 'cancelled' as const } : m)),
+          notices: [{ id: uid(), at: iso(), spaceId: p.spaceId, personId, text: `${p.name} просит больше не писать по делам. Сообщения для него я больше не готовлю: договоритесь лично.` }, ...st.notices],
         }))
+        return
       }
-    },
 
-    deleteTask: (id) => set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), ui: { ...s.ui, taskId: null } })),
-
-    decide: (id, accept) => {
-      const t = get().tasks.find((x) => x.id === id)
-      if (!t) return
-      const p = get().people.find((x) => x.id === t.assigneeId)
-      if (t.proposedDue) {
-        if (accept) {
-          get().updateTask(id, { due: t.proposedDue, proposedDue: undefined, needsDecision: undefined }, `Перенос согласован: ${fmtDue(t.proposedDue)}`)
-          if (p) set((s) => ({ messages: [...s.messages, msg(p.id, 'assistant', `Перенос согласован, новый срок: ${fmtDue(t.proposedDue!)}.`, id)] }))
-        } else {
-          get().updateTask(id, { proposedDue: undefined, needsDecision: undefined }, 'В переносе отказано')
-          if (p) set((s) => ({ messages: [...s.messages, msg(p.id, 'assistant', `К сожалению, срок остаётся прежним: ${t.due ? fmtDue(t.due, t.hasTime) : 'как договаривались'}.`, id)] }))
-        }
-      } else if (t.status === 'review') {
-        if (accept) {
-          get().setStatus(id, 'done', 'Результат принят')
-          if (p) set((s) => ({ messages: [...s.messages, msg(p.id, 'assistant', `Принято, спасибо! «${t.title}» закрыто.`, id)] }))
-        } else {
-          get().updateTask(id, { status: 'doing', needsDecision: undefined }, 'Возвращено на доработку')
-          if (p) set((s) => ({ messages: [...s.messages, msg(p.id, 'assistant', `По «${t.title}» нужна доработка. ${t.checkNote ?? ''}`.trim(), id)] }))
-        }
-      } else {
-        get().updateTask(id, { needsDecision: undefined }, accept ? 'Решение: да' : 'Решение: нет')
+      if (!t) {
+        // Не к чему привязать: показываем владельцу как есть
+        set((st) => ({ inbox: [{ id: uid(), at: iso(), spaceId: p.spaceId, source: p.channel, from: p.name, text: body }, ...st.inbox] }))
+        get().say('Не понял, к какому делу это относится: положил во «Входящие»')
+        return
       }
-      get().say(accept ? 'Готово, я передал решение' : 'Понял, сообщил исполнителю')
-    },
 
-    // Имитация ответа участника в мессенджере (до подключения WhatsApp/Telegram)
-    simulateReply: (taskId, text) => {
-      const t = get().tasks.find((x) => x.id === taskId)
-      const p = get().people.find((x) => x.id === t?.assigneeId)
-      if (!t || !p) return
-      set((s) => ({ messages: [...s.messages, msg(p.id, 'them', text, taskId)] }))
-      const intent = parseReply(text)
-      const auto = Math.min(get().settings.aiAutonomy, p.autonomy)
-      const first = p.name.split(' ')[0]
+      const quote = `${first}: «${body}»`
+      const level = levelWith(p, s)
+      const asReschedule = (due: Date | undefined) => {
+        const target = due ?? addDays(t.due ? new Date(t.due) : new Date(), 1)
+        const hasTime = !!due && (due.getHours() !== 0 || due.getMinutes() !== 0)
+        const dueIso = target.toISOString()
+        const small = !!t.due && (target.getTime() - new Date(t.due).getTime()) / 864e5 <= 1
+        if (level >= 2 && small && t.priority !== 1) {
+          // «Заместитель» сам согласует перенос не больше чем на день по обычным делам
+          patchTask(t.id, { due: dueIso, hasTime }, `${quote}. Перенос согласован ассистентом: ${fmtDue(dueIso, hasTime)}`)
+          const m = post(personId, say.rescheduleOk(dueIso, hasTime), t.id)
+          log(t.spaceId, `Согласовал перенос «${t.title}» на ${fmtDue(dueIso, hasTime)}: ${p.name}. Ответ ждёт отправки.`, m?.id)
+        } else {
+          patchTask(t.id, { decision: { kind: 'reschedule', text: `${first} просит перенести срок: «${body}»`, due: dueIso, hasTime } }, quote)
+        }
+      }
+
       if (intent.type === 'done') {
-        // По ТЗ решение о приёмке в MVP всегда за человеком, ассистент только готовит его
-        get().updateTask(taskId, { status: 'review', needsDecision: `${first} сообщает, что готово. Принять результат?`, checkNote: 'Ассистент: ответ получен, вложений нет.' }, `${first}: «${text}»`)
+        // По ТЗ решение о приёмке всегда за человеком, ассистент только готовит его
+        patchTask(t.id, { status: 'review', decision: { kind: 'accept', text: `${first} сообщает, что готово. Принять результат?`, note: checkResult(t.criterion, body) } }, quote)
       } else if (intent.type === 'reschedule') {
-        const due = (intent.due ?? addDays(t.due ? new Date(t.due) : new Date(), 1)).toISOString()
-        const within = t.due ? (new Date(due).getTime() - new Date(t.due).getTime()) / 864e5 <= 1 : true
-        if (auto >= 2 && within && t.priority !== 1) {
-          get().updateTask(taskId, { due }, `Запрошен перенос, согласовано автоматически: ${fmtDue(due)}`)
-          set((s) => ({
-            messages: [...s.messages, msg(p.id, 'assistant', `Хорошо, переносим на ${fmtDue(due)}.`, taskId)],
-            aiLog: [{ id: uid(), at: now(), face: t.face, text: `Согласовал перенос «${t.title}» на ${fmtDue(due)} (${p.name}).` }, ...s.aiLog],
-          }))
-        } else {
-          get().updateTask(taskId, { proposedDue: due, needsDecision: `${first} просит перенести на ${fmtDue(due)}: «${text}»` }, `${first}: «${text}»`)
-        }
-      } else if (intent.type === 'doing' || intent.type === 'promise') {
-        get().updateTask(taskId, { status: 'doing' }, `${first}: «${text}»`)
-      } else if (intent.type === 'question') {
-        get().updateTask(taskId, { needsDecision: `${first} спрашивает: «${text}»` }, `${first}: «${text}»`)
+        asReschedule(intent.due)
+      } else if (intent.type === 'promise') {
+        if (intent.due && t.due && intent.due.getTime() > new Date(t.due).getTime() && !(intent.due.getHours() === 0 && fmtDue(intent.due.toISOString()) === fmtDue(t.due))) asReschedule(intent.due)
+        else patchTask(t.id, { status: t.status === 'todo' ? 'doing' : t.status }, quote)
+      } else if (intent.type === 'doing' || intent.type === 'yes') {
+        patchTask(t.id, { status: t.status === 'todo' ? 'doing' : t.status }, quote)
       } else {
-        get().updateTask(taskId, {}, `${first}: «${text}»`)
+        // Вопрос или непонятное сообщение передаём владельцу
+        patchTask(t.id, { decision: { kind: 'question', text: intent.type === 'question' ? `${first} спрашивает: «${body}»` : `${first} пишет: «${body}»` } }, quote)
       }
     },
 
-    remind: (taskId) => {
-      const t = get().tasks.find((x) => x.id === taskId)
-      const p = get().people.find((x) => x.id === t?.assigneeId)
-      if (!t || !p) return
-      const first = p.name.split(' ')[0]
-      set((s) => ({ messages: [...s.messages, msg(p.id, 'assistant', `${first}, напоминаю про «${t.title}»${t.due ? `, срок ${fmtDue(t.due, t.hasTime)}` : ''}. Как продвигается?`, taskId)] }))
-      get().updateTask(taskId, {}, `Напоминание отправлено (${channelName(p.channel)})`)
-      get().say(`Напомнил: ${p.name}, ${channelName(p.channel)}`)
+    // ───── Фоновая работа ассистента: отложенные сообщения и напоминания ─────
+
+    tick: () => {
+      const now = new Date()
+      const s = get()
+      if (s.messages.some((m) => m.state === 'scheduled' && m.sendAt && new Date(m.sendAt) <= now))
+        set((st) => ({ messages: st.messages.map((m) => (m.state === 'scheduled' && m.sendAt && new Date(m.sendAt) <= now ? { ...m, state: 'sent' as const, at: now.toISOString(), sendAt: undefined } : m)) }))
+      if (!s.settings.onboarded) return
+      announceReady(24 * 3600e3)
+      for (const t of get().tasks) {
+        if (!t.assigneeId || !t.due || t.decision || t.status === 'done' || t.status === 'review' || t.announced === false) continue
+        const p = person(t.assigneeId)
+        if (!p || !canMessage(p) || levelWith(p, s.settings) < 1) continue
+        const about = get().messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled')
+        const last = about[about.length - 1]
+        // Не чаще раза в сутки, и не раньше, чем владелец отправит предыдущее сообщение по этому делу
+        if (last && (now.getTime() - new Date(last.at).getTime() < 20 * 3600e3 || about.some((m) => isPending(m, now)))) continue
+        if (isOverdue(t, now)) {
+          const m = post(p.id, say.overduePing(p, t, now), t.id)
+          log(t.spaceId, `Подготовил вопрос про просроченное «${t.title}»: ${p.name}.`, m?.id)
+        } else if (t.status === 'todo' && new Date(t.due).getTime() - now.getTime() < 24 * 3600e3) {
+          const m = post(p.id, say.remind(p, t, now), t.id)
+          log(t.spaceId, `Подготовил напоминание про «${t.title}»: ${p.name}.`, m?.id)
+        }
+      }
     },
+
+    undo: (logId) => {
+      const entry = get().aiLog.find((a) => a.id === logId)
+      const m = get().messages.find((x) => x.id === entry?.messageId)
+      if (!entry || !m || m.state !== 'scheduled') return
+      set((s) => ({
+        messages: s.messages.map((x) => (x.id === m.id ? { ...x, state: 'cancelled' as const } : x)),
+        aiLog: s.aiLog.map((a) => (a.id === logId ? { ...a, undone: true } : a)),
+      }))
+      get().say('Отменил, сообщение не уйдёт')
+    },
+
+    sendNow: (messageId) =>
+      set((s) => ({ messages: s.messages.map((m) => (m.id === messageId && m.state === 'scheduled' ? { ...m, state: 'sent' as const, at: iso(), sendAt: undefined } : m)) })),
+
+    handOff: (messageId, how) => {
+      const m = get().messages.find((x) => x.id === messageId)
+      const p = person(m?.personId)
+      if (!m || !p) return
+      const t = task(m.taskId)
+      const mark = (note: string) => {
+        set((st) => ({ messages: st.messages.map((x) => (x.id === messageId ? { ...x, state: 'sent' as const, handed: iso() } : x)) }))
+        if (t) patchTask(t.id, {}, note)
+      }
+      if (how === 'said') {
+        mark(`${firstName(p.name)}: вы передали сами`)
+        get().say('Отметил: вы передали сами')
+        return
+      }
+      const h = handoff(p, m.text, t?.title)
+      if (h.url && how !== 'copy' && typeof window !== 'undefined') {
+        // Почта открывается в этой же вкладке, мессенджеры — в новой
+        if (h.url.startsWith('mailto:')) window.location.href = h.url
+        else window.open(h.url, '_blank', 'noopener')
+        mark(`Открыт чат с готовым текстом: ${h.via}`)
+        get().say(`${firstName(p.name)}: открыл ${h.via === 'почта' ? 'почту' : h.via} с готовым текстом, осталось нажать «Отправить»`)
+        return
+      }
+      const nav = typeof navigator !== 'undefined' ? navigator : undefined
+      const copied = () => {
+        mark('Текст сообщения скопирован')
+        get().say(`${firstName(p.name)}: текст скопирован, вставьте его в чат и отправьте`)
+      }
+      // На телефоне без прямой ссылки открываем системное «Поделиться»: там можно выбрать любой мессенджер
+      if (how !== 'copy' && nav?.share && typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches) {
+        nav.share({ text: m.text }).then(() => mark('Отправлено через «Поделиться»'), () => {})
+        return
+      }
+      if (nav?.clipboard) nav.clipboard.writeText(m.text).then(copied, () => get().say('Не получилось скопировать. Выделите текст в профиле человека и скопируйте вручную'))
+      else get().say('Браузер не дал скопировать. Выделите текст в профиле человека и скопируйте вручную')
+    },
+
+    skipMessage: (messageId) =>
+      set((s) => ({ messages: s.messages.map((m) => (m.id === messageId && isPending(m) ? { ...m, state: 'cancelled' as const } : m)) })),
+
+    dismissNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
+
+    // ───── Строка ввода: применить разобранную фразу ─────
 
     apply: (r, raw) => {
       const a = get()
-      if (r.kind === 'task') {
-        const t = a.addTask({ title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, priority: r.priority, recur: r.recur, face: r.face, source: 'ai', history: [{ at: now(), text: `Из фразы: «${raw}»` }] })
-        const p = a.people.find((x) => x.id === t.assigneeId)
-        a.say(p ? `Поручил: ${p.name}, ${channelName(p.channel)}` : 'Добавил в ваши дела')
-      } else if (r.kind === 'expense' || r.kind === 'income') {
-        a.addTxn({ type: r.kind, amount: r.amount, category: r.category, note: r.note, face: r.face })
-        a.say(r.kind === 'expense' ? 'Записал расход' : 'Записал доход')
-      } else if (r.kind === 'goal') {
-        a.addGoal(r.title, r.face, r.deadline?.toISOString(), true)
-        a.say('Создал цель и разбил на шаги')
+      const elsewhere = (spaceId: string) => {
+        const sp = a.spaces.find((x) => x.id === spaceId)
+        return spaceId !== a.ui.spaceId && sp ? ` · «${sp.name}»` : ''
+      }
+      if (r.kind === 'plan') {
+        a.startFlow({ raw, title: r.title, archetype: r.archetype, fit: r.fit, spaceId: r.spaceId })
+      } else if (r.kind === 'task') {
+        const t = a.addTask({
+          title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, withIds: r.withIds.length ? r.withIds : undefined,
+          priority: r.priority, recur: r.recur, spaceId: r.spaceId, source: 'ai', announced: r.assigneeId ? true : undefined,
+          history: [{ at: iso(), text: `Из фразы: «${raw}»` }],
+        })
+        const when = t.due ? `, ${fmtDue(t.due, t.hasTime)}` : ''
+        const open = { label: 'Открыть', run: () => get().openTask(t.id) }
+        const p = person(t.assigneeId)
+        if (p) {
+          const m = sendAssignment(t.id)
+          offer(m ? `Поручил: ${p.name}${when}. Сообщение готово` : `Записал поручение. ${p.name} ${NO_WRITE}`, m, open)
+        } else a.say(`Записал: «${t.title}»${when}` + elsewhere(r.spaceId), open)
+      } else if (r.kind === 'memo') {
+        const m = a.addMemo({ title: r.memo.title, kind: r.memo.kind, until: r.memo.until.toISOString(), termMonths: r.memo.termMonths, leadDays: r.memo.leadDays, note: r.memo.note, spaceId: r.spaceId })
+        log(r.spaceId, `Запомнил срок: ${m.title}, до ${fmtDate(m.until)}.`)
+        set((st) => ({ ui: { ...st.ui, ...closed, tab: 'memory' } }))
+        a.say(`Запомнил: ${m.title}, до ${fmtDate(m.until)}. Напомню за ${m.leadDays} ${plural(m.leadDays, ['день', 'дня', 'дней'])}`, { label: 'Проверить', run: () => get().openMemo(m.id) })
+      } else if (r.kind === 'person') {
+        const d = r.draft
+        const p = a.addPerson({ name: d.name, role: d.role[0].toUpperCase() + d.role.slice(1), spaceId: r.spaceId, channel: d.channel ?? 'whatsapp', skills: d.skills, facts: d.facts })
+        set((st) => ({ ui: { ...st.ui, ...closed, tab: 'people', focusPersonId: p.id } }))
+        a.say(`Добавил в «Люди»: ${p.name}, ${d.role}`, { label: 'Дополнить профиль', run: () => get().openPerson(p.id) })
       } else if (r.kind === 'event') {
-        const end = new Date(r.start.getTime() + r.durationMin * 60000)
-        set((s) => ({ events: [...s.events, { id: uid(), face: r.face, title: r.title, start: r.start.toISOString(), end: end.toISOString(), withIds: r.withIds }] }))
-        a.say('Поставил в календарь')
+        a.addEvent({ spaceId: r.spaceId, title: r.title, start: r.start.toISOString(), end: new Date(r.start.getTime() + r.durationMin * 60000).toISOString(), withIds: r.withIds.length ? r.withIds : undefined })
+        a.say(`Поставил в календарь: ${fmtDue(r.start.toISOString(), true)}` + elsewhere(r.spaceId), { label: 'Календарь', run: () => get().openMore('calendar') })
       } else if (r.kind === 'fact') {
-        set((s) => ({ people: s.people.map((p) => (p.id === r.personId ? { ...p, facts: [...p.facts, r.fact] } : p)) }))
-        a.say('Запомнил')
+        const p = person(r.personId)
+        if (p) a.updatePerson(p.id, { facts: [...p.facts, r.fact] })
+        a.say(`Запомнил${p ? ': ' + p.name : ''}`, p ? { label: 'Открыть', run: () => get().openPerson(p.id) } : undefined)
+      } else if (r.kind === 'promise') {
+        const p = person(r.personId)
+        if (p) a.updatePerson(p.id, { promises: [...p.promises, r.text] })
+        a.say(`Записал обещание${p ? ': ' + p.name : ''}`, p ? { label: 'Открыть', run: () => get().openPerson(p.id) } : undefined)
+      } else {
+        a.addTxn({ type: r.kind, amount: r.amount, category: r.category, note: r.note, spaceId: r.spaceId })
+        a.say(`${r.kind === 'expense' ? 'Записал расход' : 'Записал доход'}: ${fmtMoney(r.amount, a.settings.currency)}, ${r.category.toLowerCase()}` + elsewhere(r.spaceId), { label: 'Деньги', run: () => get().openMore('money') })
       }
     },
 
-    addPerson: (p) =>
-      set((s) => ({
-        people: [...s.people, { id: uid(), role: '', face: s.ui.face, channel: 'whatsapp', autonomy: 1, facts: [], promises: [], color: ['#3D3BF3', '#0E9F6E', '#E8590C', '#9C36B5', '#D6336C', '#1C7ED6'][s.people.length % 6], ...p }],
-      })),
+    // ───── Люди ─────
+
+    addPerson: (p) => {
+      const s = get()
+      const spaceId = p.spaceId ?? s.ui.spaceId
+      const family = s.spaces.find((x) => x.id === spaceId)?.type === 'family'
+      const full: Person = {
+        id: uid(), role: '', spaceId, channel: 'whatsapp', autonomy: 1, formal: !family, consent: { status: 'none' },
+        facts: [], promises: [], skills: [], color: COLORS[s.people.length % COLORS.length], ...p,
+      }
+      set((st) => ({ people: [...st.people, full] }))
+      return full
+    },
+
     updatePerson: (id, patch) => set((s) => ({ people: s.people.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),
 
-    addTxn: (t) => set((s) => ({ txns: [{ id: uid(), at: now(), ...t }, ...s.txns] })),
+    deletePerson: (id) =>
+      set((s) => ({
+        people: s.people.filter((p) => p.id !== id),
+        messages: s.messages.filter((m) => m.personId !== id),
+        notices: s.notices.filter((n) => n.personId !== id),
+        tasks: s.tasks.map((t) => {
+          if (t.assigneeId !== id && !t.withIds?.includes(id)) return t
+          return { ...t, assigneeId: t.assigneeId === id ? undefined : t.assigneeId, decision: t.assigneeId === id ? undefined : t.decision, withIds: t.withIds?.filter((x) => x !== id) }
+        }),
+        events: s.events.map((e) => (e.withIds?.includes(id) ? { ...e, withIds: e.withIds.filter((x) => x !== id) } : e)),
+        ui: { ...s.ui, personId: s.ui.personId === id ? null : s.ui.personId, focusPersonId: s.ui.focusPersonId === id ? null : s.ui.focusPersonId },
+      })),
+
+    // ───── Деньги, цели, календарь, входящие ─────
+
+    addTxn: (t) => set((s) => ({ txns: [{ id: uid(), at: iso(), ...t }, ...s.txns] })),
     deleteTxn: (id) => set((s) => ({ txns: s.txns.filter((t) => t.id !== id) })),
 
-    addGoal: (title, face, deadline, withSteps) => {
-      const id = uid()
-      set((s) => ({ goals: [...s.goals, { id, title, face, deadline }] }))
-      if (withSteps) {
-        const steps = breakdownGoal(title)
-        const end = deadline ? new Date(deadline) : addDays(new Date(), 60)
-        const span = Math.max(steps.length, (end.getTime() - Date.now()) / 864e5)
-        const tasks: Task[] = steps.map((st, i) => ({
-          id: uid(), title: st, face, status: 'todo', priority: 2, goalId: id, createdAt: now(), source: 'ai',
-          due: addDays(new Date(), Math.round((span / steps.length) * (i + 1))).toISOString(),
-          history: [{ at: now(), text: 'Шаг цели (разбивка ИИ)' }],
-        }))
-        set((s) => ({ tasks: [...tasks, ...s.tasks] }))
-      }
-    },
-    deleteGoal: (id) => set((s) => ({ goals: s.goals.filter((g) => g.id !== id), tasks: s.tasks.map((t) => (t.goalId === id ? { ...t, goalId: undefined } : t)) })),
+    updateGoal: (id, patch) => set((s) => ({ goals: s.goals.map((g) => (g.id === id ? { ...g, ...patch, id } : g)) })),
+    deleteGoal: (id) =>
+      set((s) => {
+        const gone = new Set(s.tasks.filter((t) => t.goalId === id && t.status !== 'done').map((t) => t.id))
+        return {
+          goals: s.goals.filter((g) => g.id !== id),
+          tasks: s.tasks.filter((t) => !gone.has(t.id)).map((t) => (t.goalId === id ? { ...t, goalId: undefined } : t)),
+          messages: s.messages.map((m) => (m.taskId && gone.has(m.taskId) && (m.state === 'queued' || m.state === 'scheduled') ? { ...m, state: 'cancelled' as const } : m)),
+          memos: s.memos.map((m) => (m.taskId && gone.has(m.taskId) ? { ...m, taskId: undefined } : m)),
+          ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId },
+        }
+      }),
+
+    addEvent: (e) => set((s) => ({ events: [...s.events, { id: uid(), ...e }] })),
     deleteEvent: (id) => set((s) => ({ events: s.events.filter((e) => e.id !== id) })),
 
     inboxToTask: (id) => {
       const it = get().inbox.find((x) => x.id === id)
       if (!it) return
-      const title = it.text.length > 70 ? it.text.slice(0, 67) + '…' : it.text
-      get().addTask({ title: `${it.from}: ${title}`, notes: it.text, source: 'inbox', due: addDays(new Date(), 1).toISOString(), history: [{ at: now(), text: `Из входящего (${it.from})` }] })
+      const short = it.text.length > 70 ? it.text.slice(0, 67) + '…' : it.text
+      const due = addDays(new Date(), 1)
+      due.setHours(12, 0, 0, 0)
+      const from = get().people.find((p) => p.name === it.from)
+      get().addTask({ title: `${it.from}: ${short}`, notes: it.text, spaceId: it.spaceId, source: 'inbox', due: due.toISOString(), withIds: from ? [from.id] : undefined, history: [{ at: iso(), text: `Из входящего: ${it.from}, ${channelName(it.source)}` }] })
       set((s) => ({ inbox: s.inbox.map((x) => (x.id === id ? { ...x, processed: true } : x)) }))
-      get().say('Превратил в дело')
+      get().say('Сделал делом на завтра')
     },
     inboxDismiss: (id) => set((s) => ({ inbox: s.inbox.map((x) => (x.id === id ? { ...x, processed: true } : x)) })),
 
+    // ───── Пространства ─────
+
+    addSpace: (name, type) => {
+      const id = uid()
+      set((s) => ({ spaces: [...s.spaces, { id, name, type }] }))
+    },
+    updateSpace: (id, patch) => set((s) => ({ spaces: s.spaces.map((x) => (x.id === id ? { ...x, ...patch, id } : x)) })),
+    deleteSpace: (id) =>
+      set((s) => {
+        if (s.spaces.length < 2) return {}
+        const spaces = s.spaces.filter((x) => x.id !== id)
+        const gone = new Set(s.people.filter((p) => p.spaceId === id).map((p) => p.id))
+        const keep = <T extends { spaceId: string }>(list: T[]) => list.filter((x) => x.spaceId !== id)
+        return {
+          spaces,
+          tasks: keep(s.tasks), people: keep(s.people), txns: keep(s.txns), goals: keep(s.goals), events: keep(s.events),
+          inbox: keep(s.inbox), aiLog: keep(s.aiLog), notices: keep(s.notices), memos: keep(s.memos),
+          messages: s.messages.filter((m) => !gone.has(m.personId)),
+          ui: { ...s.ui, ...closed, spaceId: s.ui.spaceId === id ? spaces[0].id : s.ui.spaceId },
+        }
+      }),
+
+    // ───── Настройки и данные ─────
+
     setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
-    resetDemo: () => set(() => ({ ...makeSeed(), settings: { ...makeSeed().settings, onboarded: true } })),
+    resetDemo: () =>
+      set((s) => {
+        // Прежние записи не пропадают: копию можно вернуть в настройках
+        backupData({ ...pickData(s), schema: SCHEMA })
+        const seed = makeSeed()
+        return { ...seed, settings: { ...seed.settings, userName: s.settings.userName, city: s.settings.city, onboarded: true }, ui: { ...s.ui, ...closed, spaceId: seed.spaces[0].id, focusPersonId: null } }
+      }),
     clearAll: () =>
-      set((s) => ({ tasks: [], people: [], messages: [], txns: [], goals: [], events: [], inbox: [], aiLog: [], settings: { ...s.settings, onboarded: true } })),
-    importData: (d) => set(() => ({ ...d })),
+      set((s) => {
+        backupData({ ...pickData(s), schema: SCHEMA })
+        const empty = makeEmpty()
+        return { ...empty, settings: { ...s.settings, onboarded: true, fromV1: undefined }, ui: { ...s.ui, ...closed, spaceId: empty.spaces[0].id, focusPersonId: null } }
+      }),
+    importData: (raw) => {
+      const d = migrate(raw)
+      if (!d) return false
+      set((s) => ({ ...d, ui: { ...s.ui, ...closed, spaceId: d.spaces[0].id, focusPersonId: null } }))
+      return true
+    },
+    restoreBackup: () => {
+      const d = loadBackup()
+      if (!d) return false
+      set((s) => {
+        backupData({ ...pickData(s), schema: SCHEMA })
+        return { ...d, ui: { ...s.ui, ...closed, spaceId: d.spaces[0].id, focusPersonId: null } }
+      })
+      return true
+    },
   }
 })
 
-// Сохранение (local-first): всё состояние, кроме интерфейса, лежит на устройстве
+// Сохранение на устройстве при каждом изменении данных
+let lastSaved = ''
 useStore.subscribe((s) => {
-  const { tasks, people, messages, txns, goals, events, inbox, aiLog, settings } = s
-  storage.set(KEY, JSON.stringify({ schema: SCHEMA, tasks, people, messages, txns, goals, events, inbox, aiLog, settings }))
+  const json = JSON.stringify({ ...pickData(s), schema: SCHEMA })
+  if (json === lastSaved) return
+  lastSaved = json
+  saveData(JSON.parse(json))
 })
 
 export function exportData(): string {
-  const { tasks, people, messages, txns, goals, events, inbox, aiLog, settings } = useStore.getState()
-  return JSON.stringify({ tasks, people, messages, txns, goals, events, inbox, aiLog, settings }, null, 2)
+  return JSON.stringify({ ...pickData(useStore.getState()), schema: SCHEMA }, null, 2)
 }
 
-// ───── Форматирование и производные показатели ─────
-
-const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
-const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
-
-export function dayDiff(iso: string) {
-  const a = new Date(iso); a.setHours(0, 0, 0, 0)
-  const b = new Date(); b.setHours(0, 0, 0, 0)
-  return Math.round((a.getTime() - b.getTime()) / 864e5)
-}
-
-export function fmtTime(iso: string) {
-  const d = new Date(iso)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-export function fmtDue(iso: string, hasTime?: boolean) {
-  const d = new Date(iso)
-  const diff = dayDiff(iso)
-  let day: string
-  if (diff === 0) day = 'сегодня'
-  else if (diff === 1) day = 'завтра'
-  else if (diff === -1) day = 'вчера'
-  else if (diff > 1 && diff < 7) day = WD[d.getDay()] + ', ' + d.getDate() + ' ' + MON[d.getMonth()]
-  else day = d.getDate() + ' ' + MON[d.getMonth()]
-  return hasTime ? `${day}, ${fmtTime(iso)}` : day
-}
-
-export function fmtMoney(n: number, cur: string) {
-  return Math.round(n).toLocaleString('ru-RU').replace(/,/g, ' ') + ' ' + cur
-}
-
-export function isOverdue(t: Task) {
-  if (t.status === 'done' || !t.due) return false
-  return t.hasTime ? new Date(t.due) < new Date() : dayDiff(t.due) < 0
-}
-
-// Индекс надёжности: доля поручений, выполненных в срок, с поправкой на текущие просрочки
-export function reliability(personId: string, tasks: Task[]) {
-  const mine = tasks.filter((t) => t.assigneeId === personId)
-  const done = mine.filter((t) => t.status === 'done')
-  const onTime = done.filter((t) => !t.due || !t.doneAt || dayDiff(t.doneAt) - dayDiff(t.due) <= 0).length
-  const overdueNow = mine.filter(isOverdue).length
-  const total = done.length + overdueNow
-  if (!total) return { score: null as number | null, done: 0, onTime: 0, overdueNow, active: mine.length - done.length }
-  return { score: Math.round((onTime / total) * 100), done: done.length, onTime, overdueNow, active: mine.length - done.length }
-}
-
-// Прогноз срыва срока
-export function riskOf(t: Task, tasks: Task[]): { level: 'high' | 'mid' | 'low'; why: string } | null {
-  if (t.status === 'done' || !t.due) return null
-  if (isOverdue(t)) return { level: 'high', why: 'Срок прошёл' }
-  const diff = dayDiff(t.due)
-  if (t.assigneeId) {
-    const r = reliability(t.assigneeId, tasks)
-    if (r.score !== null && r.score < 70 && diff <= 2 && t.status === 'todo') return { level: 'high', why: `Исполнитель срывает ${100 - r.score}% сроков и ещё не начал` }
-    if (diff <= 0 && t.status === 'todo') return { level: 'mid', why: 'Срок сегодня, а работа не начата' }
-    if (r.active >= 4 && diff <= 2) return { level: 'mid', why: `У исполнителя ${r.active} активных задач` }
-  } else if (diff <= 0 && t.status === 'todo' && t.priority === 1) return { level: 'mid', why: 'Важное дело на сегодня не начато' }
-  return null
-}
-
-// Автоплан дня: раскладывает дела без времени в свободные окна между встречами
-export interface Slot { start: Date; end: Date; title: string; kind: 'event' | 'task'; id: string; fixed: boolean }
-
-export function autoplan(s: Pick<State, 'tasks' | 'events' | 'settings'>, face: Face): { slots: Slot[]; overflow: Task[] } {
-  const day = new Date()
-  const at = (h: number, m = 0) => { const d = new Date(day); d.setHours(h, m, 0, 0); return d }
-  const fixed: Slot[] = []
-  for (const e of s.events) if (e.face === face && dayDiff(e.start) === 0) fixed.push({ start: new Date(e.start), end: new Date(e.end), title: e.title, kind: 'event', id: e.id, fixed: true })
-  const mine = s.tasks.filter((t) => t.face === face && !t.assigneeId && t.status !== 'done' && t.due && dayDiff(t.due) <= 0)
-  for (const t of mine.filter((t) => t.hasTime && dayDiff(t.due!) === 0)) {
-    const st = new Date(t.due!)
-    fixed.push({ start: st, end: new Date(st.getTime() + (t.durationMin ?? 30) * 60000), title: t.title, kind: 'task', id: t.id, fixed: true })
-  }
-  fixed.sort((a, b) => a.start.getTime() - b.start.getTime())
-  const flex = mine.filter((t) => !(t.hasTime && dayDiff(t.due!) === 0)).sort((a, b) => a.priority - b.priority || dayDiff(a.due!) - dayDiff(b.due!))
-  const slots: Slot[] = [...fixed]
-  const overflow: Task[] = []
-  let cursor = new Date(Math.max(at(s.settings.workStart).getTime(), roundUp(new Date()).getTime()))
-  const endDay = at(s.settings.workEnd)
-  for (const t of flex) {
-    const dur = (t.durationMin ?? 30) * 60000
-    let placed = false
-    while (cursor.getTime() + dur <= endDay.getTime()) {
-      const clash = slots.find((x) => x.start.getTime() < cursor.getTime() + dur && x.end.getTime() > cursor.getTime())
-      if (clash) { cursor = new Date(clash.end.getTime() + 10 * 60000); continue }
-      slots.push({ start: new Date(cursor), end: new Date(cursor.getTime() + dur), title: t.title, kind: 'task', id: t.id, fixed: false })
-      cursor = new Date(cursor.getTime() + dur + 10 * 60000)
-      placed = true
-      break
-    }
-    if (!placed) overflow.push(t)
-  }
-  slots.sort((a, b) => a.start.getTime() - b.start.getTime())
-  return { slots, overflow }
-}
-
-function roundUp(d: Date) {
-  const x = new Date(d)
-  x.setMinutes(Math.ceil(x.getMinutes() / 15) * 15, 0, 0)
-  return x
+/** Подпись состояния сообщения в переписке: отправил ли его владелец. */
+export function messageState(m: Message, now = new Date()): string {
+  if (m.from !== 'assistant' || m.handed === 'old') return ''
+  if (m.handed) return 'отправлено вами'
+  return isPending(m, now) ? 'ждёт отправки' : 'не отправлено'
 }

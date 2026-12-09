@@ -1,9 +1,18 @@
-// Локальный «ИИ-разборщик» русских фраз.
-// Когда будет подключён ключ Claude, этот модуль заменяется вызовом модели
-// с тем же контрактом (ParseResult), а правила остаются запасным режимом офлайн.
+// Локальный разборщик русских фраз: запасной режим ассистента, который работает без сети.
+// Когда появится ключ модели, те же функции (parsePhrase, parseReply, breakdownGoal)
+// будет выполнять она, а правила ниже останутся для офлайна. Контракт результата общий.
 
-import type { Face, Person, Recur } from '../types'
+import type { Person, Recur, Space } from '../types'
 import { parseDate } from './dates'
+import { parseMemo, parsePersonIntro, type MemoDraft, type PersonDraft } from './life'
+import { detectPlan } from './plans'
+
+export interface ParseContext {
+  people: Person[]
+  spaces: Space[]
+  spaceId: string
+  now?: Date
+}
 
 export type ParseResult =
   | {
@@ -12,82 +21,130 @@ export type ParseResult =
       due?: Date
       hasTime: boolean
       assigneeId?: string
+      withIds: string[]
       priority: 1 | 2 | 3
       recur: Recur
-      face: Face
+      spaceId: string
     }
-  | { kind: 'expense' | 'income'; amount: number; category: string; note: string; face: Face }
-  | { kind: 'goal'; title: string; deadline?: Date; face: Face }
-  | { kind: 'event'; title: string; start: Date; durationMin: number; withIds: string[]; face: Face }
+  | { kind: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }
+  /** Цель или дело из нескольких шагов: ассистент задаст вопросы и соберёт дорожную карту. */
+  | { kind: 'plan'; title: string; archetype: string; fit: 'exact' | 'generic'; spaceId: string }
+  /** Срок, который стоит помнить: страховка, документ, обслуживание. */
+  | { kind: 'memo'; memo: MemoDraft; spaceId: string }
+  /** Новый человек, описанный одной фразой. */
+  | { kind: 'person'; draft: PersonDraft; spaceId: string }
+  | { kind: 'event'; title: string; start: Date; durationMin: number; withIds: string[]; spaceId: string }
   | { kind: 'fact'; personId: string; fact: string }
+  | { kind: 'promise'; personId: string; text: string }
 
-const HOME_WORDS = /(дом[ауе]?|семь|дет(и|ей|ям)|сын|доч|жен[аеуы]|муж|мам|пап|урок|школ|садик|продукт|квартир|дач)/i
+const HOME_WORDS = /(^|[^а-яё])(дом[ауе]?|семь[яеию]|дет(и|ей|ям)|сын[ауе]?|доч[ькеи]+|жен[аеуы]|муж[ауе]?|мам[аеуы]|пап[аеуы]|урок[иа]?|школ[аеуы]|садик|продукт[ыов]*|квартир[аеуы]|дач[аеуи])([^а-яё]|$)/i
 
 const CATEGORIES: [RegExp, string][] = [
-  [/(продукт|магазин|супермаркет|еда|пятёрочк|перекрёст|migros|carrefour)/i, 'Продукты'],
+  [/(продукт|магазин|супермаркет|еда|еду|пятёрочк|перекрёст|migros|carrefour)/i, 'Продукты'],
   [/(кафе|ресторан|кофе|обед|ужин|доставк)/i, 'Кафе и доставка'],
   [/(такси|бензин|топлив|метро|парковк|транспорт|машин)/i, 'Транспорт'],
   [/(аренд|коммунал|квартир|свет|интернет|связь)/i, 'Жильё и связь'],
-  [/(школ|кружок|секци|игрушк|репетитор|садик|дет)/i, 'Дети'],
+  [/(школ|кружок|кружк|секци|игрушк|репетитор|садик|детск)/i, 'Дети'],
   [/(аптек|врач|клиник|лекарств|анализ)/i, 'Здоровье'],
   [/(реклам|маркетинг|таргет|продвижен)/i, 'Маркетинг'],
-  [/(зарплат|оклад|аванс|премия)/i, 'Зарплаты'],
+  [/(зарплат|оклад|аванс|преми)/i, 'Зарплаты'],
   [/(офис|канцеляр|оборудован|ноутбук|сервер|подписк)/i, 'Офис и сервисы'],
   [/(налог|ндс|пошлин)/i, 'Налоги'],
   [/(одежд|обув)/i, 'Одежда'],
   [/(подар)/i, 'Подарки'],
 ]
 
-export function stemOf(name: string) {
-  const first = name.trim().split(/\s+/)[0].toLowerCase()
-  if (first.length <= 3) return first
-  return first.replace(/(ия|ья|ей|ий|ая|а|я|ь|й|е|о)$/u, '')
+// Уменьшительные формы имён: «Поручи Диме» должно находить Дмитрия
+const ALIASES: Record<string, string[]> = {
+  'александр': ['саша', 'шура'], 'александра': ['саша'], 'алексей': ['лёша', 'леша'], 'анастасия': ['настя'],
+  'анна': ['аня'], 'андрей': ['андрюша'], 'виктор': ['витя'], 'виктория': ['вика'], 'владимир': ['вова', 'володя'],
+  'галина': ['галя'], 'дарья': ['даша'], 'дмитрий': ['дима', 'митя'], 'евгений': ['женя'], 'евгения': ['женя'],
+  'екатерина': ['катя'], 'елена': ['лена'], 'иван': ['ваня'], 'ирина': ['ира'], 'константин': ['костя'],
+  'ксения': ['ксюша'], 'людмила': ['люда'], 'мария': ['маша'], 'михаил': ['миша'], 'наталья': ['наташа'],
+  'николай': ['коля'], 'ольга': ['оля'], 'павел': ['паша'], 'пётр': ['петя'], 'полина': ['поля'],
+  'светлана': ['света'], 'сергей': ['серёжа', 'сережа'], 'софья': ['соня'], 'татьяна': ['таня'], 'юлия': ['юля'],
+  'юрий': ['юра'],
 }
 
-export function findPerson(text: string, people: Person[]): Person | undefined {
-  const words = text.toLowerCase().split(/[^а-яёa-z]+/u).filter(Boolean)
-  for (const p of people) {
-    const stem = stemOf(p.name)
-    const full = p.name.split(/\s+/)[0].toLowerCase()
-    if (stem.length < 2) continue
-    if (words.some((w) => w === full || (w.startsWith(stem) && w.length <= full.length + 3))) return p
+/** Падежные формы имени или слова: «иван» → иван, ивана, ивану, иваном, иване. */
+export function wordForms(word: string): string[] {
+  const w = word.toLowerCase()
+  if (!/^[а-яё]+$/.test(w)) return [w]
+  const stem = w.slice(0, -1)
+  const last = w.slice(-1)
+  if (w.endsWith('ия')) return [w, stem + 'и', stem + 'ю', stem + 'ей']
+  if (last === 'а') {
+    const soft = /[гкхжчшщ]$/.test(stem)
+    return [w, stem + (soft ? 'и' : 'ы'), stem + 'е', stem + 'у', stem + 'ой', stem + 'ей']
   }
-  return undefined
+  if (last === 'я') return [w, stem + 'и', stem + 'е', stem + 'ю', stem + 'ей']
+  if (last === 'й') return [w, stem + 'я', stem + 'ю', stem + 'ем', stem + 'е', stem + 'и']
+  if (last === 'ь') return [w, stem + 'я', stem + 'ю', stem + 'ем', stem + 'е']
+  if (/[бвгджзклмнпрстфхцчшщ]/.test(last)) return [w, w + 'а', w + 'у', w + 'ом', w + 'е']
+  return [w]
 }
 
-function isInflectedLead(text: string, p: Person) {
-  const first = text.trim().split(/\s+/)[0]?.toLowerCase().replace(/[^а-яёa-z]/giu, '') ?? ''
-  const nom = p.name.split(/\s+/)[0].toLowerCase()
-  return first !== nom && first.startsWith(stemOf(p.name)) && /(у|е|ю|и)$/u.test(first)
+interface PersonHit {
+  person: Person
+  word: string // слово во фразе, по которому нашли человека
+  index: number // номер слова во фразе
+  byRole: boolean
 }
 
-function removePerson(text: string, p: Person) {
-  const stem = stemOf(p.name)
-  return text.replace(new RegExp(`(^|\\s)${stem}[а-яё]{0,4}(?=\\s|$|[,.:!?])`, 'iu'), ' ')
+const tokenize = (text: string) => text.toLowerCase().split(/[^а-яёa-z0-9-]+/i).filter(Boolean)
+
+/** Находит во фразе людей по имени, уменьшительной форме или роли («бухгалтеру»). */
+export function findPeople(text: string, people: Person[], preferSpaceId?: string): PersonHit[] {
+  const words = tokenize(text)
+  const hits: PersonHit[] = []
+  const ordered = [...people].sort((a, b) => Number(b.spaceId === preferSpaceId) - Number(a.spaceId === preferSpaceId))
+  for (const p of ordered) {
+    const first = p.name.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+    if (first.length < 2) continue
+    const names = [first, ...(ALIASES[first] ?? [])]
+    const forms = new Set(names.flatMap(wordForms))
+    const i = words.findIndex((w) => forms.has(w))
+    if (i >= 0 && !hits.some((h) => h.index === i)) hits.push({ person: p, word: words[i], index: i, byRole: false })
+  }
+  // По роли ищем только если она однозначна: «бухгалтеру» при одном бухгалтере
+  const heads = new Map<string, Person[]>()
+  for (const p of ordered) {
+    const head = p.role.trim().split(/[\s,]+/)[0]?.toLowerCase() ?? ''
+    if (head.length >= 4 && /^[а-яё]+$/.test(head)) heads.set(head, [...(heads.get(head) ?? []), p])
+  }
+  for (const [head, list] of heads) {
+    if (list.length !== 1 || hits.some((h) => h.person.id === list[0].id)) continue
+    const forms = new Set(wordForms(head))
+    const i = words.findIndex((w) => forms.has(w))
+    if (i >= 0 && !hits.some((h) => h.index === i)) hits.push({ person: list[0], word: words[i], index: i, byRole: true })
+  }
+  return hits.sort((a, b) => a.index - b.index)
+}
+
+function removeWord(text: string, word: string): string {
+  return text.replace(new RegExp(`(^|[^а-яёa-z])${word}(?=[^а-яёa-z]|$)[,:]?`, 'i'), '$1')
 }
 
 function detectRecur(text: string): { recur: Recur; rest: string } {
   const rules: [RegExp, Recur][] = [
     [/каждый\s+день|ежедневно/i, 'daily'],
     [/по\s+будням|каждый\s+будний\s+день/i, 'weekdays'],
-    [/каждую\s+неделю|еженедельно|каждый\s+(понедельник|вторник|четверг)|каждую\s+(среду|пятницу|субботу)|каждое\s+воскресенье/i, 'weekly'],
+    [/каждую\s+неделю|еженедельно|кажд(?:ый|ую|ое)\s+(понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)/i, 'weekly'],
     [/каждый\s+месяц|ежемесячно/i, 'monthly'],
   ]
   for (const [re, r] of rules) {
     const m = text.match(re)
-    if (m) {
-      // «каждый понедельник» оставляем день недели для расчёта первой даты
-      const keepDay = m[1] ? ` в ${m[1]} ` : ' '
-      return { recur: r, rest: text.replace(re, keepDay) }
-    }
+    // «каждый понедельник» оставляем как «в понедельник», чтобы посчитать первую дату
+    if (m) return { recur: r, rest: text.replace(re, m[1] ? ` в ${m[1]} ` : ' ') }
   }
   return { recur: null, rest: text }
 }
 
-function cleanTitle(s: string) {
+function cleanTitle(s: string): string {
   let t = s
     .replace(/^\s*(пожалуйста|надо|нужно|необходимо|не\s+забыть|напомни\s+мне|напомни|задача:?|добавь|создай)\s+/i, '')
-    .replace(/\s+(пожалуйста)\b/gi, '')
+    .replace(/\s+пожалуйста(?=\s|$)/gi, '')
+    .replace(/\s+(до|к|на|в|с)\s*$/i, '')
     .replace(/\s+/g, ' ')
     .replace(/^[\s,.:;—-]+|[\s,.:;—-]+$/g, '')
     .trim()
@@ -95,163 +152,167 @@ function cleanTitle(s: string) {
   return t
 }
 
-function parseAmount(text: string): number | undefined {
-  const m = text.match(/(\d[\d\s]*(?:[.,]\d+)?)\s*(к|тыс\.?|тысяч[иа]?|млн)?\s*(₽|руб|р\.?|\$|usd|€|eur|лир|tl|aed|дирхам)?/i)
-  if (!m) return undefined
-  let n = Number(m[1].replace(/\s/g, '').replace(',', '.'))
-  const mult = m[2]?.toLowerCase()
-  if (mult) n *= mult.startsWith('млн') ? 1_000_000 : 1000
-  return Number.isFinite(n) && n > 0 ? n : undefined
+const AMOUNT = /(\d[\d\s]*(?:[.,]\d+)?)\s*(к(?=\s|$)|тыс\.?|тысяч[иа]?|млн)?\s*(₽|руб(?:лей|ля|\.)?|р\.?(?=\s|$)|\$|usd|€|eur|лир[ыа]?|tl|aed|дирхам(?:ов|а)?)?/gi
+
+/** Сумма из фразы: число с валютой или множителем важнее, иначе самое большое число. */
+export function parseAmount(text: string): { amount: number; match: string } | undefined {
+  let best: { amount: number; match: string; marked: boolean } | undefined
+  for (const m of text.matchAll(AMOUNT)) {
+    let n = Number(m[1].replace(/\s/g, '').replace(',', '.'))
+    if (!Number.isFinite(n) || n <= 0) continue
+    const mult = m[2]?.toLowerCase()
+    if (mult) n *= mult.startsWith('млн') ? 1_000_000 : 1000
+    const marked = !!(m[2] || m[3])
+    if (!best || (marked && !best.marked) || (marked === best.marked && n > best.amount)) best = { amount: n, match: m[0], marked }
+  }
+  return best && { amount: best.amount, match: best.match }
 }
 
-export function parsePhrase(input: string, people: Person[], face: Face, now = new Date()): ParseResult {
+const SPEND = /^(потратил[аи]?|купил[аи]?|заплатил[аи]?|оплатил[аи]?|расход|траты?|минус)(?=\s|:|$)/i
+const EARN = /^(получил[аи]?|доход|пришл[оаи]|заработал[аи]?|поступлени[ея]|плюс)(?=\s|:|$)/i
+const DELEGATE = /^\s*(поручи|поручить|скажи|попроси|передай|пусть|делегируй|напомни)\s+/i
+
+export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
+  const now = ctx.now ?? new Date()
   const raw = input.trim()
   const low = raw.toLowerCase()
+  const home = ctx.spaces.find((s) => s.type === 'family') ?? ctx.spaces.find((s) => s.type === 'personal')
+  const spaceFor = (text: string) => (home && HOME_WORDS.test(text) ? home.id : ctx.spaceId)
 
-  // Запомнить факт о человеке
-  const fm = raw.match(/^(запомни|заметка)[,:]?\s*(?:что\s+)?(.+)$/i)
+  // «Запомни, что Дмитрий в отпуске до 20-го» — факт о человеке
+  const fm = raw.match(/^(?:запомни|заметка)[,:]?\s*(?:что\s+)?(.+)$/i)
   if (fm) {
-    const p = findPerson(fm[2], people)
-    if (p) return { kind: 'fact', personId: p.id, fact: cleanTitle(fm[2]) }
+    const hit = findPeople(fm[1], ctx.people, ctx.spaceId)[0]
+    if (hit) return { kind: 'fact', personId: hit.person.id, fact: cleanTitle(fm[1]) }
+  }
+
+  // «Обещал Ивану обсудить повышение» — обещание в карточку человека
+  const pm = raw.match(/^(?:я\s+)?(?:по)?обещал[аи]?\s+(.+)$/i)
+  if (pm) {
+    const hit = findPeople(pm[1], ctx.people, ctx.spaceId)[0]
+    if (hit) return { kind: 'promise', personId: hit.person.id, text: cleanTitle(removeWord(pm[1], hit.word)) }
   }
 
   // Деньги
-  const isIncome = /^(получил[аи]?|доход|пришл[оа]|заработал[аи]?|поступлени[ея]|оплатил[аи]?\s+клиент|клиент\s+оплатил)/i.test(low)
-  const isExpense = /^(потратил[аи]?|купил[аи]?|заплатил[аи]?|оплатил[аи]?|расход|траты?|минус)(?=\s|$)/i.test(low)
-  if (isIncome || isExpense) {
-    const amount = parseAmount(raw.replace(/^\D+/, (m) => m))
-    if (amount) {
-      const cat = CATEGORIES.find(([re]) => re.test(low))?.[1] ?? (isIncome ? 'Поступления' : 'Прочее')
-      const note = cleanTitle(
-        raw
-          .replace(/^(потратил[аи]?|купил[аи]?|заплатил[аи]?|оплатил[аи]?|расход|траты?|минус|получил[аи]?|доход|пришл[оа]|заработал[аи]?|поступлени[ея])\s*/i, '')
-          .replace(/(\d[\d\s]*(?:[.,]\d+)?)\s*(к|тыс\.?|тысяч[иа]?|млн)?\s*(₽|руб(лей|ля)?|р\.?|\$|usd|€|eur|лир[ыа]?|tl|aed|дирхам(ов)?)?/i, '')
-          .replace(/^\s*(на|за)\s+/i, ''),
-      )
-      return {
-        kind: isIncome ? 'income' : 'expense',
-        amount,
-        category: cat,
-        note: note || cat,
-        face: HOME_WORDS.test(low) || cat === 'Продукты' || cat === 'Дети' ? 'home' : face,
-      }
+  const earn = EARN.test(low)
+  const spend = SPEND.test(low)
+  if (earn || spend) {
+    const body = raw.replace(spend ? SPEND : EARN, '')
+    const found = parseAmount(body)
+    if (found) {
+      const category = CATEGORIES.find(([re]) => re.test(low))?.[1] ?? (earn ? 'Поступления' : 'Прочее')
+      const note = cleanTitle(body.replace(found.match, ' ').replace(/^\s*[:—-]?\s*(на|за)\s+/i, ' ').replace(/\s+(на|за)\s*$/i, ''))
+      const homey = category === 'Продукты' || category === 'Дети' || HOME_WORDS.test(low)
+      return { kind: earn ? 'income' : 'expense', amount: found.amount, category, note: note || category, spaceId: home && homey ? home.id : ctx.spaceId }
     }
   }
 
-  // Цель
-  const gm = raw.match(/^(цель|моя\s+цель|хочу)\s*[:—-]?\s*(.+)$/i)
-  if (gm && (/^цель|моя\s+цель/i.test(low) || /\s(к|до)\s/i.test(gm[2]))) {
-    const d = parseDate(gm[2], now)
-    let title = d.rest
-    const season = title.match(/\s*(?:к|до)\s+(лету|осени|зиме|весне|нового\s+года|концу\s+года)\s*/i)
-    let deadline = d.date
-    if (season) {
-      const y = now.getFullYear()
-      const map: Record<string, Date> = {
-        'лету': new Date(y + (now.getMonth() >= 5 ? 1 : 0), 5, 1),
-        'осени': new Date(y + (now.getMonth() >= 8 ? 1 : 0), 8, 1),
-        'зиме': new Date(y, 11, 1),
-        'весне': new Date(y + (now.getMonth() >= 2 ? 1 : 0), 2, 1),
-      }
-      const key = season[1].toLowerCase()
-      deadline = map[key] ?? new Date(y, 11, 31)
-      title = title.replace(season[0], ' ')
-    }
-    return { kind: 'goal', title: cleanTitle(title.replace(/\s(к|до)\s*$/i, '')), deadline, face: HOME_WORDS.test(low) ? 'home' : face }
+  // Новый человек одной фразой: «Лейла — моя сестра, живёт в Москве, работает риелтором»
+  const intro = parsePersonIntro(raw)
+  if (intro) {
+    const known = findPeople(intro.name, ctx.people)[0]?.person
+    const surname = (n: string) => n.trim().split(/\s+/)[1]?.toLowerCase()
+    // Тёзка — другой человек: названа другая фамилия либо это родственник, а в «Людях» под этим именем коллега
+    const namesake = !!known && ((!!surname(intro.name) && !!surname(known.name) && surname(intro.name) !== surname(known.name)) || (intro.home && known.spaceId !== home?.id))
+    if (!known || namesake) return { kind: 'person', draft: intro, spaceId: intro.home && home ? home.id : ctx.spaceId }
+    // О знакомом человеке рассказали подробнее: дописываем в его профиль, а не заводим дело
+    return { kind: 'fact', personId: known.id, fact: cleanTitle(raw.replace(/^[^—–:-]+?\s*(?:—|–|-|это|:)\s*/, '')) }
   }
 
-  // Встреча / созвон
-  if (/^(встреч[аиу]|созвон|звонок|совещание|планёрк|планерк|собрание|митинг|зум|zoom)/i.test(low)) {
-    const d = parseDate(raw, now)
+  // Срок, который стоит помнить: «оформил ОСАГО на машину», «загранпаспорт до 12 мая 2031»
+  const memo = parseMemo(raw, now)
+  if (memo) return { kind: 'memo', memo, spaceId: /(?:компани|офис|фирм|сотрудник|домен|хостинг|договор)/i.test(low) ? ctx.spaceId : home?.id ?? ctx.spaceId }
+
+  // Встреча или созвон с точным временем — событие календаря
+  if (/^(встреч[аиу]|созвон|звонок|совещани[ея]|планёрк[аиу]|планерк[аиу]|собрани[ея]|митинг|зум|zoom)(?=\s|$)/i.test(low)) {
+    const dur = raw.match(/\sна\s+(\d+)\s*(минут[уы]?|мин|час(?:а|ов)?)(?=\s|$)/i)
+    const d = parseDate(dur ? raw.replace(dur[0], ' ') : raw, now)
     if (d.date && d.hasTime) {
-      const withIds: string[] = []
-      let title = d.rest
-      for (const p of people) {
-        if (findPerson(title, [p])) {
-          withIds.push(p.id)
-        }
-      }
-      const dur = raw.match(/на\s+(\d+)\s*(минут|мин|час)/i)
-      const durationMin = dur ? Number(dur[1]) * (dur[2].startsWith('час') ? 60 : 1) : 60
-      title = title.replace(/на\s+\d+\s*(минут[уы]?|мин|час(а|ов)?)/i, '')
-      return { kind: 'event', title: cleanTitle(title), start: d.date, durationMin, withIds, face }
+      const hits = findPeople(d.rest, ctx.people, ctx.spaceId)
+      const durationMin = dur ? Number(dur[1]) * (dur[2].toLowerCase().startsWith('час') ? 60 : 1) : 60
+      return { kind: 'event', title: cleanTitle(d.rest), start: d.date, durationMin, withIds: hits.map((h) => h.person.id), spaceId: hits[0]?.person.spaceId ?? spaceFor(low) }
     }
   }
 
-  // Задача / поручение
-  const { recur, rest: noRecur } = detectRecur(' ' + raw + ' ')
-  const priority: 1 | 2 | 3 = /(срочно|важно|горит|asap|немедленно|сейчас\s+же)/i.test(low) ? 1 : /(когда-нибудь|не\s+срочно|потом)/i.test(low) ? 3 : 2
-  let text = noRecur.replace(/\s*,?\s*(срочно|важно|горит|asap|немедленно|не\s+срочно|когда-нибудь)\s*,?/gi, ' ')
-
-  let assignee: Person | undefined
-  const delegate = text.match(/^\s*(поручи|поручить|скажи|попроси|передай|пусть|напомни|делегируй)\s+/i)
-  const person = findPerson(text, people)
-  if (person && (delegate || /^\s*[А-ЯЁ][а-яё]+(у|е|ю|и)?[,:]/u.test(text))) {
-    assignee = person
-    text = removePerson(text, person)
-  } else if (person && isInflectedLead(text, person)) {
-    // «Лене забрать посылку» — имя в дательном падеже в начале фразы
-    assignee = person
-    text = removePerson(text, person)
-  } else if (person && /(поручи|скажи|попроси|передай|пусть)/i.test(text)) {
-    assignee = person
-    text = removePerson(text, person)
+  // Большая цель или дело из нескольких шагов. Поручение человеку («Иван, организуй…») остаётся поручением.
+  const leadName = findPeople(raw, ctx.people, ctx.spaceId).find((h) => h.index === 0)
+  // «Иван, организуй…»: обращение по имени и повелительная форма, даже если человека ещё нет в «Людях»
+  const addressed = /^\s*[А-ЯЁ][а-яё]+\s*,\s*(?![а-яё]*(?:ть|ться|чь|ти)\s)[а-яё]+(?:й|и|ь|те)\s/.test(raw)
+  if (!DELEGATE.test(raw) && !addressed && !(leadName && new RegExp(`^\\s*${leadName.word}\\s*[,:]`, 'i').test(raw))) {
+    const plan = detectPlan(raw)
+    if (plan) return { kind: 'plan', title: plan.title, archetype: plan.archetype, fit: plan.fit, spaceId: spaceFor(low) }
   }
-  text = text.replace(/^\s*(поручи|поручить|скажи|попроси|передай|пусть|напомни|делегируй)\s+/i, ' ')
+
+  // Дело или поручение
+  const { recur, rest: noRecur } = detectRecur(' ' + raw + ' ')
+  const priority: 1 | 2 | 3 = /(срочно|важно|горит|asap|немедленно|сейчас\s+же)/i.test(low) ? 1 : /(когда-нибудь|не\s+срочно|не\s+к\s+спеху)/i.test(low) ? 3 : 2
+  let text = noRecur.replace(/\s*,?\s*(не\s+срочно|не\s+к\s+спеху|срочно|важно|горит|asap|немедленно|когда-нибудь)\s*[,!]?/gi, ' ').trim()
+
+  const hits = findPeople(text, ctx.people, ctx.spaceId)
+  let assignee: Person | undefined
+  const selfReminder = /^\s*напомни\s+мне(?=\s|$)/i.test(text)
+  const lead = hits.find((h) => h.index === 0)
+  if (!selfReminder && DELEGATE.test(text) && hits.length) {
+    assignee = hits[0].person
+    text = removeWord(text.replace(DELEGATE, ' '), hits[0].word)
+  } else if (lead) {
+    const nominative = lead.person.name.trim().split(/\s+/)[0].toLowerCase()
+    const vocative = new RegExp(`^\\s*${lead.word}\\s*[,:]`, 'i').test(text)
+    // «Иван, подготовь КП» или «Лене забрать посылку»: имя в начале фразы — это исполнитель
+    if (vocative || lead.word !== nominative) {
+      assignee = lead.person
+      text = removeWord(text, lead.word)
+    }
+  }
   text = text.replace(/^\s*,?\s*(чтобы|что\s+нужно|что\s+надо|что)\s+/i, ' ')
 
   const d = parseDate(text, now)
-  const title = cleanTitle(d.rest.replace(/\s(до|к|на)\s*$/i, ''))
-
+  const withIds = hits.filter((h) => h.person.id !== assignee?.id).map((h) => h.person.id)
   return {
     kind: 'task',
-    title: title || 'Новая задача',
+    title: cleanTitle(d.rest) || 'Новое дело',
     due: d.date,
     hasTime: d.hasTime,
     assigneeId: assignee?.id,
+    withIds,
     priority,
     recur,
-    face: HOME_WORDS.test(low) && !assignee ? 'home' : assignee ? assignee.face : face,
+    spaceId: assignee ? assignee.spaceId : hits[0] ? hits[0].person.spaceId : spaceFor(low),
   }
 }
 
-// Разбор ответа участника из мессенджера (WhatsApp/Telegram) по задаче
+// ───── Ответ участника из мессенджера ─────
+
 export type ReplyIntent =
+  | { type: 'stop' }
+  | { type: 'yes' }
+  | { type: 'bot' }
   | { type: 'done' }
   | { type: 'doing' }
   | { type: 'reschedule'; due?: Date }
-  | { type: 'question'; text: string }
   | { type: 'promise'; due?: Date }
+  | { type: 'question' }
   | { type: 'unknown' }
 
+const W = (words: string) => new RegExp(`(^|[^а-яёa-z])(${words})([^а-яёa-z]|$)`, 'i')
+
 export function parseReply(text: string, now = new Date()): ReplyIntent {
-  const t = text.toLowerCase()
-  if (/(не\s+успе|перенес|перенест|можно\s+(до|к|на)|задерж|не\s+получ|не\s+смогу)/i.test(t)) {
-    const d = parseDate(text, now)
-    return { type: 'reschedule', due: d.date }
-  }
-  if (/(готово|сделал|сделала|сделано|выполнил|выполнено|закончил|отправил|отправила|done|ок,?\s*всё|все\s+готово)/i.test(t)) return { type: 'done' }
-  if (/(сделаю|будет\s+готово|успею)/i.test(t)) {
-    const d = parseDate(text, now)
-    return { type: 'promise', due: d.date }
-  }
-  if (/(делаю|в\s+работе|начал|начала|занимаюсь|принял|принято|ок|хорошо|понял|поняла)/i.test(t)) return { type: 'doing' }
-  if (t.includes('?')) return { type: 'question', text }
+  const t = text.toLowerCase().trim()
+  if (/^(стоп|stop)(?=[^а-яёa-z]|$)/i.test(t) || /не\s+пишите\s+мне|отпишите\s+меня/i.test(t)) return { type: 'stop' }
+  if (W('бот|робот|нейросеть|нейросети').test(t) || /(ты|вы)\s+(живой\s+)?человек|искусственн/i.test(t)) return { type: 'bot' }
+  if (/(не\s+успе|перенес|перенест|можно\s+(до|к|на|в|во)\s|задерж|не\s+получ|не\s+смогу|опозда)/i.test(t)) return { type: 'reschedule', due: parseDate(text, now).date }
+  if (/(ещё|еще)?\s*не\s+(готов|сделал|выполн|закончил|отправил)/i.test(t)) return { type: 'doing' }
+  if (W('готово|готов|готова|сделал|сделала|сделали|сделано|выполнил|выполнила|выполнено|закончил|закончила|отправил|отправила|done').test(t)) return { type: 'done' }
+  if (W('сделаю|успею|пришлю|отправлю|закончу').test(t) || /будет\s+готово/i.test(t)) return { type: 'promise', due: parseDate(text, now).date }
+  if (/^(да|yes|ок|ok|окей|хорошо|согласен|согласна)[\s.!)]*$/i.test(t)) return { type: 'yes' }
+  if (W('делаю|начал|начала|занимаюсь|принял|приняла|принято|понял|поняла|беру|взял|взяла').test(t) || /в\s+работе/i.test(t)) return { type: 'doing' }
+  if (t.includes('?')) return { type: 'question' }
   return { type: 'unknown' }
 }
 
-// Разбивка цели на шаги (шаблоны до подключения модели)
-export function breakdownGoal(title: string): string[] {
-  const t = title.toLowerCase()
-  if (/(запуст|открыт|магазин|филиал|сайт|продукт|приложени)/.test(t))
-    return ['Сформулировать, что считается успешным запуском (цифры)', 'Собрать список работ и ответственных', 'Посчитать бюджет и сроки', 'Сделать минимальную версию', 'Показать 5–10 первым клиентам и собрать отзывы', 'Доработать по отзывам', 'Официальный запуск и анонс']
-  if (/(выуч|англ|язык|курс|экзамен|сертиф)/.test(t))
-    return ['Определить текущий уровень (тест)', 'Выбрать программу и формат занятий', 'Поставить 3 занятия в неделю в календарь', 'Каждую неделю — мини-проверка прогресса', 'Пробный экзамен за месяц до срока']
-  if (/(похуд|вес|спорт|бег|марафон|здоров|зал)/.test(t))
-    return ['Зафиксировать стартовые показатели', 'Выбрать план тренировок', 'Поставить тренировки в календарь (3 раза в неделю)', 'Настроить питание', 'Еженедельный замер и корректировка']
-  if (/(продаж|выручк|клиент|доход|прибыл)/.test(t))
-    return ['Разобрать текущую воронку: откуда клиенты и где теряются', 'Выбрать 2–3 главных рычага роста', 'Назначить ответственных по каждому рычагу', 'Еженедельный отчёт по цифрам', 'Разбор итогов месяца и корректировка']
-  if (/(ремонт|переезд|квартир|дом)/.test(t))
-    return ['Составить список работ и бюджет', 'Выбрать подрядчиков (3 предложения)', 'Согласовать график', 'Контроль этапов раз в неделю', 'Приёмка и закрытие']
-  return ['Сформулировать, как поймём, что цель достигнута', 'Разбить на 3–5 этапов', 'Назначить срок и ответственного по каждому этапу', 'Сделать первый шаг на этой неделе', 'Еженедельная сверка прогресса']
+/** Сверка ответа исполнителя с критерием результата. Локально проверить содержание нельзя, поэтому честно говорим, что именно проверено. */
+export function checkResult(criterion: string | undefined, reply: string): string {
+  const got = reply.trim().length > 40 ? 'Исполнитель прислал описание результата.' : 'Исполнитель сообщил, что готово, без подробностей.'
+  if (!criterion?.trim()) return `${got} Критерий результата не задан, проверьте сами.`
+  return `${got} Критерий: «${criterion.trim()}». Сверка по содержанию появится с подключением ИИ-модели, пока проверьте сами.`
 }
