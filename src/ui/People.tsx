@@ -81,12 +81,22 @@ export function People() {
   return (
     <section className="in" aria-label="Люди" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <h1 className="page-h">Люди</h1>
-      <p className="page-p" style={{ marginBottom: 12 }}>Как идут дела у вас и у тех, кому вы поручаете. Линия показывает долю дел, сделанных вовремя, за 8 недель.</p>
+      <p className="page-p" style={{ marginBottom: 12 }}>Работа и семья вместе. Процент — доля дел, сделанных вовремя, за 8 недель.</p>
       <Row id="me" person={null} pulse={me} open={focus === 'me'} onToggle={() => toggle('me')} />
       {rows.map(({ p, pulse }) => <Row key={p.id} id={p.id} person={p} pulse={pulse} open={focus === p.id} onToggle={() => toggle(p.id)} />)}
       <div className="row" style={{ marginTop: 8 }}>
+        {'contacts' in navigator && (
+          <button className="btn dark" onClick={async () => {
+            try {
+              const nav = navigator as unknown as { contacts: { select(props: string[], o: { multiple: boolean }): Promise<{ name?: string[]; tel?: string[] }[]> } }
+              const picked = await nav.contacts.select(['name', 'tel'], { multiple: true })
+              picked.forEach((c) => { if (c.name?.[0]) a().addPerson({ name: c.name[0], contact: c.tel?.[0] }) })
+              if (picked.length) a().say(`Добавил: ${picked.length}`)
+            } catch { a().say('Контакты недоступны. Добавьте человека вручную') }
+          }}>Из контактов телефона</button>
+        )}
         <button className="btn line" onClick={() => { const p = a().addPerson({ name: 'Новый человек' }); a().openPerson(p.id) }}>Добавить человека</button>
-        <span className="small muted">или расскажите о нём одной фразой в строке внизу</span>
+        <span className="small muted">или расскажите о нём большой кнопкой внизу: «Лейла — моя сестра, юрист»</span>
       </div>
     </section>
   )

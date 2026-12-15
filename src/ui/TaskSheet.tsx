@@ -167,7 +167,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
 
       {t.prepared && <PreparedBlock p={t.prepared} mine={ai} />}
 
-      {!ai && (
+      {!ai && (full || !(fix || (d && !done))) && (
         <>
           <div className="two">
             <div className="field">

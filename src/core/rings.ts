@@ -111,7 +111,8 @@ function memoRing(m: Memo, d: Pick<Data, 'tasks' | 'people'>, now: Date): RingIn
   const span = Math.max(m.leadDays, 1)
   return {
     id: 'memo:' + m.id, kind: 'memo', title: m.title, pct: Math.max(0, Math.min(100, Math.round(((span - a.days) / span) * 100))),
-    flag: 'you', why: memoTitle(a).replace(m.title + ': ', '').replace(/^./, (c) => c.toUpperCase()), sub: 'Память о сроках', memoId: m.id, due: m.until, mine: true,
+    // Срок далеко — кольцо просто заполняется; знак появляется за неделю до срока
+    flag: a.days <= 7 ? 'you' : 'none', why: a.days <= 7 ? memoTitle(a).replace(m.title + ': ', '').replace(/^./, (c) => c.toUpperCase()) : '', sub: `Память о сроках · ${memoTitle(a).replace(m.title + ': ', '')}`, memoId: m.id, due: m.until, mine: true,
   }
 }
 

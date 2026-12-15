@@ -1,8 +1,8 @@
 // Строка ассистента: единственный вход. Текстом или голосом человек говорит цель, дело, расход,
 // срок или рассказывает о человеке. Ассистент показывает, как понял фразу, и сразу действует.
 
-import { ArrowUp, Mic } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, Mic, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addDays } from '../ai/dates'
 import { parsePhrase, type ParseResult } from '../ai/parser'
 import { archetypeById, planTitle } from '../ai/plans'
@@ -55,7 +55,8 @@ function describe(r: ParseResult, s: State): { kind: string; text: string } {
   }
 }
 
-export function Bar() {
+/** Лист нового дела: открывается большой кнопкой внизу. voice — сразу слушать голос. */
+export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void }) {
   const tab = useStore((s) => s.ui.tab)
   const more = useStore((s) => s.ui.more)
   const prefill = useStore((s) => s.ui.prefill)
@@ -68,7 +69,7 @@ export function Bar() {
   const [when, setWhen] = useState<number | null>(null)
   const [who, setWho] = useState<string | null>(null)
   const people = useStore((s) => s.people)
-  const input = useRef<HTMLInputElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
 
   const parse = (raw: string, pick = true): ParseResult => {
@@ -93,10 +94,12 @@ export function Bar() {
     const raw = value.trim()
     if (!raw) return
     const s = useStore.getState()
+    rec.current?.stop()
     s.apply(parse(raw), raw)
     setText('')
     setWhen(null)
     setWho(null)
+    onClose()
   }
 
   useEffect(() => {
@@ -107,16 +110,10 @@ export function Bar() {
   }, [prefill])
 
   useEffect(() => {
-    // «/» ставит курсор в строку ассистента из любого места
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return
-      e.preventDefault()
-      input.current?.focus()
-    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { rec.current?.stop(); onClose() } }
     document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [])
+    return () => { document.removeEventListener('keydown', onKey); rec.current?.stop() }
+  }, [onClose])
 
   const mic = () => {
     if (listening) { rec.current?.stop(); return }
@@ -141,8 +138,8 @@ export function Bar() {
     }
     r.onend = () => {
       setListening(false)
-      // Сказанное сразу идёт в работу: большая цель откроет вопросы, простое дело запишется
-      if (final.trim()) submit(final)
+      // Сказанное не уходит сразу: человек видит, как ассистент понял фразу, и подтверждает одной кнопкой
+      if (final.trim()) setText(final.trim())
     }
     setText('')
     setListening(true)
@@ -155,10 +152,24 @@ export function Bar() {
     : tab === 'memory' && !more ? ['Оформил ОСАГО на машину', 'Загранпаспорт действует до 12 мая 2031', 'Гарантия на ноутбук до марта 2027']
     : ['Позвонить в банк завтра в 15:00', someone ? `${firstName(someone)}, подготовить отчёт к пятнице` : 'Оплатить интернет до пятницы', 'Хочу испечь торт']
 
+  // Открыли большой кнопкой: сразу слушаем (жест пользователя ещё действует), иначе ставим курсор в поле
+  useLayoutEffect(() => {
+    if (prefill !== null) return
+    if (voice && recognition()) mic()
+    else input.current?.focus()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && heard.r.title.split(' ').length >= 3
 
   return (
-    <section className="bar-wrap" aria-label="Ассистент">
+    <>
+    <div className="scrim" onClick={() => { rec.current?.stop(); onClose() }} />
+    <section className="compose" role="dialog" aria-label="Новое дело">
+      <div className="grab" aria-hidden="true" />
+      <div className="compose-head">
+        <b>{listening ? 'Слушаю' : heard ? 'Понял так. Всё верно?' : 'Новое дело'}</b>
+        <button className="icon-btn" aria-label="Закрыть" onClick={() => { rec.current?.stop(); onClose() }}><X size={20} /></button>
+      </div>
       <div className="bar">
         <div className="line">
           <label htmlFor="cmd" className="sr">Цель, дело или вопрос</label>
@@ -168,11 +179,11 @@ export function Bar() {
               {text || 'Слушаю…'}
             </div>
           ) : (
-            <input
-              id="cmd" ref={input} value={text} autoComplete="off" enterKeyHint="send"
+            <textarea
+              id="cmd" ref={input} value={text} autoComplete="off" enterKeyHint="send" rows={2}
               onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
-              placeholder="Напишите или скажите дело: что, кому и когда"
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
+              placeholder="Что, кому и когда"
             />
           )}
           {text.trim() && !listening ? (
@@ -203,10 +214,18 @@ export function Bar() {
           ) : !listening ? (
             examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
           ) : (
-            <span className="heard">Говорите: когда закончите, я сразу начну</span>
+            <>
+              <span className="heard">Говорите. Когда закончите, покажу, как понял</span>
+              <button className="pill" onClick={() => { rec.current?.stop(); setListening(false); setTimeout(() => input.current?.focus(), 50) }}>Набрать текстом</button>
+            </>
           )}
         </div>
       </div>
+      {heard && !listening && (
+        <button className="btn accent big send" onClick={() => submit()}>{heard.r.kind === 'task' && heard.r.assigneeId ? `Поручить: ${firstName(people.find((p) => p.id === (heard.r.kind === 'task' ? heard.r.assigneeId : ''))?.name ?? '')}` : heard.r.kind === 'plan' ? 'Разложить на шаги' : 'Записать'}</button>
+      )}
+      {!heard && !listening && <p className="tiny muted" style={{ padding: '0 6px' }}>Скажите или напишите: что, кому и когда. Например: «Дина, отчёт к пятнице, напомни в четверг».</p>}
     </section>
+    </>
   )
 }
