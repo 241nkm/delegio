@@ -14,12 +14,13 @@ import { handoff, isPending } from './core/channels'
 import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
 import { canMessage, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
+import { allows, planNow, WHY } from './core/plan'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
 import { makeEmpty, makeSeed } from './seed'
 import type { CalEvent, Channel, Data, Goal, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
 
 export type Tab = 'today' | 'projects' | 'people' | 'memory'
-export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'settings'
+export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings'
 
 /** Цель, которую ассистент сейчас раскладывает на план. */
 export interface FlowSeed {
@@ -117,6 +118,8 @@ interface Actions {
   dismissNotice(id: string): void
 
   addPerson(p: Partial<Person> & { name: string }): Person
+  /** Есть ли место для ещё одного человека по тарифу. Если нет — подсказывает про Pro и возвращает false. */
+  roomForPerson(): boolean
   updatePerson(id: string, patch: Partial<Person>): void
   deletePerson(id: string): void
 
@@ -238,6 +241,7 @@ export const useStore = create<State>((set, get) => {
     const p = person(m.personId)
     const token = get().settings.tgToken
     if (!p?.tgChat || !token || typeof fetch === 'undefined') return false
+    if (!allows(planNow(), 'bot')) return false
     patchMessage(m.id, { sending: true })
     tgSend(token, p.tgChat, m.text)
       .then(() => {
@@ -811,6 +815,7 @@ export const useStore = create<State>((set, get) => {
         a.say(`Запомнил: ${m.title}, до ${fmtDate(m.until)}. Напомню за ${m.leadDays} ${plural(m.leadDays, ['день', 'дня', 'дней'])}`, { label: 'Проверить', run: () => get().openMemo(m.id) })
       } else if (r.kind === 'person') {
         const d = r.draft
+        if (!a.roomForPerson()) return
         const p = a.addPerson({ name: d.name, role: d.role[0].toUpperCase() + d.role.slice(1), spaceId: r.spaceId, channel: d.channel ?? 'whatsapp', skills: d.skills, facts: d.facts })
         set((st) => ({ ui: { ...st.ui, ...closed, tab: 'people', focusPersonId: p.id } }))
         a.say(`Добавил в «Люди»: ${p.name}, ${d.role}`, { label: 'Дополнить профиль', run: () => get().openPerson(p.id) })
@@ -843,6 +848,12 @@ export const useStore = create<State>((set, get) => {
       }
       set((st) => ({ people: [...st.people, full] }))
       return full
+    },
+
+    roomForPerson: () => {
+      if (allows(planNow(), 'people', get().people.length)) return true
+      get().say(WHY.people, { label: 'Тарифы', run: () => get().openMore('plans') })
+      return false
     },
 
     updatePerson: (id, patch) => set((s) => ({ people: s.people.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),

@@ -21,6 +21,7 @@ import { TaskSheet } from './ui/TaskSheet'
 import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
 import { RingsIcon } from './ui/Icons'
+import { usePlanLabel } from './ui/Plans'
 
 // Всё остальное живёт в меню, чтобы на экране оставались только кольца
 const EXTRA: [Tab, string][] = [['projects', 'Проекты'], ['memory', 'Память о сроках']]
@@ -100,6 +101,7 @@ export default function App() {
     if (data.settings.notify) fresh.slice(0, 3).forEach(notify)
   }, [rings, data.settings.notify])
   const inbox = data.inbox.filter((i) => !i.processed).length
+  const planLabel = usePlanLabel()
   const outbox = useMemo(() => outboxOf(data.messages, data.people, now).length, [data.messages, data.people, now])
   const sheet = task ?? person ?? memo
   const layer = ui.flow ? 'flow' : ui.more && ui.more !== 'menu' ? 'more' : goal ? 'goal' : null
@@ -144,6 +146,7 @@ export default function App() {
                   {label}
                   {id === 'inbox' && inbox > 0 && <span>{inbox}</span>}
                   {id === 'outbox' && outbox > 0 && <span>{outbox}</span>}
+                  {id === 'plans' && <small className="muted" style={{ marginLeft: 8, fontWeight: 400 }}>{planLabel}</small>}
                 </button>
               ))}
             </div>

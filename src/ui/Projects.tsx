@@ -249,7 +249,7 @@ export function Project({ goal }: { goal: Goal }) {
                         <Check on={t.status === 'done'} ai={t.by === 'assistant'} label={t.status === 'done' ? `Вернуть в работу: ${t.title}` : `Готово: ${t.title}`}
                           onClick={t.by === 'assistant' ? undefined : () => a().setStatus(t.id, t.status === 'done' ? 'todo' : 'done')} />
                       )}
-                      <OwnerLabel kind={kind} text={text} options={o?.list} groups={o?.groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} onAdd={(n) => { const p = a().addPerson({ name: n }); a().setAssignee(t.id, p.id) }} />
+                      <OwnerLabel kind={kind} text={text} options={o?.list} groups={o?.groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} onAdd={(n) => { if (!a().roomForPerson()) return; const p = a().addPerson({ name: n }); a().setAssignee(t.id, p.id) }} />
                       <button className="mid" onClick={() => a().openTask(t.id)}>
                         <div className={`ttl ${t.status === 'done' && t.by !== 'assistant' ? 'strike' : ''}`}>{t.title}</div>
                         {state.text && <div className={`sub ${state.cls === 'bad' ? 'bad' : state.cls === 'mid' ? 'tone-mid' : state.cls === 'ok' ? 'ok' : ''}`}>{state.text}</div>}

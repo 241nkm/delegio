@@ -121,6 +121,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     else patch(st.key, { who: 'delegate', assigneeId: id })
   }
   const addPerson = (st: PlanStep, name: string) => {
+    if (!useStore.getState().roomForPerson()) return
     const p = useStore.getState().addPerson({ name })
     pick(st, p.id)
   }

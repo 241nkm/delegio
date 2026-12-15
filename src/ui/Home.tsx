@@ -14,6 +14,7 @@ import { firstName, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
 import { AssignSlot } from './Assign'
+import { PlanNudge } from './Plans'
 import { InstallCard } from './Install'
 
 const WEEKDAY = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -194,6 +195,7 @@ export function Home() {
         <div className="date">{WEEKDAY.format(now).replace(/^./, (c) => c.toUpperCase())}</div>
         <h1 className="hello">Дела</h1>
       </div>
+      <PlanNudge />
 
       <div className="daycard">
         <DayRing pct={dayPct} />
