@@ -4,9 +4,9 @@
 import { ArrowUp, Mic, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addDays } from '../ai/dates'
-import { parsePhrase, type ParseResult } from '../ai/parser'
+import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
 import { archetypeById, planTitle } from '../ai/plans'
-import { firstName, fmtDate, fmtDue, fmtMoney } from '../lib/format'
+import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../lib/format'
 import { useStore, type State } from '../store'
 
 interface Recognition {
@@ -36,8 +36,13 @@ function describe(r: ParseResult, s: State): { kind: string; text: string } {
     case 'plan':
       return { kind: 'План', text: r.fit === 'exact' ? `${archetypeById(r.archetype).label.toLowerCase()}: задам вопросы и соберу карту` : 'задам вопросы и соберу карту' }
     case 'task': {
-      const parts = [r.assigneeId ? `поручу: ${name(r.assigneeId)}` : 'вам', r.due ? fmtDue(r.due.toISOString(), r.hasTime) : 'без срока']
-      if (r.recur) parts.push('с повтором')
+      const every = { daily: 'каждый день', weekdays: 'по будням', weekly: 'каждую неделю', monthly: 'каждый месяц' } as const
+      const at = (d: Date) => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+      const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} и ${xs[xs.length - 1]}` : xs[0])
+      const parts = [r.assigneeId ? `поручу: ${name(r.assigneeId)}` : 'вам']
+      if (r.recur && r.times?.length) parts.push(`${every[r.recur]} в ${list(r.times.map((t) => t.replace(/^0/, '')))}`, `напомню ${r.times.length} ${plural(r.times.length, ['раз', 'раза', 'раз'])} в день`)
+      else if (r.recur) parts.push(`${every[r.recur]}${r.due && r.hasTime ? ` в ${at(r.due)}` : ''}`, `первое напоминание ${r.due ? fmtDue(r.due.toISOString(), r.hasTime) : 'сегодня'}`)
+      else parts.push(r.due ? fmtDue(r.due.toISOString(), r.hasTime) : 'без срока')
       return { kind: r.assigneeId ? 'Поручение' : 'Дело', text: parts.join(' · ') }
     }
     case 'expense':
@@ -110,7 +115,14 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     if (!raw) return
     const s = useStore.getState()
     hush(true)
-    s.apply(parse(raw), raw)
+    // «3 раза в день»: на каждое время своё ежедневное напоминание
+    const all = splitTimes(parse(raw))
+    for (const r of all) s.apply(r, raw)
+    if (all.length > 1) {
+      const t = (r: ParseResult) => (r.kind === 'task' && r.due ? `${r.due.getHours()}:${String(r.due.getMinutes()).padStart(2, '0')}` : '')
+      const xs = all.map(t).sort((a, b) => a.padStart(5, '0').localeCompare(b.padStart(5, '0')))
+      s.say(`Буду напоминать каждый день в ${xs.slice(0, -1).join(', ')} и ${xs[xs.length - 1]}. Отметите «готово», и следующее напоминание встанет само`)
+    }
     setText('')
     setWhen(null)
     setWho(null)
@@ -193,7 +205,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     else input.current?.focus()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && heard.r.title.split(' ').length >= 3
+  const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && !heard.r.recur && heard.r.title.split(' ').length >= 3
 
   return (
     <>
@@ -230,10 +242,10 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
           {heard && !listening ? (
             <>
               <span className="heard"><b>{heard.kind}</b>{heard.text ? ` · ${heard.text}` : ''}</span>
-              {bare?.kind === 'task' && !bare.due && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
+              {bare?.kind === 'task' && !bare.due && !bare.recur && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
                 <button key={label} className={`pill ${when === n ? 'on' : ''}`} aria-pressed={when === n} onClick={() => setWhen(when === n ? null : (n as number))}>{label}</button>
               ))}
-              {bare?.kind === 'task' && !bare.assigneeId && people.slice(0, 6).map((p) => (
+              {bare?.kind === 'task' && !bare.assigneeId && !bare.self && people.slice(0, 6).map((p) => (
                 <button key={p.id} className={`pill ${who === p.id ? 'on' : ''}`} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>→ {firstName(p.name)}</button>
               ))}
               {canSplit && heard.r.kind === 'task' && (

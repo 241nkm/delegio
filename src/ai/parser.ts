@@ -24,6 +24,10 @@ export type ParseResult =
       withIds: string[]
       priority: 1 | 2 | 3
       recur: Recur
+      /** Время напоминаний для дел «3 раза в день»: каждое время — своё ежедневное напоминание, «08:00». */
+      times?: string[]
+      /** «Напомни мне…»: дело для себя, исполнителя не предлагать. */
+      self?: boolean
       spaceId: string
     }
   | { kind: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }
@@ -123,6 +127,55 @@ export function findPeople(text: string, people: Person[], preferSpaceId?: strin
 
 function removeWord(text: string, word: string): string {
   return text.replace(new RegExp(`(^|[^а-яёa-z])${word}(?=[^а-яёa-z]|$)[,:]?`, 'i'), '$1')
+}
+
+const NUM: Record<string, number> = { 'один': 1, 'одного': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5 }
+const pad = (h: number, m = 0) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+
+/** Время приёма: до еды — за полчаса до завтрака, обеда и ужина, после еды — через полчаса. */
+function timesFor(n: number, text: string): string[] {
+  const before = /(до|перед)\s+(ед(ы|ой)|завтрак|обед|ужин|пищ)|натощак/i.test(text)
+  const after = /после\s+(ед(ы|ой)|завтрак|обед|ужин|пищ)/i.test(text)
+  const meals = n === 1 ? [8] : n === 2 ? [8, 19] : n === 3 ? [8, 13, 19] : null
+  if (meals && before) return meals.map((h) => pad(h - 1, 30))
+  if (meals && after) return meals.map((h) => pad(h, 30))
+  if (n === 1) return [pad(9)]
+  if (n === 2) return [pad(9), pad(21)]
+  if (n === 3) return [pad(9), pad(14), pad(20)]
+  // 4 раза и больше: равномерно с 8 до 22
+  const step = Math.floor((14 * 60) / (n - 1))
+  return Array.from({ length: n }, (_, i) => pad(8 + Math.floor((i * step) / 60), (i * step) % 60))
+}
+
+/** «3 раза в день», «трижды в день», «утром и вечером», «каждые 6 часов», «каждое утро». */
+function detectDaily(text: string): { times: string[]; rest: string } | null {
+  const n = text.match(/(?<![\dа-яё])(\d|один|одного|два|две|три|четыре|пять)\s+раз(а)?\s+(в\s+день|в\s+сутки|ежедневно|каждый\s+день)/i)
+  if (n) {
+    const k = /\d/.test(n[1]) ? Number(n[1]) : NUM[n[1].toLowerCase()]
+    if (k >= 1 && k <= 8) return { times: timesFor(k, text), rest: text.replace(n[0], ' ') }
+  }
+  const w = text.match(/(?<![а-яё])(дважды|трижды)\s+(в\s+день|в\s+сутки|ежедневно)/i)
+  if (w) return { times: timesFor(/дважды/i.test(w[1]) ? 2 : 3, text), rest: text.replace(w[0], ' ') }
+  const once = text.match(/(?<![а-яё])раз\s+в\s+(день|сутки)/i)
+  if (once) return { times: timesFor(1, text), rest: text.replace(once[0], ' ') }
+  const h = text.match(/кажды[ей]\s+(\d{1,2})\s+час(а|ов)?/i)
+  if (h) {
+    const step = Number(h[1])
+    if (step >= 2 && step <= 12) {
+      const times: string[] = []
+      for (let t = 8; t <= 22; t += step) times.push(pad(t))
+      return { times, rest: text.replace(h[0], ' ') }
+    }
+  }
+  const parts = text.match(/(?<![а-яё])(утром|днём|днем|вечером)((\s*(,|и)\s*(утром|днём|днем|вечером))+)/i)
+  if (parts) {
+    const at: Record<string, string> = { 'утром': pad(9), 'днём': pad(14), 'днем': pad(14), 'вечером': pad(20) }
+    const list = [...new Set(parts[0].toLowerCase().match(/утром|днём|днем|вечером/g)!.map((x) => at[x]))].sort()
+    return { times: list, rest: text.replace(parts[0], ' ') }
+  }
+  const each = text.match(/(?<![а-яё])(каждое\s+утро|по\s+утрам|каждый\s+вечер|по\s+вечерам|перед\s+сном\s+каждый\s+день)/i)
+  if (each) return { times: [/утр/i.test(each[1]) ? pad(9) : /сном/i.test(each[1]) ? pad(22) : pad(20)], rest: text.replace(each[0], ' ') }
+  return null
 }
 
 function detectRecur(text: string): { recur: Recur; rest: string } {
@@ -244,7 +297,10 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
   }
 
   // Дело или поручение
-  const { recur, rest: noRecur } = detectRecur(' ' + raw + ' ')
+  const daily = detectDaily(' ' + raw + ' ')
+  const found = daily ? { recur: 'daily' as Recur, rest: daily.rest } : detectRecur(' ' + raw + ' ')
+  const { recur } = found
+  const noRecur = found.rest
   const priority: 1 | 2 | 3 = /(срочно|важно|горит|asap|немедленно|сейчас\s+же)/i.test(low) ? 1 : /(когда-нибудь|не\s+срочно|не\s+к\s+спеху)/i.test(low) ? 3 : 2
   let text = noRecur.replace(/\s*,?\s*(не\s+срочно|не\s+к\s+спеху|срочно|важно|горит|asap|немедленно|когда-нибудь)\s*[,!]?/gi, ' ').trim()
 
@@ -268,11 +324,28 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
 
   const d = parseDate(text, now)
   const withIds = hits.filter((h) => h.person.id !== assignee?.id).map((h) => h.person.id)
+  // Повтор без даты: первое напоминание — ближайшее время сегодня или завтра
+  let times = daily?.times
+  let due = d.date
+  let hasTime = d.hasTime
+  if (recur && !due) {
+    const list = times ?? [pad(9)]
+    const at = (hm: string, add = 0) => { const x = new Date(now); x.setDate(x.getDate() + add); x.setHours(Number(hm.slice(0, 2)), Number(hm.slice(3)), 0, 0); return x }
+    const next = list.map((hm) => at(hm)).find((x) => x > now) ?? at(list[0], 1)
+    due = next
+    hasTime = true
+  } else if (times && due && d.hasTime) {
+    // «три раза в день, начиная с 8:00» — время из фразы главнее
+    times = undefined
+  }
+  if (times && times.length < 2) times = undefined
   return {
     kind: 'task',
     title: cleanTitle(d.rest) || 'Новое дело',
-    due: d.date,
-    hasTime: d.hasTime,
+    due,
+    hasTime,
+    times,
+    self: selfReminder || undefined,
     assigneeId: assignee?.id,
     withIds,
     priority,
@@ -315,4 +388,22 @@ export function checkResult(criterion: string | undefined, reply: string): strin
   const got = reply.trim().length > 40 ? 'Исполнитель прислал описание результата.' : 'Исполнитель сообщил, что готово, без подробностей.'
   if (!criterion?.trim()) return `${got} Критерий результата не задан, проверьте сами.`
   return `${got} Критерий: «${criterion.trim()}». Сверка по содержанию появится с подключением ИИ-модели, пока проверьте сами.`
+}
+
+const partOfDay = (hm: string) => { const h = Number(hm.slice(0, 2)); return h < 11 ? 'утром' : h < 17 ? 'днём' : 'вечером' }
+
+/**
+ * «3 раза в день»: одно ежедневное напоминание на каждое время. Каждое получает ближайшую дату
+ * (сегодня, если время ещё не прошло, иначе завтра), а в названии — часть дня, чтобы строки различались.
+ */
+export function splitTimes(r: ParseResult, now = new Date()): ParseResult[] {
+  if (r.kind !== 'task' || !r.times?.length) return [r]
+  const labels = r.times.map(partOfDay)
+  const unique = new Set(labels).size === labels.length
+  return r.times.map((hm, i) => {
+    const due = new Date(now)
+    due.setHours(Number(hm.slice(0, 2)), Number(hm.slice(3)), 0, 0)
+    if (due <= now) due.setDate(due.getDate() + 1)
+    return { ...r, times: undefined, due, hasTime: true, title: `${r.title} (${unique ? labels[i] : hm})` }
+  })
 }
