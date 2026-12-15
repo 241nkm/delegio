@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { handoff, isPending, outboxOf, phoneDigits, telegramNick } from '../core/channels'
 import { buildFeed, decisionsIn } from '../core/feed'
 import { notSent, pulseOf } from '../core/pulse'
+import { buildRings, taskRing } from '../core/rings'
+import { inviteLink, tokenLooksRight } from '../core/telegram'
 import { parsePhrase } from '../ai/parser'
 import { migrate, SCHEMA } from '../lib/storage'
 import { makeSeed } from '../seed'
@@ -122,5 +124,45 @@ describe('лента и пульс', () => {
     const after = pulseOf(p.id, [...seed.tasks, base], NOW)
     expect(after.active).toBe(before.active)
     expect(after.planned).toBe(before.planned + 1)
+  })
+})
+
+describe('кольца дел', () => {
+  const p = seed.people[0]
+  const base: Task = { id: 'r1', title: 'Дело', spaceId: 'work', status: 'todo', priority: 2, createdAt: NOW.toISOString(), source: 'manual', history: [] }
+  const d = { people: seed.people, messages: [] as Message[], tasks: [] as Task[] }
+  const day = (n: number) => new Date(NOW.getTime() + n * 864e5).toISOString()
+  it('пока всё идёт своим чередом, знака нет', () => {
+    expect(taskRing({ ...base, due: day(3) }, d, NOW).flag).toBe('none')
+    expect(taskRing({ ...base, assigneeId: p.id, status: 'doing', due: day(3) }, d, NOW)).toMatchObject({ flag: 'none', pct: 60 })
+  })
+  it('своё дело с прошедшим сроком или сроком сегодня: ваш ход', () => {
+    expect(taskRing({ ...base, due: day(-2) }, d, NOW).flag).toBe('you')
+    expect(taskRing({ ...base, due: NOW.toISOString() }, d, NOW).flag).toBe('you')
+  })
+  it('просрочено у исполнителя: застряло', () => {
+    const r = taskRing({ ...base, assigneeId: p.id, due: day(-2) }, d, NOW)
+    expect(r.flag).toBe('stuck')
+    expect(r.why).toContain('Срок прошёл')
+  })
+  it('ответ исполнителя и неотправленное сообщение: ваш ход', () => {
+    expect(taskRing({ ...base, assigneeId: p.id, status: 'review', decision: { kind: 'accept', text: 'Готово?' } }, d, NOW)).toMatchObject({ flag: 'you', pct: 90 })
+    const m: Message = { id: 'm1', personId: p.id, at: NOW.toISOString(), from: 'assistant', text: 't', state: 'sent', taskId: 'r1' }
+    expect(taskRing({ ...base, assigneeId: p.id, due: day(3) }, { ...d, messages: [m] }, NOW).flag).toBe('you')
+    expect(taskRing({ ...base, assigneeId: p.id, due: day(3) }, { ...d, messages: [{ ...m, handed: NOW.toISOString(), via: 'bot' }] }, NOW).flag).toBe('none')
+  })
+  it('готовое дело заполняет кольцо целиком', () => {
+    expect(taskRing({ ...base, status: 'done', due: day(-2) }, d, NOW)).toMatchObject({ flag: 'none', pct: 100 })
+  })
+  it('сначала идут кольца, где нужен ход', () => {
+    const rings = buildRings(seed, NOW)
+    expect(rings.length).toBeGreaterThan(0)
+    const order = rings.map((r) => ['you', 'stuck', 'none'].indexOf(r.flag))
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+  it('ключ бота проверяется по виду', () => {
+    expect(tokenLooksRight('1234567890:AAHabcdefghijklmnopqrstuvwxyz012345')).toBe(true)
+    expect(tokenLooksRight('привет')).toBe(false)
+    expect(inviteLink('my_bot', 'abc-1')).toBe('https://t.me/my_bot?start=abc-1')
   })
 })

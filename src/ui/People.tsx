@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { SKILL_HINTS } from '../ai/roles'
 import { isOverdue, riskOf, sortTasks } from '../core/metrics'
 import { handoff, isPending, phoneDigits, telegramNick } from '../core/channels'
+import { inviteLink } from '../core/telegram'
 import { insightOf, nowOf, pulseOf, tasksOf, toneOf, trendMark, type Pulse } from '../core/pulse'
 import { dayDiff, firstName, fmtDue, fmtTime } from '../lib/format'
 import { channelName, messageState, useStore } from '../store'
@@ -189,6 +190,16 @@ export function PersonSheet({ person }: { person: Person }) {
   const chat = messages.filter((m) => m.personId === person.id).slice(-12)
   const via = handoff(person, '').via
   // Подсказка, каких данных не хватает, чтобы сообщение открывалось сразу в нужном чате
+  const bot = useStore((x) => (x.settings.tgToken ? x.settings.tgBot : undefined))
+  const owner = useStore((x) => x.settings.userName)
+  const invite = async () => {
+    if (!bot) return
+    const text = `${firstName(person.name)}, ${person.formal ? 'здравствуйте' : 'привет'}! Дела и напоминания${owner.trim() ? ` от меня (${firstName(owner)})` : ''} теперь будут приходить через бота в Telegram. ${person.formal ? 'Откройте' : 'Открой'} ссылку и ${person.formal ? 'нажмите' : 'нажми'} «Запустить»: ${inviteLink(bot, person.id)}`
+    try {
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text })
+      else { await navigator.clipboard.writeText(text); a().say('Приглашение скопировано: отправьте его человеку в любом мессенджере') }
+    } catch { /* человек закрыл окно «Поделиться» */ }
+  }
   const contactHint = person.channel === 'whatsapp' && !phoneDigits(person.contact) ? 'Впишите номер с кодом страны (+7…), и WhatsApp будет открываться сразу в чате с этим человеком. Без номера он спросит, кому отправить.'
     : person.channel === 'telegram' && !telegramNick(person.contact) && !phoneDigits(person.contact) ? 'Впишите @ник или номер с кодом страны, и Telegram будет открываться сразу в чате. Без них я скопирую текст, а чат вы откроете сами.'
     : person.channel === 'email' && !/@/.test(person.contact ?? '') ? 'Впишите адрес почты, и письмо будет открываться уже с адресатом.'
@@ -266,7 +277,15 @@ export function PersonSheet({ person }: { person: Person }) {
         </div>
         <span className="tiny muted">{LEVELS[person.autonomy][2]}{level < person.autonomy ? ` Сейчас действует «${LEVELS[level][1]}»: так стоит в общих настройках.` : ''}</span>
       </div>
-      {contactHint && <span className="tiny muted" style={{ marginTop: -8 }}>{contactHint}</span>}
+      {bot && (person.tgChat ? (
+        <div className="note" style={{ marginTop: -4 }}>Подключён к вашему боту в Telegram: поручения и напоминания уходят сами, ответы приходят в кольца дел.</div>
+      ) : (
+        <div className="note ai" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: -4 }}>
+          <span style={{ flex: '1 1 220px' }}>Отправьте ссылку-приглашение: человек откроет бота, нажмёт «Запустить», и дела начнут приходить ему сами.</span>
+          <button className="btn line" style={{ background: 'var(--card)' }} onClick={invite}>Пригласить в бота</button>
+        </div>
+      ))}
+      {contactHint && !person.tgChat && <span className="tiny muted" style={{ marginTop: -8 }}>{contactHint}</span>}
       {person.consent.status === 'stopped' && (
         <div className="note warn">
           {firstName(person.name)} просит не писать по делам: сообщения для него я не готовлю.{' '}

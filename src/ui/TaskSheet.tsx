@@ -4,11 +4,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { detectPlan, planTitle } from '../ai/plans'
 import { candidates, roleOfText } from '../ai/roles'
+import { isPending } from '../core/channels'
 import { isOverdue } from '../core/metrics'
+import { taskRing } from '../core/rings'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
 import { channelName, useStore } from '../store'
 import type { Prepared, Task } from '../types'
-import { Check, OwnerLabel, Sheet, useNow, type OwnerOption } from './kit'
+import { Check, OwnerLabel, SendButtons, Sheet, TaskRing, useNow, type OwnerOption } from './kit'
 
 function preparedText(p: Prepared): string {
   if (p.kind === 'text') return p.text ?? ''
@@ -44,6 +46,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const now = useNow()
   const people = useStore((s) => s.people)
   const tasks = useStore((s) => s.tasks)
+  const messages = useStore((s) => s.messages)
+  const botOn = useStore((s) => !!s.settings.tgToken)
   const goal = useStore((s) => s.goals.find((g) => g.id === t.goalId))
   const a = useStore.getState
   const person = people.find((p) => p.id === t.assigneeId)
@@ -54,6 +58,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const [reply, setReply] = useState('')
   const [allHistory, setAllHistory] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [full, setFull] = useState(false)
   const titleRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { setDraft(t.decision?.kind === 'draft' ? t.decision.draft : '') }, [t.id, t.decision])
   useEffect(() => {
@@ -78,6 +83,9 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const d = t.decision
   const history = allHistory ? t.history : t.history.slice(-3)
   const plan = !t.goalId && !done && !ai ? detectPlan(t.title) : null
+  const ring = taskRing(t, { people, tasks, messages }, now)
+  const waiting = person ? messages.find((m) => m.taskId === t.id && isPending(m, now)) : undefined
+  const fix = !done && !d && ring.flag !== 'none'
   const setDue = (date: string, time: string) => a().updateTask(t.id, fromDateTimeInput(date, time))
 
   return (
@@ -90,8 +98,37 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       </div>
 
+      {fix && (
+        <div className={`fix f-${ring.flag}`}>
+          <div className="fh">
+            <TaskRing pct={ring.pct} flag={ring.flag} size={56} />
+            <span className="fw">{waiting && person ? `Сообщение готово: ${person.name}, ${channelName(person.channel)}` : ring.why}</span>
+          </div>
+          {waiting && person ? (
+            <>
+              <div className="small" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{waiting.text}</div>
+              <SendButtons message={waiting} person={person} />
+            </>
+          ) : person ? (
+            <div className="row">
+              <button className="btn dark" onClick={() => a().remind(t.id, true)}>Напомнить</button>
+              {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 1)}>Дать ещё день</button>}
+              {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 3)}>Ещё 3 дня</button>}
+              <button className="btn line" onClick={() => a().setAssignee(t.id, undefined)}>Сделаю сам</button>
+            </div>
+          ) : (
+            <div className="row">
+              <button className="btn dark" onClick={() => { a().setStatus(t.id, 'done'); a().openTask(null) }}>Готово</button>
+              {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 1)}>На завтра</button>}
+              {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 7)}>Через неделю</button>}
+              {best && <button className="btn line" onClick={() => a().setAssignee(t.id, best.person.id)}>Поручить: {firstName(best.person.name)}</button>}
+            </div>
+          )}
+        </div>
+      )}
+
       {d && !done && (
-        <div className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className={`fix f-you`} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <b>{d.kind === 'draft' ? `Сообщение для: ${person?.name ?? 'исполнителя'}${person ? `, ${channelName(person.channel)}` : ''}` : d.text}</b>
           {d.kind === 'accept' && (
             <>
@@ -146,23 +183,23 @@ export function TaskSheet({ task: t }: { task: Task }) {
             <span className="label">Кто делает</span>
             <div className="row">
               <OwnerLabel kind={person ? 'them' : 'me'} text={person ? `→ ${firstName(person.name)}` : 'Вы'} options={done ? undefined : options} groups={groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} />
-              {person && !done && <button className="btn line" onClick={() => a().remind(t.id)}>Напомнить</button>}
+              {person && !done && !fix && <button className="btn line" onClick={() => a().remind(t.id)}>Напомнить</button>}
             </div>
-            {best && (
+            {best && !fix && (
               <div className="note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <span style={{ flex: '1 1 220px' }}>Можно поручить: <b>{best.person.name}</b>. {best.why[0].toUpperCase() + best.why.slice(1)}.</span>
                 <button className="btn line" onClick={() => a().setAssignee(t.id, best.person.id)}>Поручить</button>
               </div>
             )}
           </div>
-          <div className="field">
+          {full && <div className="field">
             <label htmlFor="t-crit">Готово, когда</label>
             <textarea id="t-crit" className="inp" style={{ minHeight: 56 }} value={t.criterion ?? ''} onChange={(e) => a().updateTask(t.id, { criterion: e.target.value || undefined })} placeholder="По этому признаку я сверю результат: «КП ушло клиенту, вы в копии»" />
-          </div>
+          </div>}
         </>
       )}
 
-      {(t.checklist?.length || (!ai && !done)) && (
+      {(t.checklist?.length || (full && !ai && !done)) && (
         <div className="field">
           <span className="label">Шаги внутри{t.checklist?.length ? ` · ${t.checklist.filter((c) => c.done).length} из ${t.checklist.length}` : ''}</span>
           {t.checklist?.map((c) => (
@@ -181,25 +218,25 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {!ai && (
+      {!ai && (full || t.notes) && (
         <div className="field">
           <label htmlFor="t-notes">Заметка</label>
           <textarea id="t-notes" className="inp" style={{ minHeight: 56 }} value={t.notes ?? ''} onChange={(e) => a().updateTask(t.id, { notes: e.target.value || undefined })} placeholder="Контекст, ссылки, детали" />
         </div>
       )}
 
-      {person && !done && (
+      {person && !done && (full || !person.tgChat) && (
         <div className="field">
           <span className="label">Ответ человека</span>
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (reply.trim()) { a().incoming(person.id, reply, t.id); setReply('') } }}>
             <input className="inp grow" style={{ flex: '1 1 180px' }} value={reply} onChange={(e) => setReply(e.target.value)} placeholder={`Что ответил ${firstName(person.name)}: «готово», «можно до пятницы?»`} aria-label="Ответ человека" />
             <button className="btn line" type="submit" disabled={!reply.trim()}>Записать</button>
           </form>
-          <span className="tiny muted">Мессенджеры ко мне ещё не подключены, поэтому ответ записываете вы. Я разберу его сам: «готово» вынесу на приёмку, просьбу о переносе на ваше решение.</span>
+          <span className="tiny muted">{person.tgChat ? 'Ответы из Telegram приходят сами. Здесь можно записать то, что человек сказал лично.' : botOn ? 'Этот человек ещё не подключён к вашему боту, поэтому ответ записываете вы. Пригласить можно в его карточке.' : 'Ответ записываете вы: «готово» вынесу вам на приёмку, просьбу о переносе на ваше решение. С Telegram-ботом ответы будут приходить сами: он подключается в настройках.'}</span>
         </div>
       )}
 
-      {plan && (
+      {plan && full && (
         <div className="note ai" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ flex: '1 1 220px' }}>Похоже, это больше, чем одно дело. Могу разложить на этапы и взять часть на себя.</span>
           <button className="btn accent" onClick={() => a().startFlow({ raw: t.title, title: plan.title, archetype: plan.archetype, fit: plan.fit, spaceId: t.spaceId, fromTaskId: t.id })}>Разложить</button>
@@ -209,7 +246,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="row">
           {!ai && <button className="btn dark" onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done'); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : 'Готово'}</button>}
-          {!plan && !t.goalId && !done && !ai && (
+          {full && !plan && !t.goalId && !done && !ai && (
             <button className="btn line" onClick={() => a().startFlow({ raw: t.title, title: planTitle(t.title) || t.title, archetype: 'generic', fit: 'generic', spaceId: t.spaceId, fromTaskId: t.id })}>Разложить на шаги</button>
           )}
         </span>
@@ -220,7 +257,9 @@ export function TaskSheet({ task: t }: { task: Task }) {
         )}
       </div>
 
-      <div className="field">
+      {!full && <button className="link" style={{ alignSelf: 'flex-start' }} onClick={() => setFull(true)}>Подробнее: шаги, критерий, история</button>}
+
+      {full && <div className="field">
         <span className="label">История</span>
         {history.map((h, i) => (
           <div className="listrow" key={i} style={{ fontSize: 14 }}>
@@ -229,7 +268,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
           </div>
         ))}
         {t.history.length > 3 && <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setAllHistory((v) => !v)}>{allHistory ? 'Свернуть' : `Вся история · ${t.history.length}`}</button>}
-      </div>
+      </div>}
     </Sheet>
   )
 }

@@ -3,6 +3,7 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { outboxOf } from '../core/channels'
+import { notifyState } from '../core/notify'
 import { isOverdue, sortTasks } from '../core/metrics'
 import { pulseOf } from '../core/pulse'
 import { dayDiff, firstName, fmtDue, fmtMoney, fmtTime, plural } from '../lib/format'
@@ -330,6 +331,78 @@ const LEVELS: [Autonomy, string, string][] = [
   [2, 'Делай молча', 'Сам готовлю поручения по плану и напоминания, согласую переносы до одного дня. Всё записываю в «Сделано за вас».'],
 ]
 
+/** Подключение Telegram-бота владельца: три шага, ключ вставляет сам владелец. */
+function BotCard() {
+  const bot = useStore((x) => x.settings.tgBot)
+  const on = useStore((x) => !!x.settings.tgToken)
+  const linked = useStore((x) => x.people.filter((p) => p.tgChat).length)
+  const a = useStore.getState
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const connect = async () => {
+    setBusy(true)
+    const e = await a().connectBot(token)
+    setBusy(false)
+    setErr(e ?? '')
+    if (!e) setToken('')
+  }
+  return (
+    <div className="card pad stack" style={{ gap: 12 }}>
+      <h2 className="sec-h">Telegram-бот</h2>
+      {on ? (
+        <>
+          <p className="small"><b>@{bot}</b> подключён. Людей с ботом: {linked}. Им поручения и напоминания уходят сами, а ответы «готово», «взял в работу» и «не успеваю» сразу меняют кольцо дела.</p>
+          <p className="small muted">Чтобы подключить человека, откройте его карточку в «Людях» и отправьте ему ссылку-приглашение. Бот работает, пока приложение открыто: ответы, пришедшие при закрытом приложении, подтянутся при следующем открытии (Telegram хранит их сутки).</p>
+          {confirm ? (
+            <span className="row"><button className="btn danger" onClick={() => { a().disconnectBot(); setConfirm(false) }}>Отключить бота</button><button className="btn line" onClick={() => setConfirm(false)}>Отмена</button></span>
+          ) : (
+            <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setConfirm(true)}>Отключить</button>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="small">Со своим ботом поручения и напоминания уходят людям сами, а их ответы приходят прямо в кольца дел. Это бесплатно и занимает две минуты.</p>
+          <ol className="small" style={{ paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <li>Откройте в Telegram <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a> и отправьте ему команду /newbot.</li>
+            <li>Придумайте боту имя. BotFather пришлёт ключ вида 1234567890:AAH…</li>
+            <li>Вставьте ключ сюда.</li>
+          </ol>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); void connect() }}>
+            <input className="inp grow" style={{ flex: '1 1 220px' }} value={token} onChange={(e) => { setToken(e.target.value); setErr('') }} placeholder="Ключ бота" aria-label="Ключ бота от BotFather" autoComplete="off" spellCheck={false} />
+            <button className="btn dark" type="submit" disabled={!token.trim() || busy}>{busy ? 'Проверяю…' : 'Подключить'}</button>
+          </form>
+          {err && <span className="small bad">{err}</span>}
+          <span className="tiny muted">Ключ хранится только в этом браузере и никуда, кроме Telegram, не передаётся.</span>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** Оповещения браузера о новых знаках в кольцах. */
+function NotifyCard() {
+  const on = useStore((x) => !!x.settings.notify)
+  const set = useStore.getState().setSettings
+  const [state, setState] = useState(notifyState())
+  if (state === 'none') return null
+  const enable = async () => {
+    const res = await Notification.requestPermission()
+    setState(res)
+    set({ notify: res === 'granted' })
+  }
+  return (
+    <div className="card pad stack" style={{ gap: 10 }}>
+      <h2 className="sec-h">Оповещения</h2>
+      <p className="small">{state === 'denied' ? 'Оповещения запрещены в настройках браузера для этого сайта. Разрешите их там, и я смогу предупреждать о знаках в кольцах.' : on && state === 'granted' ? 'Включены. Предупрежу, когда дело застрянет, когда понадобится ваш ход и за 15 минут до дела со временем. Работает, пока приложение открыто в браузере.' : 'Могу предупреждать, когда дело застряло, когда нужен ваш ход и за 15 минут до дела со временем.'}</p>
+      {state !== 'denied' && (on && state === 'granted'
+        ? <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => set({ notify: false })}>Выключить</button>
+        : <div><button className="btn line" onClick={() => void enable()}>Включить оповещения</button></div>)}
+    </div>
+  )
+}
+
 function Settings() {
   const s = useStore((x) => x.settings)
   const spaces = useStore((x) => x.spaces)
@@ -368,6 +441,9 @@ function Settings() {
         </div>
       </div>
 
+      <BotCard />
+      <NotifyCard />
+
       <div className="card pad stack" style={{ gap: 14 }}>
         <h2 className="sec-h">Ассистент</h2>
         <div className="field">
@@ -377,13 +453,13 @@ function Settings() {
           </div>
           <span className="small muted">{LEVELS[s.aiAutonomy][2]} У каждого человека можно задать уровень ниже общего.</span>
         </div>
-        <div className="note">Мессенджеры ко мне ещё не подключены, поэтому людям пишете вы: я готовлю текст от вашего имени и открываю WhatsApp, Telegram или почту с этим текстом. Когда подключим каналы и я начну писать сам, буду честно представляться ИИ-ассистентом.</div>
+        <div className="note">Тем, кто подключён к вашему Telegram-боту, я пишу сам. Остальным пишете вы: я готовлю текст и открываю WhatsApp, Telegram или почту с этим текстом, остаётся нажать «Отправить».</div>
       </div>
 
       <div className="card pad stack" style={{ gap: 10 }}>
         <h2 className="sec-h">Что умеет эта версия</h2>
-        <p className="small">Сейчас я работаю на вашем устройстве, без ИИ-модели и без сети. Фразы разбираю встроенным разборщиком, планы собираю из базы типовых планов (производство, поездка, выпечка, ремонт и ещё восемь видов), сроки считаю сам. Свои шаги честно ограничиваю тем, что могу подготовить: списки, черновики писем, подготовленный поиск билетов и жилья.</p>
-        <p className="small">Когда подключим ИИ-ключ, появится разбор любой цели по существу, поиск по сети (аналоги, цены, поставщики, рейсы), тексты под вашу ситуацию и проверка результата по критерию. Мессенджеры, почта и календарь подключаются отдельно. До этого сообщения людям отправляете вы: я готовлю текст и открываю нужный чат, а ответ человека вы записываете в его карточке.</p>
+        <p className="small">Я работаю на вашем устройстве, без внешнего ИИ и без платы за запросы. Строка разбирает фразы по правилам: кому, когда, что. Кольца показывают ход каждого дела, знаки в них считаются по срокам и ответам людей. Telegram-бот отправляет поручения и принимает ответы, пока приложение открыто.</p>
+        <p className="small">Чего пока нет: работы при закрытом приложении (для неё нужен небольшой сервер), WhatsApp без вашего нажатия «Отправить» и разбора сложных целей по существу. Большую цель раскладываю по встроенной базе типовых планов.</p>
       </div>
 
       <div className="card pad stack" style={{ gap: 10 }}>

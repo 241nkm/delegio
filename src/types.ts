@@ -102,6 +102,8 @@ export interface Person {
   facts: string[] // память о человеке
   /** Чем человек может помочь: по этим словам ассистент подсказывает, кому поручить. */
   skills: string[]
+  /** Чат человека с ботом владельца в Telegram: появляется, когда человек нажал «Запустить» по приглашению. */
+  tgChat?: number
   birthday?: string // MM-DD
   promises: string[] // что владелец обещал этому человеку
   color: string
@@ -125,6 +127,10 @@ export interface Message {
    * ассистент открывает чат с готовым текстом. Здесь время, когда владелец это сделал.
    */
   handed?: string
+  /** bot — сообщение отправил Telegram-бот владельца, а не сам владелец. */
+  via?: 'bot'
+  /** Бот отправляет сообщение прямо сейчас. */
+  sending?: boolean
 }
 
 export interface Txn {
@@ -227,6 +233,14 @@ export interface Settings {
   city?: string
   /** Записи перенесены из первой версии: один раз рассказываем, что изменилось. */
   fromV1?: boolean
+  /** Ключ Telegram-бота владельца. Хранится только на этом устройстве. */
+  tgToken?: string
+  /** Имя бота без @. */
+  tgBot?: string
+  /** С какого обновления бота читать дальше. */
+  tgOffset?: number
+  /** Владелец включил оповещения браузера. */
+  notify?: boolean
 }
 
 export interface Data {

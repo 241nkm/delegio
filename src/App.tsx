@@ -3,7 +3,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { outboxOf } from './core/channels'
-import { buildFeed, decisionsIn } from './core/feed'
+import { freshFlags, notify } from './core/notify'
+import { buildRings } from './core/rings'
 import { initials } from './lib/format'
 import { newerData } from './lib/storage'
 import { useStore, type Tab } from './store'
@@ -15,10 +16,12 @@ import { Onboarding } from './ui/Onboarding'
 import { People, PersonSheet } from './ui/People'
 import { Project, Projects } from './ui/Projects'
 import { TaskSheet } from './ui/TaskSheet'
-import { Today } from './ui/Today'
+import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
 
-const TABS: [Tab, string][] = [['today', 'Сегодня'], ['projects', 'Проекты'], ['people', 'Люди'], ['memory', 'Память']]
+const TABS: [Tab, string][] = [['today', 'Дела'], ['people', 'Люди']]
+// Всё остальное живёт в меню, чтобы на экране оставались только кольца
+const EXTRA: [Tab, string][] = [['projects', 'Проекты'], ['memory', 'Память о сроках']]
 
 /** Кнопка «назад» в браузере и на телефоне закрывает верхний слой, а не уводит со страницы. */
 function useBackButton(depth: number) {
@@ -69,7 +72,13 @@ export default function App() {
   const [menu, setMenu] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  const waiting = useMemo(() => decisionsIn(buildFeed(data, now)), [data.tasks, data.people, data.memos, data.notices, data.inbox, data.hidden, data.settings, data.goals, data.events, data.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const rings = useMemo(() => buildRings(data, now), [data.tasks, data.people, data.memos, data.goals, data.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const waiting = rings.filter((r) => r.flag !== 'none').length
+  // Новый знак в кольце — повод для оповещения, если владелец их включил
+  useEffect(() => {
+    const fresh = freshFlags(rings)
+    if (data.settings.notify) fresh.slice(0, 3).forEach(notify)
+  }, [rings, data.settings.notify])
   const inbox = data.inbox.filter((i) => !i.processed).length
   const outbox = useMemo(() => outboxOf(data.messages, data.people, now).length, [data.messages, data.people, now])
   const sheet = task ?? person ?? memo
@@ -78,8 +87,9 @@ export default function App() {
 
   // Фоновая работа ассистента: отложенные сообщения, напоминания, шаги плана, до которых дошла очередь
   useEffect(() => {
-    a().tick()
-    const id = setInterval(() => a().tick(), 5000)
+    const beat = () => { a().tick(); void a().pollBot() }
+    beat()
+    const id = setInterval(beat, 5000)
     return () => clearInterval(id)
   }, [a])
   useEffect(() => { window.scrollTo({ top: 0 }) }, [ui.tab, layer, ui.more, ui.goalId])
@@ -109,14 +119,15 @@ export default function App() {
           {TABS.map(([id, label]) => (
             <button key={id} className={`tab ${ui.tab === id && !layer ? 'on' : ''}`} aria-current={ui.tab === id && !layer ? 'page' : undefined} onClick={() => a().setTab(id)}>
               {label}
-              {id === 'today' && waiting > 0 && (ui.tab !== 'today' || !!layer) && <b aria-label={`Ждут решения: ${waiting}`} />}
+              {id === 'today' && waiting > 0 && (ui.tab !== 'today' || !!layer) && <b aria-label={`Дел со знаком: ${waiting}`} />}
             </button>
           ))}
         </nav>
         <div className="me-wrap" ref={menuRef}>
-          <button className="me" onClick={() => setMenu((v) => !v)} aria-label="Меню: все дела, календарь, деньги, настройки" aria-expanded={menu}>{userName.trim() ? initials(userName) : 'Я'}</button>
+          <button className="me" onClick={() => setMenu((v) => !v)} aria-label="Меню: проекты, память о сроках, календарь, деньги, настройки" aria-expanded={menu}>{userName.trim() ? initials(userName) : 'Я'}</button>
           {menu && (
             <div className="menu" role="menu">
+              {EXTRA.map(([id, label]) => <button key={id} role="menuitem" onClick={() => { setMenu(false); a().setTab(id) }}>{label}</button>)}
               {MORE.map(([id, label]) => (
                 <button key={id} role="menuitem" onClick={() => { setMenu(false); a().openMore(id) }}>
                   {label}
@@ -133,7 +144,7 @@ export default function App() {
         {ui.flow ? <Flow key={ui.flow.raw + ui.flow.archetype + (ui.flow.fromTaskId ?? '')} seed={ui.flow} />
           : ui.more && ui.more !== 'menu' ? <More view={ui.more} />
           : goal ? <Project key={goal.id} goal={goal} />
-          : ui.tab === 'today' ? <Today />
+          : ui.tab === 'today' ? <Home />
           : ui.tab === 'projects' ? <Projects />
           : ui.tab === 'people' ? <People />
           : <Memory />}

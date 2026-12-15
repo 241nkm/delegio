@@ -88,7 +88,7 @@ export function migrate(raw: unknown): Data | null {
     spaces,
     tasks: list(d.tasks).map((t: Any) => ({ ...t, history: list(t.history) })),
     people: list(d.people).map((p: Any) => ({ ...p, facts: list(p.facts), promises: list(p.promises), skills: list(p.skills), formal: p.formal ?? true, consent: p.consent ?? { status: 'none' } })),
-    messages: list(d.messages).map((m: Any) => ({ ...m, state: m.state ?? 'sent' })),
+    messages: list(d.messages).map((m: Any) => ({ ...m, state: m.state ?? 'sent', sending: undefined })),
     txns: list(d.txns),
     goals: list(d.goals),
     events: list(d.events),

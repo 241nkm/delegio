@@ -3,6 +3,7 @@
 
 import { ArrowUp, Mic } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { addDays } from '../ai/dates'
 import { parsePhrase, type ParseResult } from '../ai/parser'
 import { archetypeById, planTitle } from '../ai/plans'
 import { firstName, fmtDate, fmtDue, fmtMoney } from '../lib/format'
@@ -63,20 +64,30 @@ export function Bar() {
   const introExample = useStore((s) => INTROS.find((x) => !s.people.some((p) => firstName(p.name) === x.split(' ')[0])) ?? INTROS[0])
   const [text, setText] = useState('')
   const [listening, setListening] = useState(false)
+  // Уточнения кнопками: если во фразе нет срока или исполнителя, их можно выбрать одним нажатием
+  const [when, setWhen] = useState<number | null>(null)
+  const [who, setWho] = useState<string | null>(null)
+  const people = useStore((s) => s.people)
   const input = useRef<HTMLInputElement>(null)
   const rec = useRef<Recognition | null>(null)
 
-  const parse = (raw: string) => {
+  const parse = (raw: string, pick = true): ParseResult => {
     const s = useStore.getState()
-    return parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
+    const r = parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
+    if (r.kind !== 'task' || !pick) return r
+    const out = { ...r }
+    if (!r.due && when !== null) { const d = addDays(new Date(), when); d.setHours(0, 0, 0, 0); out.due = d }
+    if (!r.assigneeId && who) out.assigneeId = who
+    return out
   }
+  const bare = useMemo(() => { const raw = text.trim(); return raw.length < 3 ? null : parse(raw, false) }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
   const heard = useMemo(() => {
     const raw = text.trim()
     if (raw.length < 3) return null
     const r = parse(raw)
     return { r, ...describe(r, useStore.getState()) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text])
+  }, [text, when, who])
 
   const submit = (value = text) => {
     const raw = value.trim()
@@ -84,6 +95,8 @@ export function Bar() {
     const s = useStore.getState()
     s.apply(parse(raw), raw)
     setText('')
+    setWhen(null)
+    setWho(null)
   }
 
   useEffect(() => {
@@ -140,7 +153,7 @@ export function Bar() {
     : more === 'calendar' ? ['Встреча с банком завтра в 15:00', 'Созвон с командой в пятницу в 11:00']
     : tab === 'people' && !more ? [introExample, ...(someone ? [`Запомни, что ${firstName(someone)} в отпуске до 20-го`] : [])]
     : tab === 'memory' && !more ? ['Оформил ОСАГО на машину', 'Загранпаспорт действует до 12 мая 2031', 'Гарантия на ноутбук до марта 2027']
-    : ['Организовать производство эндоскопов в Москве', 'Хочу испечь торт', 'Купить билет в Стамбул на пятницу']
+    : ['Позвонить в банк завтра в 15:00', someone ? `${firstName(someone)}, подготовить отчёт к пятнице` : 'Оплатить интернет до пятницы', 'Хочу испечь торт']
 
   const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && heard.r.title.split(' ').length >= 3
 
@@ -159,7 +172,7 @@ export function Bar() {
               id="cmd" ref={input} value={text} autoComplete="off" enterKeyHint="send"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') submit() }}
-              placeholder="Скажите цель или дело. Я разложу и возьму часть на себя"
+              placeholder="Напишите или скажите дело: что, кому и когда"
             />
           )}
           {text.trim() && !listening ? (
@@ -172,6 +185,12 @@ export function Bar() {
           {heard && !listening ? (
             <>
               <span className="heard"><b>{heard.kind}</b>{heard.text ? ` · ${heard.text}` : ''}</span>
+              {bare?.kind === 'task' && !bare.due && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
+                <button key={label} className={`pill ${when === n ? 'on' : ''}`} aria-pressed={when === n} onClick={() => setWhen(when === n ? null : (n as number))}>{label}</button>
+              ))}
+              {bare?.kind === 'task' && !bare.assigneeId && people.slice(0, 6).map((p) => (
+                <button key={p.id} className={`pill ${who === p.id ? 'on' : ''}`} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>→ {firstName(p.name)}</button>
+              ))}
               {canSplit && heard.r.kind === 'task' && (
                 <button className="pill" onClick={() => {
                   const s = useStore.getState()

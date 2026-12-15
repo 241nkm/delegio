@@ -1,9 +1,10 @@
 // Общие элементы интерфейса: кольцо и линия «Пульса», метки, панель справа, выбор исполнителя.
 
-import { Check as CheckIcon, X } from 'lucide-react'
+import { Check as CheckIcon, Hand, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { handoff } from '../core/channels'
 import type { Tone } from '../core/pulse'
+import type { Flag } from '../core/rings'
 import { initials } from '../lib/format'
 import { useStore } from '../store'
 import type { Message, Person } from '../types'
@@ -35,6 +36,33 @@ export function Ring({ pct, tone, label, size = 56 }: { pct: number | null; tone
         )}
       </svg>
       <span className="ini" style={{ fontSize: size >= 56 ? 14 : 13 }}>{label}</span>
+    </span>
+  )
+}
+
+/**
+ * Кольцо дела. Пока всё идёт своим чередом, внутри только процент. Жёлтый треугольник — застряло,
+ * синяя ладонь — нужен ход владельца, галочка — готово. Знак всегда идёт вместе с цветом кольца.
+ */
+export function TaskRing({ pct, flag, size = 72 }: { pct: number; flag: Flag; size?: number }) {
+  const w = size >= 72 ? 6 : 5
+  const r = size / 2 - w / 2 - 1
+  const done = pct >= 100
+  const color = done ? 'var(--ok)' : flag === 'you' ? 'var(--accent)' : flag === 'stuck' ? 'var(--amber)' : 'var(--ok)'
+  const track = done ? 'var(--ok-soft)' : flag === 'you' ? 'var(--accent-soft)' : flag === 'stuck' ? 'var(--amber-soft)' : 'var(--line)'
+  const icon = Math.round(size * 0.4)
+  return (
+    <span className="ring" style={{ width: size, height: size }} aria-hidden="true">
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={track} strokeWidth={w} />
+        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={w} strokeLinecap="round" pathLength={100} strokeDasharray={`${Math.min(pct, 99.9)} 100`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+      </svg>
+      <span className="ini">
+        {done ? <CheckIcon size={icon} strokeWidth={2.6} color="var(--ok)" />
+          : flag === 'stuck' ? <TriangleAlert size={icon} strokeWidth={2.2} color="var(--amber-ink)" fill="var(--amber-soft)" />
+          : flag === 'you' ? <Hand size={icon} strokeWidth={2.1} color="var(--accent)" />
+          : <span className="rpct">{pct}%</span>}
+      </span>
     </span>
   )
 }

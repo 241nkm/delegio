@@ -126,7 +126,7 @@ h1, h2, h3, p { margin: 0; }
   .tab:not(.on):hover { color: var(--ink); }
   .hover-row:hover { background: #F4F4F7; }
   .chip:hover, .pill:hover { background: var(--accent-soft); border-color: #C9C5FF; }
-  .tile:hover, .card.click:hover { box-shadow: 0 1px 2px rgba(17, 18, 22, .06), 0 6px 18px rgba(17, 18, 22, .07); }
+  .rtile:hover, .tile:hover, .card.click:hover { box-shadow: 0 1px 2px rgba(17, 18, 22, .06), 0 6px 18px rgba(17, 18, 22, .07); }
 }
 
 /* ───── Карточки ───── */
@@ -173,6 +173,22 @@ h1, h2, h3, p { margin: 0; }
 .ring { position: relative; display: block; flex: 0 0 auto; }
 .ring svg { display: block; }
 .ring .ini { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.rgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px; }
+.rtile { border: 0; background: var(--card); border-radius: 18px; padding: 16px 12px 14px; text-align: center; color: var(--ink); box-shadow: var(--shadow); transition: box-shadow .2s; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.rtile .ring { margin-bottom: 6px; }
+.rtile .rt { font-weight: 600; font-size: 15px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; max-width: 100%; }
+.rtile .rs { font-size: 13px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rtile .rw { font-size: 13px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; max-width: 100%; margin-top: 2px; }
+.rtile.f-you .rw, .sec-h.h-you { color: var(--accent-h); }
+.rtile.f-stuck .rw, .sec-h.h-stuck { color: var(--amber-ink); }
+.rpct { font-size: 14px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pill.on { background: var(--ink); border-color: var(--ink); color: #FFF; }
+.fix { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 18px; }
+.fix.f-you { background: var(--accent-soft); }
+.fix.f-stuck { background: var(--amber-soft); }
+.fix .fh { display: flex; gap: 14px; align-items: center; }
+.fix .fw { font-weight: 600; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.fix .btn.line { background: var(--card); }
 .tone-ok { color: var(--ok); }
 .tone-mid { color: var(--accent); }
 .tone-bad { color: var(--bad2); }

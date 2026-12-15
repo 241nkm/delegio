@@ -59,7 +59,7 @@ export const FRESH_MS = 48 * 3600e3
 
 /** Сообщение ассистента готово, но владелец его ещё не отправил. */
 export function isPending(m: Message, now = new Date()): boolean {
-  return m.from === 'assistant' && m.state === 'sent' && !m.handed && now.getTime() - new Date(m.at).getTime() < FRESH_MS
+  return m.from === 'assistant' && m.state === 'sent' && !m.handed && !m.sending && now.getTime() - new Date(m.at).getTime() < FRESH_MS
 }
 
 export interface OutboxItem {

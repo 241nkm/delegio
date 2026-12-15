@@ -10,6 +10,7 @@ import { checkResult, parseReply, type ParseResult } from './ai/parser'
 import { addMonths, type Plan } from './ai/planner'
 import { roleLabel as roleName } from './ai/roles'
 import { handoff, isPending } from './core/channels'
+import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
 import { canMessage, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
@@ -130,6 +131,11 @@ interface Actions {
   deleteSpace(id: string): void
 
   setSettings(patch: Partial<Data['settings']>): void
+  /** Подключает Telegram-бота владельца. Возвращает текст ошибки или null. */
+  connectBot(token: string): Promise<string | null>
+  disconnectBot(): void
+  /** Забирает у бота новые сообщения: приглашения и ответы исполнителей. */
+  pollBot(): Promise<void>
   resetDemo(): void
   clearAll(): void
   importData(raw: unknown): boolean
@@ -175,6 +181,8 @@ const MEMO_VERB: Record<string, string> = {
   warranty: 'Проверить до конца срока', filter: 'Заменить', tax: 'Оплатить', meter: 'Сделать', passport: 'Заменить', license: 'Заменить',
 }
 
+let polling = false
+
 export const useStore = create<State>((set, get) => {
   const person = (id?: string) => get().people.find((p) => p.id === id)
   const task = (id?: string) => get().tasks.find((t) => t.id === id)
@@ -201,12 +209,39 @@ export const useStore = create<State>((set, get) => {
   const post = (personId: string, text: string, taskId?: string): Message | null => {
     const p = person(personId)
     if (!p || !canMessage(p)) return null
-    return push({ personId, from: 'assistant', text, taskId, state: 'sent' })
+    const m = push({ personId, from: 'assistant', text, taskId, state: 'sent' })
+    return deliver(m) ? { ...m, sending: true } : m
   }
+
+  const patchMessage = (id: string, patch: Partial<Message>) => set((s) => ({ messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }))
+
+  /** Если человек подключён к боту владельца, сообщение уходит само. true — бот взял отправку на себя. */
+  const deliver = (m: Message): boolean => {
+    const p = person(m.personId)
+    const token = get().settings.tgToken
+    if (!p?.tgChat || !token || typeof fetch === 'undefined') return false
+    patchMessage(m.id, { sending: true })
+    tgSend(token, p.tgChat, m.text)
+      .then(() => {
+        patchMessage(m.id, { sending: undefined, handed: iso(), via: 'bot' })
+        if (m.taskId) patchTask(m.taskId, {}, 'Отправлено через Telegram-бота')
+      })
+      .catch(() => {
+        patchMessage(m.id, { sending: undefined })
+        get().say(`${firstName(p.name)}: бот не смог отправить. Сообщение ждёт в разделе «Сообщения»`)
+      })
+    return true
+  }
+  /** Как назвать сделанное в журнале: бот отправил или текст только подготовлен. */
+  const did = (m: Message | null) => (m?.sending ? 'Отправил через бота' : 'Подготовил')
 
   /** Подсказка с кнопкой, которая сразу открывает чат с готовым текстом. */
   const offer = (text: string, m: Message | null, fallback?: Toast['action']) => {
     const p = m ? person(m.personId) : undefined
+    if (m?.sending) {
+      get().say(text.replace(/\.?\s*(Сообщение исполнителю готово|Сообщение готово|Ответ исполнителю готов)/, '').replace('Напоминание готово', 'Напоминание') + '. Отправил через бота')
+      return
+    }
     get().say(text, m && p ? { label: handoff(p, m.text).label, run: () => get().handOff(m.id) } : fallback)
   }
 
@@ -220,8 +255,8 @@ export const useStore = create<State>((set, get) => {
       patchTask(taskId, {}, `${firstName(p.name)}: просил не писать, поручение передайте лично`)
       return null
     }
-    patchTask(taskId, {}, 'Сообщение о поручении готово')
-    log(t.spaceId, `Подготовил сообщение о поручении «${t.title}»: ${p.name}.`)
+    if (!m.sending) patchTask(taskId, {}, 'Сообщение о поручении готово')
+    log(t.spaceId, `${did(m)} сообщение о поручении «${t.title}»: ${p.name}.`)
     return m
   }
   const NO_WRITE = 'просил не писать: передайте лично'
@@ -422,8 +457,9 @@ export const useStore = create<State>((set, get) => {
       if (!t || !p) return
       const m = post(p.id, say.remind(p, t), taskId)
       if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
-      patchTask(taskId, {}, 'Напоминание готово')
-      if (open) get().handOff(m.id)
+      if (!m.sending) patchTask(taskId, {}, 'Напоминание готово')
+      if (m.sending) offer(`Напоминание готово: ${p.name}`, m)
+      else if (open) get().handOff(m.id)
       else offer(`Напоминание готово: ${p.name}`, m)
     },
 
@@ -646,10 +682,10 @@ export const useStore = create<State>((set, get) => {
         if (last && (now.getTime() - new Date(last.at).getTime() < 20 * 3600e3 || about.some((m) => isPending(m, now)))) continue
         if (isOverdue(t, now)) {
           const m = post(p.id, say.overduePing(p, t, now), t.id)
-          log(t.spaceId, `Подготовил вопрос про просроченное «${t.title}»: ${p.name}.`, m?.id)
+          log(t.spaceId, `${did(m)} вопрос про просроченное «${t.title}»: ${p.name}.`, m?.id)
         } else if (t.status === 'todo' && new Date(t.due).getTime() - now.getTime() < 24 * 3600e3) {
           const m = post(p.id, say.remind(p, t, now), t.id)
-          log(t.spaceId, `Подготовил напоминание про «${t.title}»: ${p.name}.`, m?.id)
+          log(t.spaceId, `${did(m)} напоминание про «${t.title}»: ${p.name}.`, m?.id)
         }
       }
     },
@@ -672,6 +708,7 @@ export const useStore = create<State>((set, get) => {
       const m = get().messages.find((x) => x.id === messageId)
       const p = person(m?.personId)
       if (!m || !p) return
+      if (m.sending || m.via === 'bot') { get().say('Это сообщение уже отправил бот'); return }
       const t = task(m.taskId)
       const mark = (note: string) => {
         set((st) => ({ messages: st.messages.map((x) => (x.id === messageId ? { ...x, state: 'sent' as const, handed: iso() } : x)) }))
@@ -848,6 +885,66 @@ export const useStore = create<State>((set, get) => {
     // ───── Настройки и данные ─────
 
     setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+
+    // ───── Telegram-бот владельца ─────
+
+    connectBot: async (raw) => {
+      const token = raw.trim()
+      if (!tokenLooksRight(token)) return 'Это не похоже на ключ бота. Он выглядит так: 1234567890:AAH… Скопируйте его целиком из сообщения BotFather'
+      try {
+        const me = await tg<{ username: string }>(token, 'getMe')
+        get().setSettings({ tgToken: token, tgBot: me.username, tgOffset: 0 })
+        get().say(`Бот @${me.username} подключён`)
+        return null
+      } catch (e) {
+        return /unauthorized|not found/i.test(String(e)) ? 'Telegram не принял ключ. Проверьте, что он скопирован целиком' : 'Не получилось связаться с Telegram. Проверьте интернет и попробуйте ещё раз'
+      }
+    },
+    disconnectBot: () => {
+      set((s) => ({ settings: { ...s.settings, tgToken: undefined, tgBot: undefined, tgOffset: undefined }, people: s.people.map((p) => ({ ...p, tgChat: undefined })) }))
+      get().say('Бот отключён. Сообщения снова готовлю для отправки вручную')
+    },
+    pollBot: async () => {
+      const token = get().settings.tgToken
+      if (!token || polling) return
+      polling = true
+      try {
+        const ups = await tgUpdates(token, get().settings.tgOffset ?? 0)
+        for (const u of ups) {
+          const msg = u.message
+          if (!msg?.text || msg.chat.type !== 'private') continue
+          const text = msg.text.trim()
+          const chat = msg.chat.id
+          const start = text.match(/^\/start(?:\s+(\S+))?/)
+          const owner = firstName(get().settings.userName)
+          if (start) {
+            const p = get().people.find((x) => x.id === start[1])
+            if (!p) {
+              tgSend(token, chat, 'Здравствуйте! Чтобы получать здесь дела, откройте ссылку-приглашение, которую вам прислали.').catch(() => {})
+              continue
+            }
+            set((s) => ({ people: s.people.map((x) => (x.id === p.id ? { ...x, tgChat: chat, channel: 'telegram' as const, consent: { status: 'yes' as const, at: iso(), via: 'telegram' as const, text: '/start' } } : x.tgChat === chat ? { ...x, tgChat: undefined } : x)) }))
+            tgSend(token, chat, `${firstName(p.name)}, готово. Сюда будут приходить дела и напоминания${owner ? `. Отправитель: ${owner}` : ''}. Отвечайте кнопками или словами: «готово», «взял в работу», «не успеваю, можно до пятницы?».`).catch(() => {})
+            log(p.spaceId, `${p.name}: подключился к боту в Telegram. Поручения и напоминания теперь уходят сами.`)
+            get().say(`${p.name}: Telegram подключён`)
+            // То, что ждало ручной отправки, бот отправляет сразу
+            for (const m of get().messages) if (m.personId === p.id && isPending(m)) deliver(m)
+            continue
+          }
+          const p = get().people.find((x) => x.tgChat === chat)
+          if (p) get().incoming(p.id, text)
+          else tgSend(token, chat, 'Я вас пока не знаю. Откройте ссылку-приглашение, которую вам прислали.').catch(() => {})
+        }
+        if (ups.length) get().setSettings({ tgOffset: ups[ups.length - 1].update_id + 1 })
+      } catch (e) {
+        if (/unauthorized/i.test(String(e))) {
+          get().setSettings({ tgToken: undefined })
+          get().say('Telegram больше не принимает ключ бота. Подключите бота заново в настройках')
+        }
+      } finally {
+        polling = false
+      }
+    },
     resetDemo: () =>
       set((s) => {
         // Прежние записи не пропадают: копию можно вернуть в настройках
@@ -895,6 +992,8 @@ export function exportData(): string {
 /** Подпись состояния сообщения в переписке: отправил ли его владелец. */
 export function messageState(m: Message, now = new Date()): string {
   if (m.from !== 'assistant' || m.handed === 'old') return ''
+  if (m.sending) return 'отправляется'
+  if (m.via === 'bot') return 'отправлено ботом'
   if (m.handed) return 'отправлено вами'
   return isPending(m, now) ? 'ждёт отправки' : 'не отправлено'
 }
