@@ -81,6 +81,8 @@ export interface Task {
   noPlan?: boolean
   /** Напомнить у места: «когда приду домой купить хлеб». */
   place?: PlaceKey
+  /** Картинка в кольце ленты, если владелец выбрал сам (ключ из STORY_ICONS). Пусто — лицо исполнителя или значок сферы. */
+  icon?: string
 }
 
 export type PlaceKey = 'home' | 'work'
@@ -159,6 +161,8 @@ export interface Goal {
   id: string
   spaceId: string
   title: string
+  /** Картинка в кольце ленты (ключ из STORY_ICONS). */
+  icon?: string
   deadline?: string
   why?: string
   /** Коротко о проекте для исполнителей: уходит в первом сообщении человеку по этому проекту. */

@@ -10,6 +10,13 @@ const URL = process.env.URL ?? 'http://localhost:4173/'
 const fails = []
 const check = (ok, what) => { console.log(`${ok ? '✓' : '✗'} ${what}`); if (!ok) fails.push(what) }
 
+// Полный список дел: главный экран → кнопка «Все дела списком» в шапке
+async function toList(p) {
+  await p.click('.nv >> nth=0')
+  if (!(await p.locator('.screen.pult').count())) await p.click('.ihead .ih-btn >> nth=1')
+  await p.waitForSelector('.screen.pult')
+}
+
 async function typeKeepsFocus(p, selector, text, what) {
   await p.fill(selector, '')
   await p.click(selector)
@@ -34,7 +41,29 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await p.goto(URL)
   await p.click('text=Сначала посмотреть на примере')
 
+  // Главный экран: кольца сверху, лента записей, в конце «Вы всё посмотрели»
+  const vh0 = p.viewportSize().height
+  const strip = await p.locator('.strip .scell').nth(1).boundingBox()
+  check(strip && strip.y + strip.height < vh0 / 3, `Кольца дел сверху, на первом экране (низ ${Math.round(strip?.y + strip?.height)} px)`)
+  check(await p.locator('.strip .scell').count() >= 4, 'В ленте колец несколько дел')
+  check(await p.locator('.post').count() > 0, 'Под кольцами — записи: ответы людей и сделанное')
+  check(/Вы всё посмотрели/.test(await p.locator('.fend').innerText()), 'Лента конечная: в конце «Вы всё посмотрели»')
+  await p.locator('.strip .scell').nth(1).click()
+  check(await p.locator('.sheet .sbars').isVisible(), 'Касание кольца открывает дело с полосками, как в историях')
+  const t1 = await p.locator('.sheet .shead h2').innerText()
+  await p.locator('.sheet .sfoot button', { hasText: 'Дальше' }).click()
+  const t2 = await p.locator('.sheet .shead h2').innerText()
+  check(t1 !== t2, `«Дальше» листает к следующему делу: ${t1} → ${t2}`)
+  await p.locator('.sheet-head button').last().click()
+  await p.click('.ihead .fbtn')
+  await p.locator('.fperson').first().click()
+  check(await p.locator('.ihead .fbtn.on').isVisible(), 'Фильтр по человеку включается касанием аватара')
+  check(/Обсудить с/i.test(await p.locator('.ccard .cc-h').first().innerText()), 'С фильтром видно, что обсудить с человеком')
+  await p.click('.fbtn-x')
+  check(!(await p.locator('.ihead .fbtn.on').count()), 'Крестик снимает фильтр')
+
   // Своё дело: заметка, шаг, перенос срока
+  await toList(p)
   await p.locator('.rrow', { hasText: 'Подписать договор' }).click()
   await p.click('text=Подробнее: шаги, критерий, история')
   await typeKeepsFocus(p, '#t-notes', 'Позвонить юристу 2025', 'Заметка')
@@ -45,7 +74,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await p.goBack()
 
   // Дело у исполнителя: написать ему
-  await p.click('.nv >> nth=0')
+  await toList(p)
   await p.locator('.rrow', { hasText: 'Отчёт за ноябрь' }).click()
   await typeKeepsFocus(p, '#t-msg', 'Как успехи? 2 вопроса', 'Сообщение исполнителю')
   await p.click('form:has(#t-msg) button[type=submit]')
@@ -70,6 +99,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await typeKeepsFocus(p, '#cmd', 'Маша, английский к пятнице', 'Новое дело')
   check(await p.locator('.compose .send').isVisible(), 'Видно, как ассистент понял фразу, и кнопку подтверждения')
   await p.click('.compose .send')
+  await toList(p)
   check(await p.locator('.rrow', { hasText: 'английский' }).count() > 0, 'Новое дело появилось в списке')
 
   // Свайп вправо — готово
@@ -122,8 +152,8 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   check(plan.who === 'Руслан', `Шаг переименован и поручен новому человеку: ${plan.who}`)
   check(plan.own, 'Свой шаг добавлен в этап')
 
-  // Пульт: дела по зонам, первое дело видно на первом экране, спокойные свёрнуты по людям
-  await p.click('.nv >> nth=0')
+  // Все дела списком: дела по зонам, первое дело видно на первом экране, спокойные свёрнуты по людям
+  await toList(p)
   await p.evaluate(() => window.scrollTo(0, 0))
   const zones = await p.locator('.zone .zh').allInnerTexts()
   check(zones.some((z) => /Ваш ход/i.test(z)) && zones.some((z) => /Идёт само/i.test(z)), `Зоны пульта на месте: ${zones.map((z) => z.split('\n')[0]).join(', ')}`)
