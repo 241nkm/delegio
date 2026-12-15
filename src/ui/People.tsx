@@ -92,12 +92,13 @@ export function People() {
             try {
               const nav = navigator as unknown as { contacts: { select(props: string[], o: { multiple: boolean }): Promise<{ name?: string[]; tel?: string[] }[]> } }
               const picked = await nav.contacts.select(['name', 'tel'], { multiple: true })
-              picked.forEach((c) => { if (c.name?.[0]) a().addPerson({ name: c.name[0], contact: c.tel?.[0] }) })
-              if (picked.length) a().say(`Добавил: ${picked.length}`)
+              let added = 0
+              for (const c of picked) { if (!c.name?.[0]) continue; if (!a().roomForPerson()) break; a().addPerson({ name: c.name[0], contact: c.tel?.[0] }); added++ }
+              if (added && added === picked.length) a().say(`Добавил: ${added}`)
             } catch { a().say('Контакты недоступны. Добавьте человека вручную') }
           }}>Из контактов телефона</button>
         )}
-        <button className="btn line" onClick={() => { const p = a().addPerson({ name: 'Новый человек' }); a().openPerson(p.id) }}>Добавить человека</button>
+        <button className="btn line" onClick={() => { if (!a().roomForPerson()) return; const p = a().addPerson({ name: 'Новый человек' }); a().openPerson(p.id) }}>Добавить человека</button>
         <span className="small muted">или расскажите о нём большой кнопкой внизу: «Лейла — моя сестра, юрист»</span>
       </div>
     </section>

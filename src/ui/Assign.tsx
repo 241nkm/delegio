@@ -68,7 +68,7 @@ function Picker({ task: t, onClose }: { task: Task; onClose: () => void }) {
         {cands.map((c, i) => <Opt key={c.person.id} id={c.person.id} hint={c.why} best={i === 0 && !t.assigneeId} />)}
         {rest.map((p) => <Opt key={p.id} id={p.id} hint={`${p.role || 'без роли'} · открытых дел ${load(p.id)}`} />)}
       </div>
-      <form className="row" onSubmit={(e) => { e.preventDefault(); const n = name.trim(); if (!n) return; const p = a().addPerson({ name: n }); pick(p.id) }}>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); const n = name.trim(); if (!n || !a().roomForPerson()) return; const p = a().addPerson({ name: n }); pick(p.id) }}>
         <input className="inp grow" style={{ flex: '1 1 180px' }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Новый человек: имя" aria-label="Имя нового человека" />
         <button className="btn line" type="submit" disabled={!name.trim()}><Plus size={16} /> Поручить</button>
       </form>

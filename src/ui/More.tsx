@@ -14,6 +14,8 @@ import { Check, SendButtons, StageMark, Tag, useNow } from './kit'
 import { PlacesCard } from './Places'
 import { stageOf } from '../core/delegation'
 import { BrainCard } from './BrainCard'
+import { Plans } from './Plans'
+import { allows, usePlan, planState } from '../core/plan'
 
 export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['tasks', 'Все дела'],
@@ -22,6 +24,7 @@ export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['money', 'Деньги'],
   ['inbox', 'Входящие'],
   ['week', 'Итоги недели'],
+  ['plans', 'Тариф'],
   ['settings', 'Настройки'],
 ]
 
@@ -341,6 +344,7 @@ function BotCard() {
   const bot = useStore((x) => x.settings.tgBot)
   const on = useStore((x) => !!x.settings.tgToken)
   const linked = useStore((x) => x.people.filter((p) => p.tgChat).length)
+  const plan = usePlan()
   const a = useStore.getState
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
@@ -358,6 +362,7 @@ function BotCard() {
       <h2 className="sec-h">Telegram-бот</h2>
       {on ? (
         <>
+          {!allows(planState(plan), 'bot') && <div className="note warn">Пробный месяц закончился: в «Базовом» бот не пишет людям сам. Тексты готовлю, отправляете вы. <button className="link" onClick={() => a().openMore('plans')}>Тарифы</button></div>}
           <p className="small"><b>@{bot}</b> подключён. Людей с ботом: {linked}. Им поручения и напоминания уходят сами, а ответы «готово», «взял в работу» и «не успеваю» сразу меняют кольцо дела.</p>
           <p className="small muted">Чтобы подключить человека, откройте его карточку в «Людях» и отправьте ему ссылку-приглашение. Бот работает, пока приложение открыто: ответы, пришедшие при закрытом приложении, подтянутся при следующем открытии (Telegram хранит их сутки).</p>
           {confirm ? (
@@ -524,5 +529,6 @@ export function More({ view }: { view: MoreView }) {
   if (view === 'money') return <Money />
   if (view === 'inbox') return <Inbox />
   if (view === 'week') return <Week />
+  if (view === 'plans') return <Plans />
   return <Settings />
 }
