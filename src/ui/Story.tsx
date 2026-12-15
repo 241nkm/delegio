@@ -68,7 +68,7 @@ function face(it: LineItem, s: S): { icon?: string; person?: Person; photo?: str
  * Спокойное дело — тонкое серое кольцо, на нём зелёная дуга прогресса. size — внешний диаметр.
  */
 /** Цвет шкалы по состоянию: ваш ход — фиолетовый, застряло — оранжевый, идёт — зелёный. */
-const GAUGE: Record<string, [string, string]> = { you: ['#3D5AFE', '#C23CFF'], stuck: ['#FFB300', '#FF3D3D'], none: ['#12B76A', '#0BA5EC'] }
+const GAUGE: Record<string, [string, string]> = { you: ['#7B2FF7', '#F107A3'], stuck: ['#FF9500', '#FF2D55'], none: ['#00C9A7', '#12B76A'] }
 
 /**
  * Кольцо дела — шкала выполнения: дуга растёт от 0 до 100 % по мере того, как дело делается.
@@ -78,22 +78,21 @@ export function StoryRing({ it, s, size = 84, chip = true }: { it: LineItem; s: 
   const r = it.ring
   const f = face(it, s)
   const Icon = f.icon ? STORY_ICONS[f.icon] : null
-  const w = size >= 70 ? 5 : 4
+  const w = size >= 70 ? 3 : 2.5
   const rad = size / 2 - w / 2
-  const inner = size - 2 * w - 6
+  const inner = size - 2 * w - 8
   const pct = Math.max(0, Math.min(100, Math.round(r.pct)))
   const [c1, c2] = GAUGE[r.flag] ?? GAUGE.none
   const gid = `g${r.id.replace(/[^a-z0-9]/gi, '')}${size}`
   const len = C(rad)
-  // Даже на нуле видно цвет состояния: короткая дуга-засечка
-  const arc = pct > 0 ? (len * pct) / 100 : len * 0.04
+  const arc = (len * pct) / 100
   return (
     <span className={`sring gauge f-${r.flag}`} style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
         <defs><linearGradient id={gid} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={c1} /><stop offset="1" stopColor={c2} /></linearGradient></defs>
-        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={r.flag === 'none' ? '#E9E9EE' : `${c2}2E`} strokeWidth={w} />
-        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={`url(#${gid})`} strokeWidth={w} strokeLinecap="round"
-          strokeDasharray={`${arc} ${len}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={r.flag === 'none' ? '#EEEEF2' : `${c2}24`} strokeWidth={w} />
+        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={`url(#${gid})`} strokeWidth={w} strokeLinecap="round"
+          strokeDasharray={`${arc} ${len}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
       </svg>
       <span className="sface" style={{ width: inner, height: inner, background: f.person ? faceBg(f.person.color) : ICON_BG[f.icon ?? 'work'] }}>
         {f.photo ? <img className="sphoto" src={f.photo} alt="" />
@@ -106,7 +105,6 @@ export function StoryRing({ it, s, size = 84, chip = true }: { it: LineItem; s: 
           <svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.2l3.8 7H1.2z" fill="#FFF" /></svg>
         </span>
       )}
-      {r.flag === 'you' && <span className="sbadge you"><i /></span>}
     </span>
   )
 }
