@@ -578,3 +578,50 @@ body { background: #F6F6F8; }
 .offer { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); color: #2A2190; }
 .ai-live pre { white-space: pre-wrap; max-height: 320px; overflow: auto; }
 .apick-c.ai { background: var(--accent); }
+
+/* ===== Пульт: зоны по тому, у кого мяч ===== */
+.pult { gap: 4px; }
+.pcount { margin-top: 4px; font-size: 14.5px; color: var(--ink2); }
+.pcount b { font-weight: 700; color: var(--accent-h); }
+.pcount b.st { color: var(--amber-ink); }
+.pcount b.ok { color: var(--ok); display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
+.spheres { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 8px -2px 0; padding: 2px; }
+.spheres::-webkit-scrollbar { display: none; }
+.sph { flex: 1 0 96px; display: flex; flex-direction: column; gap: 7px; padding: 9px 11px; min-height: 48px; border-radius: 12px; border: 1.5px solid transparent; background: var(--card); color: var(--ink); text-align: left; box-shadow: var(--shadow); }
+.sph.on { border-color: var(--ink); }
+.sph-t { display: flex; justify-content: space-between; gap: 6px; font-size: 13.5px; font-weight: 600; }
+.sph-n { font-weight: 500; color: var(--muted); }
+.sph-bar { display: block; height: 4px; border-radius: 2px; background: var(--line3); overflow: hidden; }
+.sph-bar i { display: block; height: 100%; background: var(--ok); border-radius: 2px; }
+.advice { margin: 8px 4px 0; font-size: 14px; color: var(--ink2); line-height: 1.35; }
+.zone { margin-top: 14px; }
+.zh { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
+.zh .zn { font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 13px; color: var(--muted); }
+.zm { flex: 0 0 auto; }
+.zm.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.zm.dot.you { background: var(--accent); }
+.zm.dot.ok { background: var(--ok); }
+.zm.dot.mine { border: 2px solid var(--ink); }
+.zcard { background: var(--card); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); }
+.zcard .rrow { min-height: 62px; padding: 10px 14px; gap: 12px; }
+.zcard .has-slot .rrow { padding-right: 58px; }
+.zcard .has-quick .rrow { padding-right: 124px; }
+.zempty { margin: 0 4px; font-size: 14px; color: var(--muted); }
+.zempty-card { background: var(--card); border-radius: 16px; padding: 18px; margin-top: 12px; }
+.zmore { width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line2); background: var(--card); color: var(--accent-h); font-size: 14px; font-weight: 600; }
+.zfold { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 48px; padding: 12px 16px; border: 0; border-radius: 16px; background: var(--soft); color: var(--ink); font-size: 14px; font-weight: 600; }
+.zfold + .zcard { margin-top: 8px; }
+.qbtn { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); z-index: 2; max-width: 110px; overflow: hidden; text-overflow: ellipsis; height: 36px; padding: 0 14px; border-radius: 18px; border: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; background: var(--accent-soft); color: var(--accent-h); }
+.qbtn.solid { background: var(--accent); color: #FFF; }
+.qbtn.q-stuck { background: var(--card); color: var(--amber-ink); border: 1.5px solid var(--amber); }
+.qbtn.q-stuck.solid { background: var(--amber-soft); }
+.grp + .grp { border-top: 1px solid var(--line2); }
+.grow-btn { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 10px 14px; border: 0; background: var(--card); text-align: left; color: var(--ink); }
+.gav { flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; color: #FFF; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.gdots { display: flex; gap: 3px; flex: 0 0 auto; }
+.grow-btn .chev { flex: 0 0 auto; color: var(--muted); transition: transform .2s; }
+.gitems { padding: 0 0 6px 12px; background: var(--card); }
+.gitems .rrow { min-height: 52px; }
+.ring .rdot { display: block; border-radius: 50%; background: var(--accent); }
+.zcard .lproj-row .rrow { background: var(--card); }
+.zcard .branch { background: var(--card); }

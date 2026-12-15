@@ -1,16 +1,17 @@
-// Главный экран «Дела» для телефона: кольцо дня и «одна линия» — дела и проекты на одной оси времени.
-// Проект раскрывается прямо на линии в ветку шагов; у каждого шага кружок исполнителя: нажал — поручил.
-// Без знака — идёт своим чередом. Жёлтый треугольник — застряло у исполнителя. Синяя ладонь — нужен ваш ход.
-// Свайп вправо — готово, влево — напомнить исполнителю. Аватар над линией — «что сейчас на этом человеке».
+// Главный экран «Дела» — «Пульт»: дела разложены по тому, у кого мяч (core/zones.ts).
+// Ваш ход → Застряло → Мои дела → Идёт само (одна строка на человека) → Позже.
+// В зоне видно не больше 3 строк, у строки одна кнопка решения. Без знака — идёт своим чередом,
+// жёлтый треугольник — застряло, синяя точка — нужен ваш ход. Свайп вправо — готово, влево — напомнить.
 
 import { Bell, Check, ChevronDown, Plus, X } from 'lucide-react'
 import { useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { buildFeed, type FeedAction, type FeedCard } from '../core/feed'
 import { canNotify, notifyState } from '../core/notify'
-import { buildLine, busyPeople, personLine, type LineItem } from '../core/line'
+import type { LineItem } from '../core/line'
 import { doneToday, type RingInfo } from '../core/rings'
 import { resultsOf } from '../core/results'
-import { firstName, initials, plural } from '../lib/format'
+import { buildZones, quickAct, QUICK_LABEL, type FlowGroup, type QuickAct } from '../core/zones'
+import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
 import { AssignSlot } from './Assign'
@@ -92,17 +93,6 @@ function Row({ r, onOpen, slot, size = 46, cls = '' }: { r: RingInfo; onOpen: (r
   )
 }
 
-function DayRing({ pct }: { pct: number }) {
-  const r = 32
-  return (
-    <svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true" className="dayring">
-      <circle cx="38" cy="38" r={r} fill="none" stroke="var(--line)" strokeWidth="9" />
-      {pct > 0 && <circle cx="38" cy="38" r={r} fill="none" stroke="var(--ok)" strokeWidth="9" strokeLinecap="round" pathLength={100} strokeDasharray={`${Math.min(pct, 99.9)} 100`} transform="rotate(-90 38 38)" />}
-      <text x="38" y="44" textAnchor="middle" fontSize="17" fontWeight="700" fill="var(--ink)">{pct}%</text>
-    </svg>
-  )
-}
-
 /** Ветка проекта: шаги по этапам, кружок исполнителя у каждого шага и «+ шаг» в конце. */
 function Branch({ item, all, onOpen }: { item: LineItem; all: boolean; onOpen: (r: RingInfo) => void }) {
   const steps = all ? item.steps ?? [] : item.urgent ?? []
@@ -139,33 +129,145 @@ function Branch({ item, all, onOpen }: { item: LineItem; all: boolean; onOpen: (
   )
 }
 
+type Store = ReturnType<typeof useStore.getState>
+
+/** Кнопка решения в строке: первая в зоне яркая, остальные спокойные. */
+function Quick({ it, act, solid }: { it: LineItem; act: QuickAct; solid: boolean }) {
+  const run = () => {
+    const a = useStore.getState()
+    const id = it.ring.taskId
+    const t = id ? a.tasks.find((x) => x.id === id) : undefined
+    if (act === 'open' || !t) { if (it.ring.memoId) a.openMemo(it.ring.memoId); else if (id) a.openTask(id); return }
+    buzz()
+    if (act === 'accept' || act === 'agree') a.decide(t.id, true)
+    else if (act === 'send') { if (t.decision?.kind === 'draft') a.sendDraft(t.id, t.decision.draft); else a.openTask(t.id) }
+    else if (act === 'answer') a.openTask(t.id)
+    else if (act === 'remind') a.remind(t.id)
+    else if (act === 'done') { a.setStatus(t.id, 'done'); a.say(`Готово: ${t.title}`) }
+  }
+  return <button className={`qbtn ${solid ? 'solid' : ''} q-${it.ring.flag}`} onClick={run}>{QUICK_LABEL[act]}</button>
+}
+
+/** Зона пульта: заголовок с меткой и счётом, до трёх строк, остальное под «Ещё N». */
+function Zone({ id, title, mark, items, s, onOpen, empty, limit = 3 }: {
+  id: string; title: string; mark: ReactNode; items: LineItem[]; s: Store; onOpen: (r: RingInfo) => void; empty?: string; limit?: number
+}) {
+  const [all, setAll] = useState(false)
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  if (!items.length && !empty) return null
+  const shown = all ? items : items.slice(0, limit)
+  let solid = true
+  return (
+    <section className={`zone z-${id}`} aria-label={title}>
+      <h2 className="zh">{mark}<span>{title}</span>{items.length > 0 && <span className="zn">{items.length}</span>}</h2>
+      {!items.length ? <p className="zempty">{empty}</p> : (
+        <div className="zcard">
+          {shown.map((it) => {
+            if (it.steps) {
+              const gid = it.ring.goalId!
+              return (
+                <div className="lproj" key={it.ring.id}>
+                  <div className="srow lproj-row">
+                    <button className={`rrow f-${it.ring.flag}`} onClick={() => setOpen((o) => ({ ...o, [gid]: !o[gid] }))} aria-expanded={!!open[gid]}
+                      aria-label={`Проект ${it.ring.title}: ${it.ring.sub}${it.ring.why ? '. ' + it.ring.why : ''}`}>
+                      <TaskRing pct={it.ring.pct} flag={it.ring.flag} size={40} />
+                      <span className="rr-t"><span className="rt">{it.ring.title}</span><span className={`rw ${it.ring.why ? 'why' : ''}`}>{it.ring.why || it.ring.sub}</span></span>
+                      <ChevronDown size={20} className="chev" style={{ transform: open[gid] ? 'rotate(180deg)' : undefined }} />
+                    </button>
+                  </div>
+                  <Branch item={it} all={!!open[gid]} onOpen={onOpen} />
+                  {open[gid] && <button className="link lproj-open" onClick={() => s.openGoal(gid)}>Весь план проекта</button>}
+                </div>
+              )
+            }
+            const act = id === 'mine' ? null : quickAct(it, s)
+            const task = it.ring.taskId ? s.tasks.find((t) => t.id === it.ring.taskId) : undefined
+            const slot = act ? <Quick it={it} act={act} solid={solid} /> : task ? <AssignSlot task={task} /> : undefined
+            if (act) solid = false
+            return <Row key={it.ring.id} r={it.ring} onOpen={onOpen} size={40} cls={act ? 'has-quick' : slot ? 'has-slot' : ''} slot={slot} />
+          })}
+          {items.length > limit && (
+            <button className="zmore" onClick={() => setAll((v) => !v)} aria-expanded={all}>{all ? 'Свернуть' : `Ещё ${items.length - limit}`}</button>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Мини-кольца в строке группы: по одному на дело, не больше пяти. */
+function Dots({ items }: { items: LineItem[] }) {
+  return (
+    <span className="gdots" aria-hidden="true">
+      {items.slice(0, 5).map((it) => (
+        <svg key={it.ring.id} width="16" height="16" viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="6" fill="none" stroke="var(--line3)" strokeWidth="2.5" />
+          {it.ring.pct > 0 && <circle cx="8" cy="8" r="6" fill="none" stroke="var(--ok)" strokeWidth="2.5" pathLength={100} strokeDasharray={`${Math.min(it.ring.pct, 99.9)} 100`} transform="rotate(-90 8 8)" />}
+        </svg>
+      ))}
+    </span>
+  )
+}
+
+/** «Идёт само»: одна строка на человека, раскрывается в его дела. */
+function Flow({ groups, count, s, now, onOpen }: { groups: FlowGroup[]; count: number; s: Store; now: Date; onOpen: (r: RingInfo) => void }) {
+  const [open, setOpen] = useState<string | null>(null)
+  if (!groups.length) return null
+  return (
+    <section className="zone z-flow" aria-label="Идёт само">
+      <h2 className="zh"><span className="zm dot ok" aria-hidden="true" /><span>Идёт само</span><span className="zn">{count} {plural(count, ['дело', 'дела', 'дел'])}</span></h2>
+      <div className="zcard">
+        {groups.map((g) => {
+          const p = g.personId ? s.people.find((x) => x.id === g.personId) : undefined
+          const name = p ? firstName(p.name) : g.kind === 'projects' ? 'Проекты' : 'Память о сроках'
+          const n = g.items.length
+          const sub = `${n} ${plural(n, ['дело', 'дела', 'дел'])}${g.due ? ` · ближайшее ${fmtDue(g.due, false, now)}` : ''}`
+          const on = open === g.id
+          return (
+            <div className="grp" key={g.id}>
+              <button className="grow-btn" onClick={() => setOpen(on ? null : g.id)} aria-expanded={on} aria-label={`${name}: ${sub}. Всё идёт хорошо`}>
+                <span className="gav" style={{ background: p?.color ?? (g.kind === 'projects' ? 'var(--ink2)' : 'var(--muted)') }}>{p ? initials(p.name) : g.kind === 'projects' ? 'П' : 'С'}</span>
+                <span className="rr-t"><span className="rt">{name}</span><span className="rw">{sub}</span></span>
+                <Dots items={g.items} />
+                <ChevronDown size={18} className="chev" style={{ transform: on ? 'rotate(180deg)' : undefined }} />
+              </button>
+              {on && (
+                <div className="gitems">
+                  {g.items.map((it) => it.steps
+                    ? <Row key={it.ring.id} r={it.ring} onOpen={() => s.openGoal(it.ring.goalId!)} size={34} />
+                    : <Row key={it.ring.id} r={it.ring} onOpen={onOpen} size={34} cls={it.ring.taskId ? 'has-slot' : ''} slot={it.ring.taskId ? <AssignSlot task={s.tasks.find((t) => t.id === it.ring.taskId)!} /> : undefined} />)}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 export function Home() {
   const now = useNow()
   const s = useStore()
   const [showDone, setShowDone] = useState(false)
+  const [showLater, setShowLater] = useState(false)
   const [asked, setAsked] = useState(false)
-  const [open, setOpen] = useState<Record<string, boolean>>({})
-  const [who, setWho] = useState<string | null>(null)
   const [sphere, setSphere] = useState<string | null>(null)
 
-  const fullLine = useMemo(() => buildLine(s, now), [s.tasks, s.goals, s.people, s.messages, s.memos, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const deps = [s.tasks, s.goals, s.people, s.messages, s.memos, now]
+  const z = useMemo(() => buildZones(s, now, sphere), [...deps, sphere]) // eslint-disable-line react-hooks/exhaustive-deps
+  const zAll = useMemo(() => buildZones(s, now), deps) // eslint-disable-line react-hooks/exhaustive-deps
   const res = useMemo(() => resultsOf(s, now), [s.tasks, s.spaces, now]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Фильтр по сфере: дело — по своему пространству, проект — по пространству цели
-  const spaceOfRing = (r: RingInfo) => r.taskId ? s.tasks.find((t) => t.id === r.taskId)?.spaceId : r.goalId ? s.goals.find((g) => g.id === r.goalId)?.spaceId : undefined
-  const line = sphere ? fullLine.map((sec) => ({ ...sec, items: sec.items.filter((it) => spaceOfRing(it.ring) === sphere) })).filter((sec) => sec.items.length) : fullLine
   const done = useMemo(() => doneToday(s, now), [s.tasks, s.people, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
-  const busy = useMemo(() => busyPeople(s), [s.tasks, s.people]) // eslint-disable-line react-hooks/exhaustive-deps
-  const theirs = useMemo(() => (who ? personLine(who, s, now) : []), [who, s.tasks, s.goals, s.people, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
   // Редкие сообщения не про дела: обновление, просьба человека не писать, входящее без дела
   const extra = useMemo(() => buildFeed(s, now).filter((c) => /^(update$|note:|inbox:)/.test(c.id)), [s.tasks, s.people, s.memos, s.notices, s.inbox, s.hidden, s.settings, s.goals, s.events, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const all = fullLine.flatMap((x) => x.items.map((i) => i.ring))
-  const you = all.filter((r) => r.flag === 'you')
-  const stuck = all.filter((r) => r.flag === 'stuck')
-  const fine = all.filter((r) => r.flag === 'none')
-  const count = all.length + done.length
-  const dayPct = count ? Math.round((all.reduce((a, r) => a + r.pct, 0) + done.length * 100) / count) : 0
-  const person = who ? s.people.find((p) => p.id === who) : undefined
+  const openCount = (q: ReturnType<typeof buildZones>) => q.you.length + q.stuck.length + q.mine.length + q.flowCount + q.later.length
+  const total = openCount(zAll)
+  const waiting = zAll.you.length + extra.filter((c) => c.id.startsWith('inbox:')).length
+  const stuckN = zAll.stuck.length
+  const spaces = s.spaces.map((x) => ({ x, n: openCount(buildZones(s, now, x.id)), st: res.spheres.find((r) => r.id === x.id) })).filter((v) => v.n > 0 || v.st)
+  const todayAll = res.spheres.reduce((a, r) => ({ d: a.d + r.done, t: a.t + r.total }), { d: 0, t: 0 })
 
   const openRing = (r: RingInfo) => {
     if (r.memoId) s.openMemo(r.memoId)
@@ -173,127 +275,56 @@ export function Home() {
     else if (r.goalId) s.openGoal(r.goalId)
   }
   const run = (_c: FeedCard, a: FeedAction) => {
-    const res = a.run(useStore.getState())
-    if (typeof res === 'string') useStore.getState().say(res)
+    const out = a.run(useStore.getState())
+    if (typeof out === 'string') useStore.getState().say(out)
   }
 
-  const head = !all.length
-    ? (done.length ? 'На сегодня всё сделано' : 'Пока дел нет')
-    : you.length ? `${you.length} ${plural(you.length, ['дело ждёт', 'дела ждут', 'дел ждут'])} вас`
-    : stuck.length ? 'От вас ничего не нужно'
-    : 'Всё идёт само. От вас ничего не нужно'
-  const sub = !all.length
-    ? 'Нажмите большую кнопку внизу и скажите дело или большую цель: «открыть кофейню к марту».'
-    : [stuck.length ? `${stuck.length} ${plural(stuck.length, ['застряло', 'застряли', 'застряли'])}` : '',
-       `${fine.length ? `${stuck.length ? 'остальные' : 'Остальные'} ${fine.length} в порядке` : ''}`].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())
-
-  const askNotify = canNotify() && notifyState() === 'default' && !s.settings.notify && !asked && all.length > 0
+  const askNotify = canNotify() && notifyState() === 'default' && !s.settings.notify && !asked && total > 0
+  const nothing = !total && !extra.length
+  const pct = (d: number, t: number) => (t ? Math.round((d / t) * 100) : 0)
 
   return (
-    <div className="screen">
-      <div>
-        <div className="date">{WEEKDAY.format(now).replace(/^./, (c) => c.toUpperCase())}</div>
-        <h1 className="hello">Дела</h1>
+    <div className="screen pult">
+      <div className="phead">
+        <div>
+          <div className="date">{WEEKDAY.format(now).replace(/^./, (c) => c.toUpperCase())}</div>
+          <h1 className="hello">Дела</h1>
+        </div>
+        {total > 0 && (
+          <div className="pcount" aria-live="polite">
+            {waiting || stuckN ? <>
+              {waiting > 0 && <><b>{waiting}</b> {plural(waiting, ['ждёт решения', 'ждут решения', 'ждут решения'])}</>}
+              {waiting > 0 && stuckN > 0 && ' · '}
+              {stuckN > 0 && <><b className="st">{stuckN}</b> {plural(stuckN, ['застряло', 'застряли', 'застряли'])}</>}
+            </> : <b className="ok"><Check size={16} strokeWidth={2.8} /> Всё под контролем</b>}
+            <span className="muted"> · всего {total}</span>
+          </div>
+        )}
       </div>
       <PlanNudge />
 
-      <div className="daycard">
-        <DayRing pct={dayPct} />
-        <div className="grow">
-          <div className="dh">{head}</div>
-          {sub && <div className="ds">{sub}</div>}
-        </div>
-      </div>
-
-      {(res.spheres.length > 0 || res.important.total > 0 || res.week.done > 0) && (
-        <section className="results" aria-label="Итоги">
-          <div className="res-advice">{res.advice}</div>
-          {res.spheres.length > 0 && (
-            <div className="res-spheres">
-              {res.spheres.map((x) => (
-                <button key={x.id} className={`res-sp ${sphere === x.id ? 'on' : ''}`} aria-pressed={sphere === x.id} onClick={() => setSphere(sphere === x.id ? null : x.id)}
-                  aria-label={`${x.name}: сегодня сделано ${x.done} из ${x.total}${x.late ? `, просрочено ${x.late}` : ''}. Показать только эту сферу`}>
-                  <span className="res-n">{x.name}</span>
-                  <span className="res-v">{x.done} из {x.total}</span>
-                  <span className="res-bar"><i style={{ width: `${Math.round((x.done / x.total) * 100)}%` }} />{x.late > 0 && <b style={{ width: `${Math.round((x.late / x.total) * 100)}%` }} />}</span>
-                </button>
-              ))}
-            </div>
-          )}
-          {res.important.total > 0 && (
-            <div className="res-imp">
-              <span className="res-n"><span className="imp-mark">!</span>Важное: {res.important.done} из {res.important.total}</span>
-              {res.important.open.map((t) => <button key={t.id} className="pill" onClick={() => s.openTask(t.id)}>{t.title}</button>)}
-            </div>
-          )}
-          {res.week.done > 0 && (
-            <div className="res-week tiny muted">
-              За 7 дней закрыто {res.week.done}{res.week.byPeople ? `, из них ${res.week.byPeople} руками людей` : ''}{res.week.onTimePct !== null ? ` · в срок ${res.week.onTimePct}%` : ''}
-            </div>
-          )}
-        </section>
-      )}
-
-      {busy.length > 0 && (
-        <div className="who-strip" role="group" aria-label="Что на ком">
-          <button className={`who ${who === null ? 'on' : ''}`} onClick={() => setWho(null)} aria-pressed={who === null}>
-            <span className="who-c all">Все</span><span className="who-n">Линия</span>
-          </button>
-          {busy.map((p) => (
-            <button key={p.id} className={`who ${who === p.id ? 'on' : ''}`} onClick={() => setWho(who === p.id ? null : p.id)} aria-pressed={who === p.id} aria-label={`${p.name}: открытых поручений ${p.open}`}>
-              <span className="who-c" style={{ background: p.color }}>{initials(p.name)}{p.flagged && <span className="who-dot" aria-hidden="true" />}</span>
-              <span className="who-n">{firstName(p.name)}</span>
+      {spaces.length > 1 && (
+        <div className="spheres" role="group" aria-label="Сферы">
+          {[{ id: null as string | null, name: 'Все', n: total, d: todayAll.d, t: todayAll.t }, ...spaces.map((v) => ({ id: v.x.id as string | null, name: v.x.name, n: v.n, d: v.st?.done ?? 0, t: v.st?.total ?? 0 }))].map((v) => (
+            <button key={v.id ?? 'all'} className={`sph ${sphere === v.id ? 'on' : ''}`} aria-pressed={sphere === v.id} onClick={() => setSphere(v.id)}
+              aria-label={`${v.name}: открытых ${v.n}${v.t ? `, сегодня сделано ${v.d} из ${v.t}` : ''}`}>
+              <span className="sph-t"><span>{v.name}</span><span className="sph-n">{v.n}</span></span>
+              <span className="sph-bar"><i style={{ width: `${pct(v.d, v.t)}%` }} /></span>
             </button>
           ))}
         </div>
       )}
+      {res.important.total > 0 && res.important.open.length > 0 && <p className="advice"><span className="imp-mark">!</span>{res.advice}</p>}
 
-      <InstallCard />
-
-      {askNotify && (
-        <div className="note row" style={{ gap: 10 }}>
-          <span style={{ flex: '1 1 200px' }}>Могу оповещать, когда в каком-то кольце появится знак или подойдёт время дела.</span>
-          <button className="btn dark" onClick={async () => { setAsked(true); const res = await Notification.requestPermission(); s.setSettings({ notify: res === 'granted' }); if (res === 'granted') s.say('Оповещения включены') }}>Включить</button>
-          <button className="icon-btn" aria-label="Не сейчас" onClick={() => setAsked(true)}><X size={18} /></button>
+      {nothing && (
+        <div className="zempty-card">
+          <div className="dh">{done.length ? 'На сегодня всё сделано' : 'Пока дел нет'}</div>
+          <div className="ds">Нажмите большую кнопку внизу и скажите дело: «Маша, отчёт к пятнице».</div>
         </div>
       )}
 
-      <div className="lines">
-      {person ? (
-        <section className="line" aria-label={`Мяч у: ${person.name}`}>
-          <h2 className="lsec">Мяч у: {firstName(person.name)} · {theirs.length}</h2>
-          {theirs.map((x) => (
-            <Row key={x.task.id} r={{ ...x.ring, sub: x.project ? `${x.project} · ${x.ring.sub}` : x.ring.sub }} onOpen={openRing} size={40} cls="has-slot" slot={<AssignSlot task={x.task} />} />
-          ))}
-          {!theirs.length && <p className="small muted" style={{ paddingLeft: 60 }}>Открытых поручений нет.</p>}
-        </section>
-      ) : (
-        line.map((sec) => (
-          <section className="line" key={sec.bucket} aria-label={sec.title}>
-            <h2 className={`lsec b-${sec.bucket}`}>{sec.title}</h2>
-            {sec.items.map((it) => it.steps ? (
-              <div className="lproj" key={it.ring.id}>
-                <div className="srow lproj-row">
-                  <button className={`rrow f-${it.ring.flag}`} onClick={() => setOpen((o) => ({ ...o, [it.ring.goalId!]: !o[it.ring.goalId!] }))} aria-expanded={!!open[it.ring.goalId!]}
-                    aria-label={`Проект ${it.ring.title}: ${it.ring.sub}${it.ring.why ? '. ' + it.ring.why : ''}`}>
-                    <TaskRing pct={it.ring.pct} flag={it.ring.flag} size={46} />
-                    <span className="rr-t">
-                      <span className="rt">{it.ring.title}</span>
-                      <span className="rw">{it.ring.sub}</span>
-                    </span>
-                    <ChevronDown size={20} className="chev" style={{ transform: open[it.ring.goalId!] ? 'rotate(180deg)' : undefined }} />
-                  </button>
-                </div>
-                <Branch item={it} all={!!open[it.ring.goalId!]} onOpen={openRing} />
-                {open[it.ring.goalId!] && <button className="link lproj-open" onClick={() => s.openGoal(it.ring.goalId!)}>Весь план проекта</button>}
-              </div>
-            ) : (
-              <Row key={it.ring.id} r={it.ring} onOpen={openRing} size={40} cls={it.ring.taskId ? 'has-slot' : ''} slot={it.ring.taskId ? <AssignSlot task={s.tasks.find((t) => t.id === it.ring.taskId)!} /> : undefined} />
-            ))}
-          </section>
-        ))
-      )}
-      </div>
+      <Zone id="you" title="Ваш ход" mark={<span className="zm dot you" aria-hidden="true" />} items={z.you} s={s} onOpen={openRing}
+        empty={total && !extra.length ? 'Чисто. От вас ничего не нужно' : undefined} />
 
       {extra.length > 0 && (
         <div className="stack">
@@ -309,17 +340,36 @@ export function Home() {
         </div>
       )}
 
-      {done.length > 0 && !person && (
-        <section aria-label="Сделано сегодня" className="rgroup">
-          <button className="later-head" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
-            <span className="sec-h up h-done">Готово сегодня · {done.length}</span>
-            <ChevronDown size={18} style={{ transform: showDone ? 'rotate(180deg)' : undefined, transition: 'transform .2s', flex: '0 0 auto' }} />
+      <Zone id="stuck" title="Застряло" mark={<svg className="zm" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 9.5H1z" fill="var(--amber)" /></svg>} items={z.stuck} s={s} onOpen={openRing} />
+      <Zone id="mine" title="Мои дела" mark={<span className="zm dot mine" aria-hidden="true" />} items={z.mine} s={s} onOpen={openRing} limit={5} />
+      <Flow groups={z.flow} count={z.flowCount} s={s} now={now} onOpen={openRing} />
+
+      {z.later.length > 0 && (
+        <section aria-label="Позже" className="zone">
+          <button className="zfold" onClick={() => setShowLater((v) => !v)} aria-expanded={showLater}>
+            <span>Позже и без срока · {z.later.length}</span><span className="muted">{showLater ? 'Свернуть' : 'Показать'}</span>
           </button>
-          {showDone && <div className="line">{done.map((r) => <Row key={r.id} r={r} onOpen={openRing} size={40} />)}</div>}
+          {showLater && <div className="zcard">{z.later.map((it) => <Row key={it.ring.id} r={it.ring} onOpen={openRing} size={34} cls={it.ring.taskId ? 'has-slot' : ''} slot={it.ring.taskId ? <AssignSlot task={s.tasks.find((t) => t.id === it.ring.taskId)!} /> : undefined} />)}</div>}
         </section>
       )}
 
-      {all.length > 0 && <p className="tiny muted hint">Нажмите на проект, чтобы раскрыть его шаги. Кружок справа — кто делает: нажмите, чтобы поручить. Свайп вправо — готово, влево — напомнить.</p>}
+      {done.length > 0 && (
+        <section aria-label="Сделано сегодня" className="zone">
+          <button className="zfold" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
+            <span className="ok">Готово сегодня · {done.length}</span><span className="muted">{showDone ? 'Свернуть' : 'Показать'}</span>
+          </button>
+          {showDone && <div className="zcard">{done.map((r) => <Row key={r.id} r={r} onOpen={openRing} size={34} />)}</div>}
+        </section>
+      )}
+
+      {askNotify && (
+        <div className="note row" style={{ gap: 10 }}>
+          <span style={{ flex: '1 1 200px' }}>Могу оповещать, когда появится ваш ход или что-то застрянет.</span>
+          <button className="btn dark" onClick={async () => { setAsked(true); const r = await Notification.requestPermission(); s.setSettings({ notify: r === 'granted' }); if (r === 'granted') s.say('Оповещения включены') }}>Включить</button>
+          <button className="icon-btn" aria-label="Не сейчас" onClick={() => setAsked(true)}><X size={18} /></button>
+        </div>
+      )}
+      {total > 2 && <InstallCard />}
     </div>
   )
 }
