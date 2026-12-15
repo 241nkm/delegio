@@ -79,7 +79,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'Mistral',
     about: 'Бесплатный тариф Experiment, нужен только телефон для подтверждения. Европейская компания.',
     url: 'https://console.mistral.ai/api-keys',
-    steps: ['Зарегистрируйтесь на console.mistral.ai и выберите тариф Experiment (бесплатный)', 'В разделе API Keys нажмите «Create new key»', 'Скопируйте ключ и вставьте его ниже'],
+    steps: ['Зарегистрируйтесь на console.mistral.ai и включите бесплатный план Experiment: Admin → Billing → Experiment, подтвердите телефон', 'Только после этого в разделе API Keys нажмите «Create new key»', 'Скопируйте ключ и вставьте его ниже. Новый ключ включается 1–3 минуты: подожду сам'],
     model: 'mistral-small-latest',
   },
   {
@@ -341,7 +341,7 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     for (const model of tries) {
       try {
         if (keyOk) useCloud.setState({ step: `Пробую ${model}…` })
-        await once({ ...draft, model }, { system: 'Ты проверка связи.', ...PING })
+        await pingWithWait(draft, model)
         const prefs = { ...draft, model }
         saveKey(prefs)
         useCloud.setState({ checking: false, error: undefined, detail: undefined, pauseUntil: 0, step: undefined })
@@ -359,8 +359,27 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     throw seen.sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind))[0] ?? last ?? new CloudError('no model', 'model')
   } catch (e) {
     const err = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
-    useCloud.setState({ checking: false, error: human[err.kind], detail: err.detail || err.message, step: undefined })
+    const text = draft.provider === 'mistral' && err.kind === 'auth' ? MISTRAL_AUTH : human[err.kind]
+    useCloud.setState({ checking: false, error: text, detail: err.detail || err.message, step: undefined })
     return false
+  }
+}
+
+const MISTRAL_AUTH = 'Mistral пока не принимает ключ. Проверьте две вещи: в console.mistral.ai выбран бесплатный план Experiment (Admin → Billing → Experiment, подтверждение по телефону) и ключ создан уже после этого. Новый ключ иногда включается до 5 минут — тогда просто нажмите «Попробовать ещё раз» чуть позже.'
+
+/** Проверка связи. Новый ключ Mistral включается пару минут: на 401 ждём и пробуем снова, до ~2 минут. */
+async function pingWithWait(draft: CloudPrefs, model: string) {
+  const tries = draft.provider === 'mistral' ? 5 : 1
+  for (let i = 0; ; i++) {
+    try {
+      return await once({ ...draft, model }, { system: 'Ты проверка связи.', ...PING })
+    } catch (e) {
+      if (!(e instanceof CloudError) || e.kind !== 'auth' || i >= tries - 1) throw e
+      for (let s = 30; s > 0; s -= 5) {
+        useCloud.setState({ step: `Mistral ещё включает новый ключ, это бывает 1–3 минуты. Пробую снова через ${s} с… (попытка ${i + 2} из ${tries})` })
+        await new Promise((r) => setTimeout(r, 5000))
+      }
+    }
   }
 }
 
