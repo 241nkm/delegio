@@ -79,6 +79,14 @@ export interface Task {
   after?: string[]
   /** Владелец отказался раскладывать это дело на план: больше не предлагать. */
   noPlan?: boolean
+  /** Напомнить у места: «когда приду домой купить хлеб». */
+  place?: PlaceKey
+}
+
+export type PlaceKey = 'home' | 'work'
+export interface Spot {
+  lat: number
+  lng: number
 }
 
 /** Согласие человека получать сообщения ассистента (раздел 14.5 ТЗ). */
@@ -247,6 +255,8 @@ export interface Settings {
   tgOffset?: number
   /** Владелец включил оповещения браузера. */
   notify?: boolean
+  /** Где дом и работа: для напоминаний у места. Только на этом устройстве. */
+  places?: Partial<Record<PlaceKey, Spot>>
 }
 
 export interface Data {

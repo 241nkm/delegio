@@ -12,6 +12,8 @@ import { channelName, useStore } from '../store'
 import type { Prepared, Task } from '../types'
 import { Check, OwnerLabel, SendButtons, Sheet, StageTrack, TaskRing, useNow, type OwnerOption } from './kit'
 import { stageOf } from '../core/delegation'
+import { PLACE_NAME, PLACE_NEAR } from '../core/place'
+import { rememberPlace } from './Places'
 
 function preparedText(p: Prepared): string {
   if (p.kind === 'text') return p.text ?? ''
@@ -50,6 +52,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const messages = useStore((s) => s.messages)
   const botOn = useStore((s) => !!s.settings.tgToken)
   const notifyOn = useStore((s) => !!s.settings.notify)
+  const places = useStore((s) => s.settings.places)
   const goal = useStore((s) => s.goals.find((g) => g.id === t.goalId))
   const a = useStore.getState
   const person = people.find((p) => p.id === t.assigneeId)
@@ -100,9 +103,17 @@ export function TaskSheet({ task: t }: { task: Task }) {
         <textarea ref={titleRef} className={`title-inp ${done && !ai ? 'strike' : ''}`} rows={1} value={t.title} onChange={(e) => a().updateTask(t.id, { title: e.target.value.replace(/\n/g, ' ') })} aria-label="Название дела" />
         <div className="small muted">
           {goal ? <>Проект: <button className="link" style={{ padding: 0, fontWeight: 500 }} onClick={() => a().openGoal(goal.id)}>{goal.title}</button>{t.phase ? ` · этап «${t.phase}»` : ''}</> : null}
-          {!goal && (done ? 'Готово' : isOverdue(t, now) ? <span className="bad">Срок прошёл</span> : t.due ? `Срок: ${fmtDue(t.due, t.hasTime, now)}` : 'Без срока')}
+          {!goal && (done ? 'Готово' : isOverdue(t, now) ? <span className="bad">Срок прошёл</span> : t.due ? `Срок: ${fmtDue(t.due, t.hasTime, now)}` : t.place ? `Напомню ${PLACE_NEAR[t.place]}` : 'Без срока')}
         </div>
       </div>
+
+      {t.place && !done && (
+        <div className="note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ flex: '1 1 220px' }}>{!!places?.[t.place] ? `Напомню, когда будете в 500 м от места «${PLACE_NAME[t.place]}». Пока это сайт, нужно, чтобы приложение было открыто.` : `Чтобы напомнить ${PLACE_NEAR[t.place]}, отметьте место, когда будете там.`}</span>
+          {!!!places?.[t.place] && <button className="btn line" onClick={() => { void rememberPlace(t.place!) }}>{t.place === 'home' ? 'Я сейчас дома' : 'Я сейчас на работе'}</button>}
+          <button className="link muted" onClick={() => a().updateTask(t.id, { place: undefined })}>Не привязывать к месту</button>
+        </div>
+      )}
 
       {stage && stage.stage !== 'wait' && (
         <div className="field stage-box">

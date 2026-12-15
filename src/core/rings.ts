@@ -6,6 +6,7 @@ import { dayDiff, firstName, fmtDue, plural } from '../lib/format'
 import type { Data, Goal, Memo, Task } from '../types'
 import { isPending } from './channels'
 import { stageOf } from './delegation'
+import { nearPlace, PLACE_NEAR } from './place'
 import { memoAlert, memoTitle } from './feed'
 import { isOverdue, riskOf } from './metrics'
 import { notSent } from './pulse'
@@ -77,13 +78,14 @@ export function taskRing(t: Task, d: Pick<Data, 'people' | 'messages' | 'tasks'>
     else if (risk) { flag = 'stuck'; why = risk.why }
     else if (t.status === 'todo' && last && now.getTime() - new Date(last.handed!).getTime() > SILENT_MS) { flag = 'stuck'; why = `${name} молчит больше двух дней` }
   } else if (t.by !== 'assistant') {
-    if (late) { flag = 'you'; why = lateBy > 0 ? `Срок прошёл ${days(lateBy)} назад` : 'Срок прошёл' }
+    if (t.place && nearPlace(t.place, now.getTime())) { flag = 'you'; why = `Вы ${PLACE_NEAR[t.place]}: самое время` }
+    else if (late) { flag = 'you'; why = lateBy > 0 ? `Срок прошёл ${days(lateBy)} назад` : 'Срок прошёл' }
     else if (t.due && t.hasTime && new Date(t.due).getTime() - now.getTime() < SOON_MS) { flag = 'you'; why = `Пора: ${fmtDue(t.due, true, now)}` }
     else if (t.due && !t.hasTime && dayDiff(t.due, now) === 0) { flag = 'you'; why = 'Срок сегодня' }
   }
 
   const who = t.by === 'assistant' ? 'Ассистент' : p ? p.name : 'Вы'
-  const when = t.status === 'done' ? 'готово' : t.due ? fmtDue(t.due, t.hasTime, now) : 'без срока'
+  const when = t.status === 'done' ? 'готово' : t.due ? fmtDue(t.due, t.hasTime, now) : t.place ? `напомню ${PLACE_NEAR[t.place]}` : 'без срока'
   const stage = p && t.status !== 'done' ? stageOf(t, d, now) : null
   return { id: 'task:' + t.id, kind: 'task', title: t.title, pct, flag, why, sub: `${who}${stage ? ` · ${stage.short}` : ''} · ${when}`, taskId: t.id, due: t.due, mine: !p }
 }

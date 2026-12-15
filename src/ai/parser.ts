@@ -2,7 +2,7 @@
 // Когда появится ключ модели, те же функции (parsePhrase, parseReply, breakdownGoal)
 // будет выполнять она, а правила ниже останутся для офлайна. Контракт результата общий.
 
-import type { Person, Recur, Space } from '../types'
+import type { Person, PlaceKey, Recur, Space } from '../types'
 import { parseDate } from './dates'
 import { parseMemo, parsePersonIntro, type MemoDraft, type PersonDraft } from './life'
 import { detectPlan } from './plans'
@@ -28,6 +28,8 @@ export type ParseResult =
       times?: string[]
       /** «Напомни мне…»: дело для себя, исполнителя не предлагать. */
       self?: boolean
+      /** «Когда приду домой»: напомнить у места. */
+      place?: PlaceKey
       spaceId: string
     }
   | { kind: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }
@@ -145,6 +147,26 @@ function timesFor(n: number, text: string): string[] {
   // 4 раза и больше: равномерно с 8 до 22
   const step = Math.floor((14 * 60) / (n - 1))
   return Array.from({ length: n }, (_, i) => pad(8 + Math.floor((i * step) / 60), (i * step) % 60))
+}
+
+/** «Когда приду домой», «перед тем как приду домой», «по дороге домой», «как буду на работе», «в офисе». */
+function detectPlace(text: string): { place: PlaceKey; rest: string } | null {
+  const go = '(?:приду|прийду|приеду|подъеду|подъезжаю|доеду|дойду|подойду|вернусь|буду|окажусь|зайду|прихожу|возвращаюсь)'
+  const pre = `(?:перед\\s+тем\\s*,?\\s+как|когда|как\\s+только|как|только)`
+  const home = '(?:домой|дома|до\\s+дома|к\\s+дому)'
+  const work = '(?:на\\s+работу|на\\s+работе|в\\s+офис|в\\s+офисе|на\\s+работ[уе])'
+  const rules: [RegExp, PlaceKey][] = [
+    [new RegExp(`${pre}\\s+(?:я\\s+)?${go}\\s+${home}`, 'i'), 'home'],
+    [new RegExp(`(?:по\\s+дороге|на\\s+пути|по\\s+пути)\\s+домой`, 'i'), 'home'],
+    [new RegExp(`(?:^|\\s)(?:у|возле|около|рядом\\s+с)\\s+дома(?=[\\s,.!]|$)`, 'i'), 'home'],
+    [new RegExp(`${pre}\\s+(?:я\\s+)?${go}\\s+${work}`, 'i'), 'work'],
+    [new RegExp(`(?:по\\s+дороге|на\\s+пути|по\\s+пути)\\s+(?:на\\s+работу|в\\s+офис)`, 'i'), 'work'],
+  ]
+  for (const [re, place] of rules) {
+    const m = text.match(re)
+    if (m) return { place, rest: text.replace(m[0], ' ').replace(/^\s*[,—-]\s*/, ' ').replace(/\s+[,—-]\s+/, ' ') }
+  }
+  return null
 }
 
 /** «3 раза в день», «трижды в день», «утром и вечером», «каждые 6 часов», «каждое утро». */
@@ -297,8 +319,10 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
   }
 
   // Дело или поручение
-  const daily = detectDaily(' ' + raw + ' ')
-  const found = daily ? { recur: 'daily' as Recur, rest: daily.rest } : detectRecur(' ' + raw + ' ')
+  const at = detectPlace(' ' + raw + ' ')
+  const base = at ? at.rest : ' ' + raw + ' '
+  const daily = detectDaily(base)
+  const found = daily ? { recur: 'daily' as Recur, rest: daily.rest } : detectRecur(base)
   const { recur } = found
   const noRecur = found.rest
   const priority: 1 | 2 | 3 = /(срочно|важно|горит|asap|немедленно|сейчас\s+же)/i.test(low) ? 1 : /(когда-нибудь|не\s+срочно|не\s+к\s+спеху)/i.test(low) ? 3 : 2
@@ -328,7 +352,7 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
   let times = daily?.times
   let due = d.date
   let hasTime = d.hasTime
-  if (recur && !due) {
+  if (recur && !due && !at) {
     const list = times ?? [pad(9)]
     const at = (hm: string, add = 0) => { const x = new Date(now); x.setDate(x.getDate() + add); x.setHours(Number(hm.slice(0, 2)), Number(hm.slice(3)), 0, 0); return x }
     const next = list.map((hm) => at(hm)).find((x) => x > now) ?? at(list[0], 1)
@@ -346,6 +370,7 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
     hasTime,
     times,
     self: selfReminder || undefined,
+    place: at?.place,
     assigneeId: assignee?.id,
     withIds,
     priority,

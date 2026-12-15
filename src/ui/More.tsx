@@ -11,6 +11,7 @@ import { loadBackup } from '../lib/storage'
 import { channelName, exportData, useStore, type MoreView } from '../store'
 import type { Autonomy, SpaceType, Task } from '../types'
 import { Check, SendButtons, StageMark, Tag, useNow } from './kit'
+import { PlacesCard } from './Places'
 import { stageOf } from '../core/delegation'
 
 export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
@@ -443,6 +444,7 @@ function Settings() {
           <div className="field"><span className="label">Рабочий день</span><div className="row" style={{ flexWrap: 'nowrap' }}>{hours(s.workStart, (n) => set({ workStart: n }), 'Начало рабочего дня')}<span className="muted">до</span>{hours(s.workEnd, (n) => set({ workEnd: n }), 'Конец рабочего дня')}</div></div>
         </div>
       </div>
+      <PlacesCard />
 
       <BotCard />
       <NotifyCard />

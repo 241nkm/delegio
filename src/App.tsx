@@ -2,9 +2,10 @@
 // Большая кнопка открывает лист нового дела и сразу слушает голос. Всё второстепенное — в меню под кружком владельца.
 
 import { Mic, Users } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { outboxOf } from './core/channels'
 import { freshFlags, notify } from './core/notify'
+import { placeVersion, subscribePlace, syncPlaces } from './core/place'
 import { buildRings } from './core/rings'
 import { initials } from './lib/format'
 import { newerData } from './lib/storage'
@@ -88,7 +89,10 @@ export default function App() {
   }, [])
   const menuRef = useRef<HTMLDivElement>(null)
 
-  const rings = useMemo(() => buildRings(data, now), [data.tasks, data.people, data.memos, data.goals, data.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Напоминания у места: следим за положением, только пока есть дело с отмеченным местом
+  const placeV = useSyncExternalStore(subscribePlace, placeVersion)
+  useEffect(() => { syncPlaces(data.settings.places, data.tasks) }, [data.settings.places, data.tasks])
+  const rings = useMemo(() => buildRings(data, now), [data.tasks, data.people, data.memos, data.goals, data.messages, now, placeV]) // eslint-disable-line react-hooks/exhaustive-deps
   const waiting = rings.filter((r) => r.flag !== 'none').length
   // Новый знак в кольце — повод для оповещения, если владелец их включил
   useEffect(() => {
