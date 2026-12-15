@@ -108,7 +108,7 @@ export function parseDate(input: string, now = new Date()): DateParse {
   if (!date) {
     const dm = text.match(/\s(?:(?:к|до|на)\s+)?(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+(\d{4}))?\s/i)
     const dd = text.match(/\s(?:(?:к|до|на)\s+)?(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?\s/)
-    const dn = text.match(/\s(?:(?:к|до|на)\s+)?(\d{1,2})(?:-?го|\s+числ[ау])(?:\s+числ[ау])?\s/i)
+    const dn = text.match(/\s(?:(?:к|до|на)\s+)?(\d{1,2})(?:-?го|-?му|\s+числ[ау])(?:\s+числ[ау])?\s/i)
     if (dm) {
       const y = dm[3] ? Number(dm[3]) : now.getFullYear()
       let d = new Date(y, MONTHS[dm[2].toLowerCase()], Number(dm[1]))

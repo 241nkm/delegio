@@ -25,7 +25,7 @@ describe('живые сообщения', () => {
     const next = assign(base, { ...t, id: 't2', goalId: 'g' }, S, { now: morning, greet: false, project: { title: 'День рождения мамы', brief: 'Собираем всех у нас, сюрприз', first: false, mine: 1 } })
     expect(next).not.toMatch(/сюрприз/)
     expect(next).toMatch(/^Катя, /)
-    expect(next).toMatch(/«беру»/)
+    expect(next).toMatch(/когда (займёшься|возьмёшься)/)
   })
   it('без приветствия в идущем разговоре', () => {
     expect(remind(base, t, { now: morning, greet: false })).toMatch(/^Катя, /)

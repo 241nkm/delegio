@@ -364,6 +364,7 @@ function BotCard() {
         <>
           {!allows(planState(plan), 'bot') && <div className="note warn">Пробный месяц закончился: в «Базовом» бот не пишет людям сам. Тексты готовлю, отправляете вы. <button className="link" onClick={() => a().openMore('plans')}>Тарифы</button></div>}
           <p className="small"><b>@{bot}</b> подключён. Людей с ботом: {linked}. Им поручения и напоминания уходят сами, а ответы «готово», «взял в работу» и «не успеваю» сразу меняют кольцо дела.</p>
+          <OwnerBot />
           <p className="small muted">Чтобы подключить человека, откройте его карточку в «Людях» и отправьте ему ссылку-приглашение. Бот работает, пока приложение открыто: ответы, пришедшие при закрытом приложении, подтянутся при следующем открытии (Telegram хранит их сутки).</p>
           {confirm ? (
             <span className="row"><button className="btn danger" onClick={() => { a().disconnectBot(); setConfirm(false) }}>Отключить бота</button><button className="btn line" onClick={() => setConfirm(false)}>Отмена</button></span>
@@ -389,6 +390,14 @@ function BotCard() {
       )}
     </div>
   )
+}
+
+/** Свой чат с ботом: пересланное сообщение становится делом. */
+function OwnerBot() {
+  const me = useStore((x) => !!x.settings.tgOwnerChat)
+  if (me) return <p className="small">Ваш Telegram подключён: пишите или пересылайте боту сообщения, и они станут делами.</p>
+  const open = () => { const url = useStore.getState().ownerBotLink(); if (url) window.open(url, '_blank', 'noopener') }
+  return <p className="small">Пересылайте дела из любого чата: <button className="link" onClick={open}>подключить свой Telegram</button>. «Принести поделку к 20-му» станет делом со сроком.</p>
 }
 
 /** Оповещения браузера о новых знаках в кольцах. */

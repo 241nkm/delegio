@@ -6,6 +6,7 @@
 
 import { firstName, fmtDate, fmtDue, genitive } from '../lib/format'
 import type { Goal, Person, Settings, Task } from '../types'
+import { isChild } from './roles'
 
 type S = Pick<Settings, 'userName' | 'assistantName' | 'signature'>
 
@@ -130,6 +131,9 @@ export function assign(p: Person, t: Task, _s: S, ctx: Ctx | Date = {}): string 
     lead = `${about} ${part}`
   } else if (pr) {
     lead = pick(seed + 'n', [`следующий шаг по «${pr.title}»: ${what}.`, `ещё одно по «${pr.title}»: ${what}.`, `по «${pr.title}» дошли до ${f ? 'вашей' : 'твоей'} части: ${what}.`])
+  } else if (isChild(p)) {
+    // Детям — просьба о помощи и роль помощника, без приказов и без обещанных наград
+    lead = pick(seed + 'v', [`нужна твоя помощь: ${what}. Ты у нас в этом главный помощник.`, `будешь сегодня моим помощником? Нужно: ${what}.`, `есть дело как раз для тебя: ${what}.`])
   } else if (isVerb(what)) {
     lead = pick(seed + 'v', f ? [`сможете ${what}?`, `хочу попросить вас ${what}.`, `нужна ваша помощь: ${what}.`] : [`сможешь ${what}?`, `можешь ${what}?`, `просьба: ${what}.`])
   } else {
@@ -138,13 +142,20 @@ export function assign(p: Person, t: Task, _s: S, ctx: Ctx | Date = {}): string 
 
   const d = due(t, now)
   const when = t.due ? ' ' + pick(seed + 't', [`Срок — ${d}.`, `По сроку: ${d}.`]) : ''
+  const why = t.why?.trim() ? ` ${upper(pick(seed + 'w', ['это важно, потому что', 'нужно это, потому что']))} ${lower(dot(t.why.trim().replace(/^(потому\s+что|так\s+как|ведь)\s+/i, '')))}` : ''
   const crit = t.criterion ? `\nГотово, когда ${lower(dot(t.criterion))}` : ''
   const open1 = t.checklist?.filter((x) => !x.done).slice(0, 6) ?? []
   const steps = open1.length ? `\n${open1.map((x, i) => `${i + 1}. ${x.text}`).join('\n')}` : ''
-  const ask = pick(seed + 'a', f
-    ? ['Если берёте, ответьте «беру». Если срок не подходит, напишите, когда успеете. По готовности — просто «готово».', 'Ответьте «беру», и я отмечу. Не успеваете — напишите, подстроимся. Как закончите, «готово».']
-    : ['Возьмёшь? Ответь «беру» или напиши, когда успеешь. Как сделаешь, просто «готово».', 'Если ок, ответь «беру». Не успеваешь — скажи, подвинем. Сделаешь — напиши «готово».'])
-  return `${open(p, lead, c.greet ?? true, now)}${when}${crit}${steps}\n${ask}`
+  // Пример ответа под срок: на завтрашнее дело «в четверг» звучит странно
+  const soon = !!t.due && new Date(t.due).getTime() - now.getTime() < 36 * 3600e3
+  const ex = soon ? '«сегодня вечером»' : '«завтра вечером»'
+  // Просим ответить своими словами, когда человек возьмётся: своё обещание выполняют чаще, чем навязанное
+  const ask = isChild(p)
+    ? pick(seed + 'a', ['Напиши, когда займёшься, например «после уроков». Как сделаешь, напиши «готово».', 'Когда тебе удобно? Напиши, например «вечером». Сделаешь — просто «готово».'])
+    : pick(seed + 'a', f
+      ? [`Если берёте, напишите, когда займётесь, например ${ex}. Срок не подходит — скажите, подстроимся. По готовности просто «готово».`, `Напишите, когда сможете взяться, например ${ex}. Не успеваете — скажите, подстроимся. Как закончите, «готово».`]
+      : [`Возьмёшь? Напиши, когда займёшься, например ${ex}. Не успеваешь — скажи, подвинем. Сделаешь — просто «готово».`, `Если ок, напиши, когда возьмёшься, например ${ex}. Не успеваешь — скажи, подвинем. Сделаешь — «готово».`])
+  return `${open(p, lead, c.greet ?? true, now)}${why}${when}${crit}${steps}\n${ask}`
 }
 
 export function remind(p: Person, t: Task, ctx: Ctx | Date = {}): string {
@@ -157,6 +168,60 @@ export function remind(p: Person, t: Task, ctx: Ctx | Date = {}): string {
     : [`как там «${t.title}»?`, `напоминаю про «${t.title}».`, `как дела с «${t.title}»? Успеваешь?`])
   const ask = p.formal ? 'Ответьте одним словом: «по плану», «нужен ещё день» или «готово».' : 'Ответь одним словом: «по плану», «нужен ещё день» или «готово».'
   return `${open(p, lead, c.greet ?? false, now)}${when} ${ask}`
+}
+
+/**
+ * Лестница напоминаний: каждое следующее не громче, а другое. Повторять одно и то же бесполезно,
+ * люди перестают замечать одинаковые сигналы. Поэтому:
+ * 1 — мягко спросить (и напомнить человеку его же обещание),
+ * 2 — предложить маленький первый шаг на 10 минут,
+ * 3 — дать честный выход: перенести или отдать. Четвёртого нет: дальше говорит владелец.
+ */
+export function nudge(p: Person, t: Task, step: 1 | 2 | 3, ctx: Ctx | Date = {}): string {
+  const c: Ctx = ctx instanceof Date ? { now: ctx } : ctx
+  const now = c.now ?? new Date()
+  const seed = t.id + 'n' + step
+  const f = p.formal
+  const kid = isChild(p)
+  const late = !!t.due && new Date(t.due).getTime() < now.getTime()
+  const name = `«${t.title}»`
+  const when = t.due ? (late ? ` Срок был ${due(t, now)}.` : ` Срок — ${due(t, now)}.`) : ''
+  const said = t.promise?.text.trim().replace(/[.!]+$/, '')
+  let body: string
+  if (step === 1) {
+    const quote = said ? (f ? `вы писали: «${said}». Как идёт ${name}?` : `помню твоё «${said}». Как идёт ${name}?`) : ''
+    body = quote || pick(seed, f
+      ? [`как продвигается ${name}?`, `как дела с ${name}? Всё по плану?`]
+      : kid ? [`как там ${name}?`, `помнишь про ${name}?`]
+      : [`как там ${name}?`, `как дела с ${name}? Успеваешь?`])
+    const simple = !t.checklist?.length && t.title.trim().split(/\s+/).length <= 3
+    if (!quote && late && simple) body = tone(p, `получилось с ${name}?`, `получилось с ${name}?`)
+    // Мягко: без слова «просрочено» и без упрёка. Помощь «чтобы начать» — только для настоящей работы, не для молока
+    const tail = late && simple ? tone(p, 'Если не вышло, ничего, скажите, когда удобнее.', 'Если не вышло, ничего, скажи, когда удобнее.')
+      : simple || quote ? tone(p, 'Успеваете?', 'Успеваешь?')
+      : tone(p, 'Если нужна помощь, чтобы начать, скажите.', 'Если нужна помощь, чтобы начать, скажи.')
+    body += when + ' ' + tail
+  } else if (step === 2) {
+    const first = t.checklist?.find((x) => !x.done)?.text
+    const small = first ? lower(dot(first)) : tone(p, 'просто откройте и сделайте первый шаг.', 'просто открой и сделай первый шаг.')
+    body = `${pick(seed, ['можно начать с малого', 'предлагаю начать с малого'])}: ${small.replace(/\.$/, '')}. ${pick(seed + 'm', ['Минут 10, дальше как пойдёт.', 'Это минут на 10, а дальше видно будет.'])}`
+    body += ` ${tone(p, `Напишите, как с ${name}: «по плану», «нужен ещё день» или «готово».`, `Напиши, как с ${name}: «по плану», «нужен ещё день» или «готово».`)}`
+  } else {
+      body = `если сейчас не до этого, ничего страшного. ${name}: ${tone(p, 'перенесём или передать кому-то другому? Ответьте «перенести на …» или «не смогу».', 'перенесём или отдать кому-то другому? Ответь «перенести на …» или «не смогу».')}`
+  }
+  return open(p, body, c.greet ?? false, now)
+}
+
+/** Владельцу, когда лестница кончилась: дальше напоминания не помогут, нужен живой разговор. */
+export function talkInPerson(p: Person, t: Task): string {
+  return `${firstName(p.name)}: три напоминания про «${t.title}» остались без ответа. Больше не напоминаю, дальше это не поможет. Лучше поговорить лично или передать дело другому`
+}
+
+/** Подсказка родителю: заметить старание ребёнка словами. Неожиданная похвала поддерживает интерес, обещанная награда его гасит. */
+export function praiseHint(p: Person, titles: string[]): string {
+  const n = titles.length
+  const list = titles.slice(0, 3).map((x) => `«${x}»`).join(', ')
+  return `У ${genitive(firstName(p.name))} за неделю ${n} ${n === 1 ? 'дело готово' : n < 5 ? 'дела готовы' : 'дел готовы'}: ${list}. Скажите об этом лично, например за ужином: живая похвала за старание работает лучше наград и баллов`
 }
 
 export function overduePing(p: Person, t: Task, ctx: Ctx | Date = {}): string {
@@ -177,8 +242,10 @@ export function rescheduleNo(t: Task, now?: Date): string {
   return t.due ? `Перенести не получится, срок остаётся: ${due(t, now)}.` : 'Перенести не получится, срок остаётся прежним.'
 }
 
-export function accepted(t: Task, p?: Pick<Person, 'formal'>): string {
+export function accepted(t: Task, p?: Pick<Person, 'formal'> & Partial<Pick<Person, 'role'>>): string {
   const f = p?.formal ?? true
+  // Ребёнку — спасибо за старание и помощь, без баллов
+  if (p?.role !== undefined && isChild({ role: p.role })) return pick(t.id + 'ok', [`Спасибо за помощь! «${t.title}» готово, это здорово.`, `«${t.title}» готово. Видно старание, спасибо!`, `Спасибо! «${t.title}» — отличная работа.`])
   return pick(t.id + 'ok', [
     `Принято, спасибо! «${t.title}» закрыто.`,
     `Отлично, спасибо! «${t.title}» принял.`,
