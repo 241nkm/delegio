@@ -71,4 +71,18 @@ describe('кольца-сторис', () => {
     expect(titles.indexOf('Просрочено')).toBeLessThan(titles.indexOf('Сегодня'))
     expect(titles.slice(-6)).toEqual(['Сегодня', 'Завтра', 'На неделе важное', 'На неделе', 'Через две недели важное', 'Позже без срока'])
   })
+
+  it('удаление дела: вернуть восстанавливает; исполнителю, которому писали, готовится «отбой»', () => {
+    s().clearAll()
+    const dina = s().addPerson({ name: 'Дина', channel: 'telegram', contact: '@dina' })
+    const t = s().addTask({ title: 'Покрасить машину', due: at(3) })
+    s().setAssignee(t.id, dina.id)
+    useStore.setState((st) => ({ messages: st.messages.map((m) => (m.taskId === t.id ? { ...m, state: 'sent' as const, handed: new Date().toISOString() } : m)) }))
+    s().removeTask(t.id)
+    expect(s().tasks.find((x) => x.id === t.id)).toBeUndefined()
+    expect(s().messages.some((m) => m.personId === dina.id && /отбой/.test(m.text))).toBe(true)
+    s().ui.toast?.action?.run()
+    expect(s().tasks.find((x) => x.id === t.id)?.title).toBe('Покрасить машину')
+    expect(s().messages.some((m) => /отбой/.test(m.text))).toBe(false)
+  })
 })
