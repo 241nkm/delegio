@@ -10,7 +10,8 @@ import { taskRing } from '../core/rings'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
 import { channelName, useStore } from '../store'
 import type { Prepared, Task } from '../types'
-import { Check, OwnerLabel, SendButtons, Sheet, TaskRing, useNow, type OwnerOption } from './kit'
+import { Check, OwnerLabel, SendButtons, Sheet, StageTrack, TaskRing, useNow, type OwnerOption } from './kit'
+import { stageOf } from '../core/delegation'
 
 function preparedText(p: Prepared): string {
   if (p.kind === 'text') return p.text ?? ''
@@ -88,6 +89,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const ring = taskRing(t, { people, tasks, messages }, now)
   const waiting = person ? messages.find((m) => m.taskId === t.id && isPending(m, now)) : undefined
   const fix = !done && !d && ring.flag !== 'none'
+  const stage = stageOf(t, { people, messages }, now)
+  const said = (text: string) => person && a().incoming(person.id, text, t.id)
   const setDue = (date: string, time: string) => a().updateTask(t.id, fromDateTimeInput(date, time))
 
   return (
@@ -99,6 +102,22 @@ export function TaskSheet({ task: t }: { task: Task }) {
           {!goal && (done ? 'Готово' : isOverdue(t, now) ? <span className="bad">Срок прошёл</span> : t.due ? `Срок: ${fmtDue(t.due, t.hasTime, now)}` : 'Без срока')}
         </div>
       </div>
+
+      {stage && stage.stage !== 'wait' && (
+        <div className="field stage-box">
+          <span className="label">Где поручение</span>
+          <StageTrack info={stage} />
+          <span className="small" style={{ color: 'var(--text2)' }}>{stage.text}</span>
+          {person && !person.tgChat && (stage.stage === 'sent' || stage.stage === 'taken') && (
+            <div className="row">
+              <span className="tiny muted" style={{ flex: '1 1 100%' }}>Ответ пришёл лично или в мессенджере? Отметьте его:</span>
+              {stage.stage === 'sent' && <button className="btn line" onClick={() => said('Взял в работу')}>Взято в работу</button>}
+              <button className="btn line" onClick={() => said('Готово')}>Говорит: готово</button>
+              <button className="btn line" onClick={() => said('Не успеваю')}>Не успевает</button>
+            </div>
+          )}
+        </div>
+      )}
 
       {fix && (
         <div className={`fix f-${ring.flag}`}>
@@ -261,7 +280,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
 
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="row">
-          {!ai && <button className="btn dark" onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done'); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : 'Готово'}</button>}
+          {!ai && !(person && d?.kind === 'accept') && <button className={`btn ${person && !done ? 'line' : 'dark'}`} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
           {full && !plan && !t.goalId && !done && !ai && (
             <button className="btn line" onClick={() => a().startFlow({ raw: t.title, title: planTitle(t.title) || t.title, archetype: 'generic', fit: 'generic', spaceId: t.spaceId, fromTaskId: t.id })}>Разложить на шаги</button>
           )}

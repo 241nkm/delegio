@@ -1,6 +1,7 @@
 // Общие элементы интерфейса: кольцо и линия «Пульса», метки, панель справа, выбор исполнителя.
 
-import { Check as CheckIcon, Hand, TriangleAlert, X } from 'lucide-react'
+import { Check as CheckIcon, CheckCheck, Hand, TriangleAlert, X } from 'lucide-react'
+import { STEPS, stageRank, type StageInfo } from '../core/delegation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { handoff } from '../core/channels'
 import type { Tone } from '../core/pulse'
@@ -101,6 +102,43 @@ export function Check({ on, ai, onClick, label }: { on: boolean; ai?: boolean; o
     <button className={`check ${on ? (ai ? 'ai' : 'on') : ''}`} onClick={onClick} disabled={!onClick} style={!onClick ? { opacity: 1 } : undefined} aria-label={label} aria-pressed={on}>
       <CheckIcon size={13} strokeWidth={3} />
     </button>
+  )
+}
+
+/**
+ * Отметка поручения вместо кружка «сделано»: пунктир — ещё не отправлено, одна серая галочка — отправлено,
+ * две — взято в работу, синяя ладонь — сдано и ждёт вашей приёмки, зелёная — принято.
+ * Нажатие открывает дело: закрыть чужое дело можно только приёмкой.
+ */
+export function StageMark({ info, onClick, label }: { info: StageInfo; onClick?: () => void; label: string }) {
+  const s = info.stage
+  return (
+    <button className={`check st-${s}`} onClick={onClick} disabled={!onClick} style={!onClick ? { opacity: 1 } : undefined} aria-label={`${label}: ${info.short}`} title={info.short}>
+      {s === 'done' ? <CheckIcon size={13} strokeWidth={3} />
+        : s === 'review' ? <Hand size={12} strokeWidth={2.4} />
+        : s === 'taken' ? <CheckCheck size={14} strokeWidth={2.6} />
+        : s === 'sent' ? <CheckIcon size={13} strokeWidth={2.6} />
+        : null}
+    </button>
+  )
+}
+
+/** Лента поручения в карточке: Отправлено → В работе → Сдано → Принято. */
+export function StageTrack({ info }: { info: StageInfo }) {
+  const r = stageRank(info.stage)
+  return (
+    <div className="stage-track" role="list" aria-label="Где поручение">
+      {STEPS.map((x) => {
+        const on = r >= stageRank(x.stage)
+        const now = info.stage === x.stage
+        return (
+          <span key={x.stage} role="listitem" className={`st ${on ? 'on' : ''} ${now ? 'now' : ''} ${now && x.stage === 'review' ? 'you' : ''}`} aria-current={now ? 'step' : undefined}>
+            <i aria-hidden="true">{on ? (x.stage === 'taken' ? <CheckCheck size={12} strokeWidth={2.8} /> : x.stage === 'review' && now ? <Hand size={11} strokeWidth={2.6} /> : <CheckIcon size={12} strokeWidth={3} />) : null}</i>
+            {x.label}
+          </span>
+        )
+      })}
+    </div>
   )
 }
 

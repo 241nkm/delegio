@@ -10,7 +10,8 @@ import { dayDiff, firstName, fmtDue, fmtMoney, fmtTime, plural } from '../lib/fo
 import { loadBackup } from '../lib/storage'
 import { channelName, exportData, useStore, type MoreView } from '../store'
 import type { Autonomy, SpaceType, Task } from '../types'
-import { Check, SendButtons, Tag, useNow } from './kit'
+import { Check, SendButtons, StageMark, Tag, useNow } from './kit'
+import { stageOf } from '../core/delegation'
 
 export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['tasks', 'Все дела'],
@@ -53,6 +54,7 @@ function Tasks() {
   const tasks = useStore((s) => s.tasks)
   const people = useStore((s) => s.people)
   const goals = useStore((s) => s.goals)
+  const messages = useStore((s) => s.messages)
   const a = useStore.getState
   const [f, setF] = useState<Filter>('mine')
   const list = useMemo(() => {
@@ -76,7 +78,8 @@ function Tasks() {
               const goal = goals.find((x) => x.id === t.goalId)
               return (
                 <div className="dayrow" key={t.id} style={{ padding: '10px 0' }}>
-                  <Check on={t.status === 'done'} ai={t.by === 'assistant'} label={t.title} onClick={t.by === 'assistant' ? undefined : () => a().setStatus(t.id, t.status === 'done' ? 'todo' : 'done')} />
+                  {p ? <StageMark info={stageOf(t, { people, messages }, now)!} label={t.title} onClick={() => a().openTask(t.id)} />
+                    : <Check on={t.status === 'done'} ai={t.by === 'assistant'} label={t.title} onClick={t.by === 'assistant' ? undefined : () => a().setStatus(t.id, t.status === 'done' ? 'todo' : 'done')} />}
                   <button className="ttl" onClick={() => a().openTask(t.id)}>
                     <span className={t.status === 'done' && t.by !== 'assistant' ? 'strike' : ''}>{t.title}</span>
                     <span className="tiny muted" style={{ display: 'block' }}>
