@@ -82,6 +82,8 @@ interface Actions {
   answer(taskId: string, text: string): void
   /** Готовит напоминание исполнителю; open — сразу открыть чат с текстом. */
   remind(taskId: string, open?: boolean): void
+  /** Написать исполнителю по делу: через бота, если человек подключён, иначе открыть его мессенджер с текстом. */
+  tell(taskId: string, text: string): void
   shiftDue(taskId: string, days: number): void
   moveToTomorrow(ids: string[]): void
   toggleCheck(taskId: string, itemId: string): void
@@ -463,6 +465,18 @@ export const useStore = create<State>((set, get) => {
       else offer(`Напоминание готово: ${p.name}`, m)
     },
 
+    tell: (taskId, text) => {
+      const t = task(taskId)
+      const p = person(t?.assigneeId)
+      const body = text.trim()
+      if (!t || !p || !body) return
+      patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}: «${body}»`)
+      const m = post(p.id, body, taskId)
+      if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
+      if (m.sending) { get().say(`Отправил ${firstName(p.name)} через бота`); return }
+      get().handOff(m.id)
+    },
+
     shiftDue: (taskId, days) => {
       const t = task(taskId)
       if (!t?.due) return
@@ -471,7 +485,9 @@ export const useStore = create<State>((set, get) => {
       if (t.hasTime) { const old = new Date(t.due); due.setHours(old.getHours(), old.getMinutes(), 0, 0) }
       patchTask(taskId, { due: due.toISOString() }, `Срок сдвинут: ${fmtDue(due.toISOString(), t.hasTime)}`)
       const m = t.assigneeId ? post(t.assigneeId, say.rescheduleOk(due.toISOString(), t.hasTime), taskId) : null
-      offer(`Новый срок: ${fmtDue(due.toISOString(), t.hasTime)}${m ? '. Сообщение исполнителю готово' : ''}`, m)
+      const when = fmtDue(due.toISOString(), t.hasTime)
+      offer(t.assigneeId ? `Новый срок: ${when}${m ? '. Сообщение исполнителю готово' : ''}`
+        : `Новый срок: ${when}. ${t.hasTime ? 'За 15 минут' : 'В этот день'} кольцо получит знак «ваш ход»${get().settings.notify ? ' и придёт оповещение' : ''}`, m)
     },
 
     moveToTomorrow: (ids) => {
