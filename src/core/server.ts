@@ -74,6 +74,8 @@ const MESSAGES: Record<string, string> = {
   no_user: 'Такого ника нет',
   not_connected: 'Человек ещё не принял приглашение',
   self: 'Это ваш собственный ник',
+  bad_invite: 'Приглашение устарело: попросите прислать новую ссылку',
+  no_invite: 'Приглашения от этого человека нет',
 }
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
@@ -108,12 +110,14 @@ const deviceName = () => (typeof navigator !== 'undefined' ? navigator.userAgent
 export async function register(nick: string, name: string): Promise<void> {
   const r = await api<Account>('/v1/register', { body: { nick, name, device: deviceName() }, auth: false })
   setAccount(r)
+  await acceptPendingInvite()
   void syncNow()
 }
 
 export async function loginWithCode(nick: string, code: string): Promise<void> {
   const r = await api<Account>('/v1/login', { body: { nick, code: code.replace(/\D/g, ''), device: deviceName() }, auth: false })
   setAccount(r)
+  await acceptPendingInvite()
   void syncNow()
 }
 
@@ -138,6 +142,67 @@ export async function acceptInvite(nick: string): Promise<void> {
   const r = await api<{ status: Contact['status']; contact: Omit<Contact, 'status'> }>('/v1/contacts/accept', { body: { nick } })
   mergeContacts([{ ...r.contact, status: r.status }])
   void syncNow()
+}
+
+/** Адрес приложения для приглашений: тот же сайт, где открыто приложение. */
+const appUrl = () => (typeof location !== 'undefined' ? location.origin + location.pathname : 'https://241nkm.github.io/delegio/')
+
+/** Ссылка-приглашение: кто откроет её и заведёт ник, сразу окажется на связи со мной. */
+export async function inviteLinkUrl(): Promise<string> {
+  const acc = useServer.getState().account
+  const r = await api<{ token: string }>('/v1/contacts/link', { body: {} })
+  return `${appUrl()}?invite=${encodeURIComponent(r.token)}&from=${encodeURIComponent(acc?.user.nick ?? '')}`
+}
+
+const INVITE_KEY = 'delegio:invite'
+
+/** Приложение открыли по ссылке-приглашению: запоминаем её до появления ника. */
+export function catchInviteFromUrl(): void {
+  if (typeof location === 'undefined') return
+  const q = new URLSearchParams(location.search)
+  const token = q.get('invite')
+  if (!token) return
+  write(INVITE_KEY, { token, from: (q.get('from') ?? '').toLowerCase() })
+  q.delete('invite'); q.delete('from')
+  const rest = q.toString()
+  history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash)
+}
+
+export const pendingInvite = (): { token: string; from: string } | null => read(INVITE_KEY)
+
+/** Принимает сохранённое приглашение, когда у человека уже есть ник. Пригласившего добавляет в «Люди». */
+export async function acceptPendingInvite(): Promise<void> {
+  const inv = pendingInvite()
+  if (!inv || !useServer.getState().account) return
+  try {
+    const r = await api<{ status: Contact['status']; contact: Omit<Contact, 'status'> }>('/v1/contacts/accept', { body: { token: inv.token } })
+    mergeContacts([{ ...r.contact, status: r.status }])
+    ensurePerson(r.contact.nick, r.contact.name)
+    useStore.getState().say(`Вы на связи с ${r.contact.name || '@' + r.contact.nick}`)
+    write(INVITE_KEY, null)
+    void syncNow()
+  } catch (e) {
+    if (e instanceof ApiError && e.status !== 0) {
+      write(INVITE_KEY, null)
+      useStore.getState().say(e.code === 'self' ? 'Это ваша собственная ссылка: отправьте её другому человеку' : 'Приглашение устарело: попросите прислать новую ссылку')
+    }
+  }
+}
+
+/** Человек с этим ником есть в «Людях»; если нет — добавляем, чтобы ему можно было сразу поручать. */
+export function ensurePerson(nick: string, name: string): void {
+  const st = useStore.getState()
+  if (st.people.some((p) => p.login?.toLowerCase() === nick)) return
+  st.addPerson({ name: name || nick, login: nick, channel: 'app' })
+}
+
+/** Пригласить по нику прямо из настроек: человек появится в «Людях». */
+export async function inviteByNick(nickRaw: string): Promise<Contact['status']> {
+  const nick = nickRaw.trim().toLowerCase().replace(/^@/, '')
+  const r = await api<{ status: Contact['status']; contact: Omit<Contact, 'status'> }>('/v1/contacts/invite', { body: { nick } })
+  mergeContacts([{ ...r.contact, status: r.status }])
+  ensurePerson(r.contact.nick, r.contact.name)
+  return r.status
 }
 
 export async function declineInvite(nick: string): Promise<void> {
@@ -438,6 +503,8 @@ let started = false
 export function startServerSync(): void {
   if (started || typeof window === 'undefined') return
   started = true
+  catchInviteFromUrl()
+  void acceptPendingInvite()
   let timer: ReturnType<typeof setTimeout> | null = null
   useStore.subscribe((st, prev) => {
     if (applying || (st.tasks === prev.tasks && st.people === prev.people)) return
