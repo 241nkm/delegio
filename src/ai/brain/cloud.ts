@@ -161,9 +161,11 @@ export function classify(status: number, body: string): CloudError {
   let msg = body.slice(0, 300)
   let st = ''
   try {
-    const j = JSON.parse(body) as { error?: { message?: string; status?: string; details?: { reason?: string }[] } | string; message?: string }
+    const j = JSON.parse(body) as { error?: { message?: string; status?: string; details?: { reason?: string }[] } | string; message?: string; detail?: unknown }
     const e = typeof j.error === 'object' ? j.error : undefined
-    msg = (e?.message ?? (typeof j.error === 'string' ? j.error : j.message) ?? msg).slice(0, 300)
+    // Mistral отвечает { detail: "Invalid API Key" }
+    const detail = typeof j.detail === 'string' ? j.detail : undefined
+    msg = (e?.message ?? (typeof j.error === 'string' ? j.error : j.message) ?? detail ?? msg).slice(0, 300)
     st = [e?.status, ...(e?.details ?? []).map((d) => d.reason)].filter(Boolean).join(' ')
   } catch { /* не JSON */ }
   const all = `${st} ${msg}`
@@ -457,7 +459,7 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
   }
 }
 
-const MISTRAL_AUTH = 'Mistral пока не принимает ключ. Проверьте две вещи: в console.mistral.ai выбран бесплатный план Experiment (Admin → Billing → Experiment, подтверждение по телефону) и ключ создан уже после этого. Новый ключ иногда включается до 5 минут — тогда просто нажмите «Попробовать ещё раз» чуть позже.'
+const MISTRAL_AUTH = 'Mistral не принимает ключ. Частая причина: целиком ключ виден только один раз, сразу после «Create new key», а в списке ключей он скрыт звёздочками. Создайте новый ключ и скопируйте его сразу кнопкой копирования в том же окне. Ещё проверьте, что включён бесплатный план Experiment (Admin → Billing → Experiment, подтверждение по телефону).'
 
 /** Проверка связи. Новый ключ Mistral включается пару минут: на 401 ждём и пробуем снова, до ~2 минут. */
 async function pingWithWait(draft: CloudPrefs, model: string) {

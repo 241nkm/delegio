@@ -6,7 +6,8 @@ import { allKeys, connectCloud, looksLikeKey, PROVIDERS, ROLE_ABOUT, useCloud, t
 /** Бесплатные сервисы, которые предлагаем первыми. */
 export const FREE: Provider[] = ['gemini', 'groq', 'openrouter', 'mistral']
 
-const clean = (k: string) => k.replace(/\s+/g, '').replace(/^["'«]|["'»]$/g, '')
+// Пробелы, невидимые символы из буфера телефона и кавычки вокруг ключа
+const clean = (k: string) => k.replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]+/g, '').replace(/^["'«“]+|["'»”]+$/g, '')
 
 export function KeyForm({ first, onConnected, all }: { first?: Provider; onConnected?: (p: Provider) => void; all?: boolean }) {
   const c = useCloud()
