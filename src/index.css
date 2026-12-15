@@ -477,3 +477,75 @@ body { background: #F6F6F8; }
 .stage-track .st.now i { background: var(--accent); }
 .stage-track .st.on:last-child { background: var(--ok-soft); }
 .stage-track .st.on:last-child i { background: var(--ok); }
+
+/* ───── Одна линия: дела и проекты на одной оси времени ───── */
+.lines { display: flex; flex-direction: column; margin: 0 -4px; }
+.line { display: flex; flex-direction: column; position: relative; }
+.line .rrow { background: #F6F6F8; min-height: 60px; padding: 9px 16px 9px 16px; gap: 14px; }
+.line .srow + .srow .rrow { border-top: 0; }
+.line .rrow::before { content: ''; position: absolute; left: 35px; top: 0; bottom: 0; width: 2px; background: var(--line3); }
+.line .rrow > .ring { z-index: 1; background: #F6F6F8; border-radius: 50%; }
+.line .rr-t .rt { font-size: 15.5px; font-weight: 500; }
+.lsec { position: relative; margin: 0; padding: 14px 4px 4px 60px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.lsec::before { content: ''; position: absolute; left: 35px; top: 0; bottom: 0; width: 2px; background: var(--line3); }
+.lsec.b-late { color: var(--bad); }
+.lines > .line:first-child .lsec::before { top: 22px; }
+.has-slot .rrow { padding-right: 60px; }
+.aslot { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 2; width: 36px; height: 36px; border-radius: 50%; border: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: #FFF; cursor: pointer; }
+.aslot.mine { background: var(--card); color: var(--muted); border: 1.5px dashed #C3C5CF; }
+.aslot.ai { background: var(--accent-soft); color: var(--accent-h); }
+.aslot:active { transform: translateY(-50%) scale(.94); }
+
+.lproj { display: flex; flex-direction: column; }
+.lproj-row { margin: 4px 0; overflow: visible; }
+.lproj-row .rrow { background: var(--card); border-radius: 20px; box-shadow: var(--shadow), 0 4px 14px rgba(17,18,22,.05); padding-left: 13px; min-height: 66px; }
+.lproj-row .rrow::before { display: none; }
+.lproj-row .rr-t .rt { font-size: 16.5px; font-weight: 650; }
+.lproj-row .chev { flex: 0 0 auto; color: var(--muted); transition: transform .2s; }
+.lproj-open { align-self: flex-start; margin: 2px 0 6px 72px; font-size: 14px; }
+
+.branch { display: flex; flex-direction: column; }
+.branch .rrow { padding-left: 44px; min-height: 54px; }
+.branch .rrow::after { content: ''; position: absolute; left: 60px; top: 0; bottom: 0; width: 2px; background: #DAD7FB; }
+.branch .rrow > .ring { z-index: 1; }
+.branch .rr-t .rt { font-size: 15px; }
+.branch .rr-t .rw { font-size: 13px; }
+.branch.peek .rrow::after { background: transparent; border-left: 2px dashed #DAD7FB; width: 0; }
+.lstep.is-done .rr-t { opacity: .55; }
+.bphase { position: relative; padding: 10px 4px 2px 82px; font-size: 12px; font-weight: 600; color: var(--accent-h); }
+.bphase::before { content: ''; position: absolute; left: 35px; top: 0; bottom: 0; width: 2px; background: var(--line3); }
+.bphase::after { content: ''; position: absolute; left: 60px; top: 0; bottom: 0; width: 2px; background: #DAD7FB; }
+.badd, .badd-btn { position: relative; margin: 2px 0 6px 80px; }
+.badd { display: flex; gap: 8px; margin-right: 8px; }
+.badd .inp { flex: 1 1 auto; min-width: 0; }
+.badd-btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; border: 1px dashed #B9B5F5; background: transparent; color: var(--accent); border-radius: 12px; font: inherit; font-size: 14px; font-weight: 500; padding: 9px 14px; cursor: pointer; }
+
+.who-strip { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 4px; margin: -6px -4px 0; scrollbar-width: none; }
+.who-strip::-webkit-scrollbar { display: none; }
+.who { flex: 0 0 auto; width: 56px; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0; cursor: pointer; font: inherit; }
+.who-c { position: relative; width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #FFF; font-size: 15px; font-weight: 700; box-sizing: border-box; border: 2px solid transparent; }
+.who-c.all { background: var(--card); color: var(--ink); border-color: var(--line3); font-size: 13px; }
+.who.on .who-c { box-shadow: 0 0 0 3px #F6F6F8, 0 0 0 5px var(--accent); }
+.who-n { font-size: 12px; color: var(--text2); max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-dot { position: absolute; top: -1px; right: -1px; width: 13px; height: 13px; border-radius: 50%; background: var(--accent); border: 2px solid #F6F6F8; }
+
+.apicks { display: flex; flex-direction: column; gap: 6px; }
+.apick { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border-radius: 16px; border: 1px solid var(--line3); background: var(--card); text-align: left; font: inherit; color: var(--ink); cursor: pointer; min-height: 58px; }
+.apick.best { border-color: var(--accent); }
+.apick.on { background: var(--accent-soft); border-color: var(--accent); }
+.apick-c { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #FFF; font-weight: 700; font-size: 14px; }
+.apick-c.mine { background: var(--soft); color: var(--muted); }
+.apick-t { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.apick-t b { font-weight: 600; font-size: 15px; }
+.apick-t span { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+
+/* Переписка внутри дела */
+.thread { display: flex; flex-direction: column; gap: 8px; }
+.tmsg { display: flex; flex-direction: column; gap: 3px; max-width: 86%; }
+.tmsg.out { align-self: flex-end; align-items: flex-end; }
+.tmsg.in { align-self: flex-start; }
+.tmsg .b { padding: 9px 13px; border-radius: 16px; font-size: 14.5px; line-height: 1.38; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tmsg.out .b { background: var(--accent); color: #FFF; border-bottom-right-radius: 5px; }
+.tmsg.out.draft .b { background: var(--accent-soft); color: var(--ink); }
+.tmsg.in .b { background: var(--soft); color: var(--ink); border-bottom-left-radius: 5px; }
+.tmsg .src { font-size: 11.5px; color: var(--muted); padding: 0 4px; }

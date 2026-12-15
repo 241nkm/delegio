@@ -73,7 +73,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   check(await p.locator('.rrow', { hasText: 'английский' }).count() > 0, 'Новое дело появилось в списке')
 
   // Свайп вправо — готово
-  const row = p.locator('.rrow', { hasText: 'английский' }).first()
+  const row = p.locator('.srow:not(.lproj-row) .rrow', { hasText: 'английский' }).first()
   await row.evaluate((el) => el.scrollIntoView({ block: 'center' }))
   await p.waitForTimeout(200)
   const box = await row.boundingBox()

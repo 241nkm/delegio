@@ -101,7 +101,8 @@ interface Actions {
   snoozeMemo(id: string): void
   memoToTask(id: string, assigneeId?: string): void
 
-  incoming(personId: string, text: string, taskId?: string): void
+  /** Ответ человека. via 'bot' — пришёл через Telegram-бота сам, иначе его записал владелец. */
+  incoming(personId: string, text: string, taskId?: string, via?: 'bot'): void
   tick(): void
   undo(logId: string): void
   sendNow(messageId: string): void
@@ -215,6 +216,20 @@ export const useStore = create<State>((set, get) => {
     return deliver(m) ? { ...m, sending: true } : m
   }
 
+  /** Что известно о разговоре с человеком: давно ли писали и писали ли уже по этому проекту. */
+  const ctxOf = (p: Person, t: Task, now = new Date()): say.Ctx => {
+    const msgs = get().messages.filter((m) => m.personId === p.id && m.state !== 'cancelled')
+    const last = msgs.reduce((a, m) => Math.max(a, new Date(m.at).getTime()), 0)
+    const greet = now.getTime() - last > 6 * 3600e3
+    const g = t.goalId ? get().goals.find((x) => x.id === t.goalId) : undefined
+    if (!g) return { now, greet }
+    const steps = get().tasks.filter((x) => x.goalId === g.id)
+    const ids = new Set(steps.filter((x) => x.id !== t.id).map((x) => x.id))
+    const first = !msgs.some((m) => m.from === 'assistant' && m.taskId && ids.has(m.taskId))
+    const mine = steps.filter((x) => x.assigneeId === p.id && x.status !== 'done').length
+    return { now, greet, project: { title: g.title, deadline: g.deadline, brief: say.briefOf(g), first, mine: Math.max(1, mine) } }
+  }
+
   const patchMessage = (id: string, patch: Partial<Message>) => set((s) => ({ messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }))
 
   /** Если человек подключён к боту владельца, сообщение уходит само. true — бот взял отправку на себя. */
@@ -252,7 +267,7 @@ export const useStore = create<State>((set, get) => {
     const t = task(taskId)
     const p = person(t?.assigneeId)
     if (!t || !p) return null
-    const m = post(p.id, text ?? say.assign(p, t, get().settings), taskId)
+    const m = post(p.id, text ?? say.assign(p, t, get().settings, ctxOf(p, t)), taskId)
     if (!m) {
       patchTask(taskId, {}, `${firstName(p.name)}: просил не писать, поручение передайте лично`)
       return null
@@ -287,7 +302,7 @@ export const useStore = create<State>((set, get) => {
       patchTask(taskId, { announced: true })
       sendAssignment(taskId)
     } else {
-      patchTask(taskId, { announced: true, decision: { kind: 'draft', text: `Поручить: ${p.name}`, draft: say.assign(p, t, get().settings) } })
+      patchTask(taskId, { announced: true, decision: { kind: 'draft', text: `Поручить: ${p.name}`, draft: say.assign(p, t, get().settings, ctxOf(p, t)) } })
     }
   }
 
@@ -396,7 +411,7 @@ export const useStore = create<State>((set, get) => {
         offer(m ? `Поручил: ${p.name}. Сообщение готово` : `${p.name} ${NO_WRITE}`, m)
       } else {
         // «Спроси меня»: ассистент показывает черновик и ждёт подтверждения
-        patchTask(taskId, { decision: { kind: 'draft', text: `Поручить: ${p.name}`, draft: say.assign(p, fresh, get().settings) } })
+        patchTask(taskId, { decision: { kind: 'draft', text: `Поручить: ${p.name}`, draft: say.assign(p, fresh, get().settings, ctxOf(p, fresh)) } })
         get().say(`Подготовил сообщение: ${p.name}. Оно ждёт вашего «да»`)
       }
     },
@@ -432,10 +447,10 @@ export const useStore = create<State>((set, get) => {
       } else if (d.kind === 'accept') {
         if (accept) {
           get().setStatus(taskId, 'done', 'Результат принят')
-          offer('Принято, дело закрыто. Ответ исполнителю готов', pid ? post(pid, say.accepted(t), taskId) : null)
+          offer('Принято, дело закрыто. Ответ исполнителю готов', pid ? post(pid, say.accepted(t, person(pid)), taskId) : null)
         } else {
           patchTask(taskId, { status: 'doing', decision: undefined }, note?.trim() ? `Возвращено с замечанием: ${note.trim()}` : 'Возвращено на доработку')
-          offer('Вернул на доработку. Сообщение исполнителю готово', pid ? post(pid, say.returned(t, note ?? ''), taskId) : null)
+          offer('Вернул на доработку. Сообщение исполнителю готово', pid ? post(pid, say.returned(t, note ?? '', person(pid)), taskId) : null)
         }
       } else if (d.kind === 'draft') {
         if (accept) get().sendDraft(taskId, d.draft)
@@ -457,7 +472,7 @@ export const useStore = create<State>((set, get) => {
       const t = task(taskId)
       const p = person(t?.assigneeId)
       if (!t || !p) return
-      const m = post(p.id, say.remind(p, t), taskId)
+      const m = post(p.id, say.remind(p, t, ctxOf(p, t)), taskId)
       if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
       if (!m.sending) patchTask(taskId, {}, 'Напоминание готово')
       if (m.sending) offer(`Напоминание готово: ${p.name}`, m)
@@ -619,7 +634,7 @@ export const useStore = create<State>((set, get) => {
     // ───── Входящее сообщение человека ─────
     // Сейчас его вводят вручную в карточке; после подключения мессенджеров сюда же придёт вебхук.
 
-    incoming: (personId, text, taskId) => {
+    incoming: (personId, text, taskId, via) => {
       const body = text.trim()
       const p = person(personId)
       if (!p || !body) return
@@ -627,7 +642,7 @@ export const useStore = create<State>((set, get) => {
       const s = get().settings
       const intent = parseReply(body)
       const t = bindTask(personId, taskId)
-      push({ personId, from: 'them', text: body, taskId: t?.id, state: 'sent' })
+      push({ personId, from: 'them', text: body, taskId: t?.id, state: 'sent', ...(via ? { via } : {}) })
 
       if (intent.type === 'stop') {
         // Человек просит не писать: ассистент перестаёт готовить для него сообщения
@@ -697,10 +712,10 @@ export const useStore = create<State>((set, get) => {
         // Не чаще раза в сутки, и не раньше, чем владелец отправит предыдущее сообщение по этому делу
         if (last && (now.getTime() - new Date(last.at).getTime() < 20 * 3600e3 || about.some((m) => isPending(m, now)))) continue
         if (isOverdue(t, now)) {
-          const m = post(p.id, say.overduePing(p, t, now), t.id)
+          const m = post(p.id, say.overduePing(p, t, ctxOf(p, t, now)), t.id)
           log(t.spaceId, `${did(m)} вопрос про просроченное «${t.title}»: ${p.name}.`, m?.id)
         } else if (t.status === 'todo' && new Date(t.due).getTime() - now.getTime() < 24 * 3600e3) {
-          const m = post(p.id, say.remind(p, t, now), t.id)
+          const m = post(p.id, say.remind(p, t, ctxOf(p, t, now)), t.id)
           log(t.spaceId, `${did(m)} напоминание про «${t.title}»: ${p.name}.`, m?.id)
         }
       }
@@ -948,7 +963,7 @@ export const useStore = create<State>((set, get) => {
             continue
           }
           const p = get().people.find((x) => x.tgChat === chat)
-          if (p) get().incoming(p.id, text)
+          if (p) get().incoming(p.id, text, undefined, 'bot')
           else tgSend(token, chat, 'Я вас пока не знаю. Откройте ссылку-приглашение, которую вам прислали.').catch(() => {})
         }
         if (ups.length) get().setSettings({ tgOffset: ups[ups.length - 1].update_id + 1 })

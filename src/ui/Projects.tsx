@@ -158,6 +158,13 @@ export function Project({ goal }: { goal: Goal }) {
         <p className={`map-p ${st.ok ? '' : 'bad'}`} style={{ fontWeight: st.ok ? 400 : 600 }}>{st.forecast}{st.ok && goal.deadline && st.total > st.done && (!st.finish || dayDiff(goal.deadline, new Date(st.finish)) !== 0) ? ` · срок ${fmtShort(goal.deadline, now)}` : ''}</p>
       </div>
 
+      <div className="field" style={{ marginTop: -8 }}>
+        <label htmlFor="g-brief">Коротко для исполнителей</label>
+        <textarea id="g-brief" className="inp" rows={2} value={goal.brief ?? ''} onChange={(e) => a().updateGoal(goal.id, { brief: e.target.value })}
+          placeholder="Одна-две фразы: зачем проект и что важно. Например: «Открываем второй офис, всё должно быть готово к приезду клиентов»" />
+        <span className="tiny muted">Уйдёт человеку один раз, в первом сообщении по этому проекту. Дальше я пишу только название.</span>
+      </div>
+
       <div className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <span><span style={{ fontSize: 26, fontWeight: 600 }}>{st.pct}%</span> <span className="small muted">· {st.done} из {st.total}</span></span>

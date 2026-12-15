@@ -1,6 +1,8 @@
 // «Люди»: динамика владельца и тех, кому он поручает. Одна строка — один человек:
 // кольцо (доля дел в срок за 8 недель), чем занят сейчас, линия и тренд. Профиль открывается справа.
 
+import * as say from '../ai/compose'
+import { GREETINGS } from '../ai/compose'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SKILL_HINTS } from '../ai/roles'
 import { isOverdue, riskOf, sortTasks } from '../core/metrics'
@@ -204,7 +206,7 @@ export function PersonSheet({ person }: { person: Person }) {
   const owner = useStore((x) => x.settings.userName)
   const invite = async () => {
     if (!bot) return
-    const text = `${firstName(person.name)}, ${person.formal ? 'здравствуйте' : 'привет'}! Дела и напоминания${owner.trim() ? ` от меня (${firstName(owner)})` : ''} теперь будут приходить через бота в Telegram. ${person.formal ? 'Откройте' : 'Открой'} ссылку и ${person.formal ? 'нажмите' : 'нажми'} «Запустить»: ${inviteLink(bot, person.id)}`
+    const text = `${say.open(person, '', true).trim().replace(/,$/, '!')} Дела и напоминания${owner.trim() ? ` от меня (${firstName(owner)})` : ''} теперь будут приходить через бота в Telegram. ${person.formal ? 'Откройте' : 'Открой'} ссылку и ${person.formal ? 'нажмите' : 'нажми'} «Запустить»: ${inviteLink(bot, person.id)}`
     try {
       if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text })
       else { await navigator.clipboard.writeText(text); a().say('Приглашение скопировано: отправьте его человеку в любом мессенджере') }
@@ -279,6 +281,30 @@ export function PersonSheet({ person }: { person: Person }) {
           <button className={person.formal ? 'on' : ''} onClick={() => set({ formal: true })}>На «вы»</button>
           <button className={!person.formal ? 'on' : ''} onClick={() => set({ formal: false })}>На «ты»</button>
         </div>
+      </div>
+      <div className="two">
+        <div className="field">
+          <label htmlFor="p-call">Как называть в сообщениях</label>
+          <input id="p-call" className="inp" value={person.callName ?? ''} onChange={(e) => set({ callName: e.target.value })} placeholder={firstName(person.name) || 'Катюша, Ахмет-бей, мам'} />
+        </div>
+        <div className="field">
+          <label htmlFor="p-hi">Приветствие</label>
+          <select id="p-hi" className="inp" value={GREETINGS.some((g) => g.value === (person.greeting ?? 'auto')) ? (person.greeting ?? 'auto') : 'own'}
+            onChange={(e) => set({ greeting: e.target.value === 'own' ? (person.greeting && !GREETINGS.some((g) => g.value === person.greeting) ? person.greeting : 'Доброго дня') : e.target.value })}>
+            {GREETINGS.map((g) => <option key={g.value || 'none'} value={g.value}>{g.label}</option>)}
+            <option value="own">Своё…</option>
+          </select>
+        </div>
+      </div>
+      {person.greeting !== undefined && !GREETINGS.some((g) => g.value === person.greeting) && (
+        <div className="field">
+          <label htmlFor="p-hi-own">Своё приветствие</label>
+          <input id="p-hi-own" className="inp" value={person.greeting} onChange={(e) => set({ greeting: e.target.value })} placeholder="Ассаляму алейкум, Здорово, Хэй" />
+        </div>
+      )}
+      <div className="note ai" style={{ marginTop: -4 }}>
+        <span className="tiny muted">Так начнётся сообщение: </span>{say.open(person, 'просьба: …', true, now)}
+        <span className="tiny muted" style={{ display: 'block', marginTop: 4 }}>Здороваюсь только в начале разговора. Если вы писали недавно, сразу по делу.</span>
       </div>
       <div className="field">
         <span className="label">Самостоятельность ассистента с этим человеком</span>

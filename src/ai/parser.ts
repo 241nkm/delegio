@@ -300,12 +300,20 @@ export function parseReply(text: string, now = new Date()): ReplyIntent {
   const t = text.toLowerCase().trim()
   if (/^(стоп|stop)(?=[^а-яёa-z]|$)/i.test(t) || /не\s+пишите\s+мне|отпишите\s+меня/i.test(t)) return { type: 'stop' }
   if (W('бот|робот|нейросеть|нейросети').test(t) || /(ты|вы)\s+(живой\s+)?человек|искусственн/i.test(t)) return { type: 'bot' }
+  const more = t.match(/нуж\S*\s+(?:ещё|еще)\s+(день|два\s+дня|пару\s+дней|три\s+дня|недел)/i)
+  if (more) {
+    const n = /недел/.test(more[1]) ? 7 : /три/.test(more[1]) ? 3 : /два|пару/.test(more[1]) ? 2 : 1
+    const d = new Date(now)
+    d.setDate(d.getDate() + n)
+    d.setHours(18, 0, 0, 0)
+    return { type: 'reschedule', due: parseDate(text, now).date ?? d }
+  }
   if (/(не\s+успе|перенес|перенест|можно\s+(до|к|на|в|во)\s|задерж|не\s+получ|не\s+смогу|опозда)/i.test(t)) return { type: 'reschedule', due: parseDate(text, now).date }
   if (/(ещё|еще)?\s*не\s+(готов|сделал|выполн|закончил|отправил)/i.test(t)) return { type: 'doing' }
   if (W('готово|готов|готова|сделал|сделала|сделали|сделано|выполнил|выполнила|выполнено|закончил|закончила|отправил|отправила|done').test(t)) return { type: 'done' }
   if (W('сделаю|успею|пришлю|отправлю|закончу').test(t) || /будет\s+готово/i.test(t)) return { type: 'promise', due: parseDate(text, now).date }
   if (/^(да|yes|ок|ok|окей|хорошо|согласен|согласна)[\s.!)]*$/i.test(t)) return { type: 'yes' }
-  if (W('делаю|начал|начала|занимаюсь|принял|приняла|принято|понял|поняла|беру|взял|взяла').test(t) || /в\s+работе/i.test(t)) return { type: 'doing' }
+  if (W('делаю|начал|начала|занимаюсь|принял|приняла|принято|понял|поняла|беру|взял|взяла').test(t) || /в\s+работе|по\s+плану|👍/i.test(t)) return { type: 'doing' }
   if (t.includes('?')) return { type: 'question' }
   return { type: 'unknown' }
 }
