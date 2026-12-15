@@ -61,8 +61,8 @@ export function TaskRing({ pct, flag, size = 72 }: { pct: number; flag: Flag; si
       <span className="ini">
         {done ? <CheckIcon size={icon} strokeWidth={2.6} color="var(--ok)" />
           : flag === 'stuck' ? <TriangleAlert size={icon} strokeWidth={2.2} color="var(--amber-ink)" fill="var(--amber-soft)" />
-          : flag === 'you' ? <Hand size={icon} strokeWidth={2.1} color="var(--accent)" />
-          : <span className={size < 56 ? "rpct sm" : "rpct"}>{size < 56 ? pct : `${pct}%`}</span>}
+          : flag === 'you' ? <span className="rdot" style={{ width: Math.round(size * 0.26), height: Math.round(size * 0.26) }} />
+          : size < 56 ? null : <span className="rpct">{pct}%</span>}
       </span>
     </span>
   )

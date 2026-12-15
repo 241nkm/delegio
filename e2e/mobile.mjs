@@ -59,7 +59,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
     if (told !== 'review') await said.click()
     check(await p.locator('button', { hasText: 'Принять' }).first().isVisible(), 'После «готово» от исполнителя дело ждёт вашей приёмки')
     await p.screenshot({ path: `/tmp/shots3/${name.replace(/ /g, '')}-review.png` })
-    await p.locator('button', { hasText: /^Принять$/ }).click()
+    await p.getByRole('dialog').locator('button', { hasText: /^Принять$/ }).click()
     const acc = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).tasks.find((t) => t.title.includes('Отчёт за ноябрь'))?.status)
     check(acc === 'done', `Зелёная галочка только после приёмки (статус: ${acc})`)
   } else check(false, 'Есть кнопка «Говорит: готово»')
@@ -121,6 +121,22 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   check(plan.phase === 'Подготовка', `Этап переименован: ${plan.phase}`)
   check(plan.who === 'Руслан', `Шаг переименован и поручен новому человеку: ${plan.who}`)
   check(plan.own, 'Свой шаг добавлен в этап')
+
+  // Пульт: дела по зонам, первое дело видно на первом экране, спокойные свёрнуты по людям
+  await p.click('.nv >> nth=0')
+  await p.evaluate(() => window.scrollTo(0, 0))
+  const zones = await p.locator('.zone .zh').allInnerTexts()
+  check(zones.some((z) => /Ваш ход/i.test(z)) && zones.some((z) => /Идёт само/i.test(z)), `Зоны пульта на месте: ${zones.map((z) => z.split('\n')[0]).join(', ')}`)
+  const firstRow = await p.locator('.zone .rrow').first().boundingBox()
+  const vh = p.viewportSize().height
+  check(firstRow && firstRow.y + firstRow.height < vh - 90, `Первое дело видно без прокрутки (низ строки ${Math.round(firstRow?.y + firstRow?.height)} из ${vh} px)`)
+  const groups = await p.locator('.grow-btn').count()
+  check(groups > 0, `«Идёт само» свёрнуто в строки по людям: ${groups}`)
+  await p.locator('.grow-btn').first().click()
+  check(await p.locator('.gitems .rrow').count() > 0, 'Строка человека раскрывается в его дела')
+  const zoneRows = await p.$$eval('.zone.z-you .zcard > .srow, .zone.z-stuck .zcard > .srow, .zone.z-stuck .zcard > .lproj', (xs) => xs.length)
+  check(zoneRows <= 6, `В зонах «Ваш ход» и «Застряло» не больше 3 строк каждая (строк: ${zoneRows})`)
+  await p.screenshot({ path: `/tmp/shots3/${name.replace(/ /g, '')}-pult.png` })
 
   check(errors.length === 0, `Без ошибок на странице ${errors.join('; ')}`)
   await b.close()
