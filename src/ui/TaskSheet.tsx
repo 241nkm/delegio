@@ -334,7 +334,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
           )}
         </span>
         {confirm ? (
-          <span className="row"><button className="btn danger" onClick={() => a().deleteTask(t.id)}>Удалить</button><button className="btn line" onClick={() => setConfirm(false)}>Отмена</button></span>
+          <span className="row"><button className="btn danger" onClick={() => a().removeTask(t.id)}>Удалить</button><button className="btn line" onClick={() => setConfirm(false)}>Отмена</button></span>
         ) : (
           <button className="link muted" onClick={() => setConfirm(true)}>Удалить</button>
         )}

@@ -3,8 +3,8 @@
 // На кольце один знак: синяя точка — ваш ход, жёлтый треугольник — застряло. Нет знака — всё идёт.
 
 import {
-  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Mic, Bell, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
-  Plane, Plus, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
+  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Bell, Trash2, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
+  Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
@@ -14,7 +14,7 @@ import { ringLabel, topicOf } from '../core/meaning'
 import { quickAct, QUICK_LABEL } from '../core/zones'
 import { firstName, fmtDue, fmtShort, initials, plural } from '../lib/format'
 import { useStore } from '../store'
-import type { Person } from '../types'
+import type { Person, Task } from '../types'
 import { Sheet } from './kit'
 import { Picker } from './Assign'
 import { MediaSection, PhotoPick } from './Media'
@@ -118,16 +118,12 @@ export function Face({ p, size, className = '' }: { p: Person; size: number; cla
   )
 }
 
-/** Лента колец. Первое кольцо — «Новое дело», последнее — «+N Все дела». */
-export function StoryStrip({ rings, more, s, onOpen, onAll, onAdd }: {
-  rings: LineItem[]; more: number; s: S; onOpen: (i: number) => void; onAll: () => void; onAdd: () => void
+/** Лента колец: сразу дела, последнее — «+N Все дела». Новое дело — большой кнопкой микрофона внизу. */
+export function StoryStrip({ rings, more, s, onOpen, onAll }: {
+  rings: LineItem[]; more: number; s: S; onOpen: (i: number) => void; onAll: () => void
 }) {
   return (
     <div className="strip" role="list" aria-label="Дела">
-      <button className="scell" onClick={onAdd} aria-label="Новое дело: сказать или написать">
-        <span className="sring add"><Mic size={24} strokeWidth={2.1} /><span className="sadd"><Plus size={14} strokeWidth={3} /></span></span>
-        <span className="slab">Новое</span>
-      </button>
       {rings.map((it, i) => {
         const r = it.ring
         const state = r.flag === 'you' ? 'нужен ваш ход' : r.flag === 'stuck' ? 'застряло' : 'идёт'
@@ -402,7 +398,24 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
           {g && <button className="btn dark big" onClick={() => s.openGoal(g.id)}>Весь план</button>}
           {rings.length > 1 && <button className="btn line" onClick={() => go(1)} aria-label="Следующее дело">Дальше ›</button>}
         </div>
+        {t && <DeleteTask t={t} s={s} onGone={() => { if (rings.length > 1) go(1); else onClose() }} />}
       </div>
     </Sheet>
+  )
+}
+
+/** Удалить дело из листа истории: тихая ссылка, подтверждение одним нажатием, вернуть — в уведомлении. */
+function DeleteTask({ t, s, onGone }: { t: Task; s: S; onGone: () => void }) {
+  const [ask, setAsk] = useState(false)
+  const p = t.assigneeId ? s.people.find((x) => x.id === t.assigneeId) : undefined
+  if (!ask) return <button className="sdel" onClick={() => setAsk(true)}><Trash2 size={16} /> Удалить дело</button>
+  return (
+    <div className="sdel-ask" role="group" aria-label="Удалить дело?">
+      <span>{p && t.status !== 'done' ? `Это дело делает ${firstName(p.name)}. Удалить? Если уже писали, подготовлю сообщение «отбой».` : 'Удалить дело? Вернуть можно в течение нескольких секунд.'}</span>
+      <span className="row" style={{ gap: 8 }}>
+        <button className="btn danger" onClick={() => { s.removeTask(t.id); onGone() }}>Удалить</button>
+        <button className="btn line" onClick={() => setAsk(false)}>Отмена</button>
+      </span>
+    </div>
   )
 }

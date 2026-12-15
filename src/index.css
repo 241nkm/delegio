@@ -1215,6 +1215,11 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .dcard.s-stuck { background: linear-gradient(160deg, #FFF1E6 0%, #FFF 55%); border-color: #FFDCC2; }
 .rd-q { font-size: 13.5px; font-weight: 650; color: #5B21B6; background: #F4F2FF; border-radius: 12px; padding: 8px 12px; }
 .heard .sense-by { display: block; margin-top: 2px; font-size: 11px; color: var(--text2); opacity: .8; }
+.strip:not(.gstrip) { padding-left: 16px; padding-right: 16px; scroll-padding-left: 16px; }
+.sdel { align-self: center; margin: 18px auto 4px; display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: #9A9AA6; font-size: 14px; font-weight: 500; padding: 8px 12px; }
+.sdel-ask { margin: 16px 0 4px; padding: 14px; border-radius: 16px; background: #FFF1F0; display: flex; flex-direction: column; gap: 10px; font-size: 14.5px; line-height: 1.35; color: #7A1F12; }
+.sdel-ask .btn.danger { background: #FF2D55; color: #FFF; border: 0; }
+.sfoot .btn { display: inline-flex; align-items: center; justify-content: center; }
 
 /* Лента знаний: догрузка у конца и «потянуть, чтобы обновить» */
 .lp-end { min-height: 1px; }

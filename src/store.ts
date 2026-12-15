@@ -81,6 +81,8 @@ interface Actions {
   updateTask(id: string, patch: Partial<Task>, note?: string): void
   setStatus(id: string, status: TaskStatus, note?: string): void
   deleteTask(id: string): void
+  /** Удалить дело с возможностью вернуть (7 с). Если исполнителю уже писали — готовит ему «отбой», но не отправляет сам. */
+  removeTask(id: string): void
   setAssignee(taskId: string, personId: string | undefined): void
   /** Владелец сказал «да» черновику поручения. open — сразу открыть чат с текстом, quiet — без подсказки. */
   sendDraft(taskId: string, text: string, mode?: 'open' | 'quiet'): void
@@ -436,6 +438,32 @@ export const useStore = create<State>((set, get) => {
         messages: s.messages.map((m) => (m.taskId === id && (m.state === 'queued' || m.state === 'scheduled' || isPending(m)) ? { ...m, state: 'cancelled' as const } : m)),
         ui: { ...s.ui, taskId: s.ui.taskId === id ? null : s.ui.taskId },
       })),
+
+    removeTask: (id) => {
+      const s0 = get()
+      const t = task(id)
+      if (!t) return
+      const p = person(t.assigneeId)
+      const told = !!p && t.status !== 'done' && s0.messages.some((m) => m.taskId === id && m.personId === p.id && m.from === 'assistant' && m.state === 'sent' && !!m.handed)
+      const idx = s0.tasks.indexOf(t)
+      const memoIds = s0.memos.filter((m) => m.taskId === id).map((m) => m.id)
+      const states = new Map(s0.messages.filter((m) => m.taskId === id).map((m) => [m.id, m.state]))
+      const afterIds = s0.tasks.filter((x) => x.after?.includes(id)).map((x) => x.id)
+      get().deleteTask(id)
+      // «Отбой» только готовим: человек получит его, когда вы нажмёте «Отправить»
+      const note = told && p ? push({ personId: p.id, from: 'assistant', text: `${firstName(p.name)}, отбой по делу «${t.title}»: больше не нужно. Спасибо!`, state: 'sent' }) : null
+      get().say(`Удалено: ${t.title}${note && p ? `. ${firstName(p.name)}: «отбой» ждёт отправки в «Сообщениях»` : ''}`, {
+        label: 'Вернуть',
+        run: () => {
+          set((st) => ({
+            tasks: [...st.tasks.slice(0, idx), t, ...st.tasks.slice(idx)].map((x) => (afterIds.includes(x.id) ? { ...x, after: [...(x.after ?? []), id] } : x)),
+            memos: st.memos.map((m) => (memoIds.includes(m.id) ? { ...m, taskId: id } : m)),
+            messages: st.messages.filter((m) => m.id !== note?.id).map((m) => (states.has(m.id) ? { ...m, state: states.get(m.id)! } : m)),
+          }))
+          get().say(`Вернул: ${t.title}`)
+        },
+      })
+    },
 
     setAssignee: (taskId, personId) => {
       const t = task(taskId)
