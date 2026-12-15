@@ -13,6 +13,7 @@ import { Check, StageMark, Tag, useNow } from './kit'
 import { PlacesCard } from './Places'
 import { stageOf } from '../core/delegation'
 import { BrainCard } from './BrainCard'
+import { CloudCard } from './CloudCard'
 import { Chats } from './Chats'
 import { Plans } from './Plans'
 import { allows, usePlan, planState } from '../core/plan'
@@ -431,6 +432,7 @@ function Settings() {
       <PlacesCard />
 
       <BrainCard />
+      <CloudCard />
       <BotCard />
       <NotifyCard />
 

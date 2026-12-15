@@ -11,7 +11,7 @@ import type { Task } from '../types'
 import { Sheet, useNow } from './kit'
 import { offerFor } from '../ai/brain/executor'
 import { doBase } from '../ai/brain/enhance'
-import { useBrain } from '../ai/brain/engine'
+import { useSmart } from '../ai/brain/engine'
 
 export function AssignSlot({ task: t }: { task: Task }) {
   const [open, setOpen] = useState(false)
@@ -37,7 +37,7 @@ export function Picker({ task: t, onClose }: { task: Task; onClose: () => void }
   const [name, setName] = useState('')
   const a = useStore.getState
   const offer = offerFor(t.title)
-  const brainOn = useBrain((s) => s.status === 'ready')
+  const brainOn = useSmart()
   const byAi = () => {
     a().setAssignee(t.id, undefined)
     onClose()

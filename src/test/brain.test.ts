@@ -224,3 +224,40 @@ describe('Суть дела до записи', () => {
     expect(mergeSense(base, null, ctx, 'x')).toBe(base)
   })
 })
+
+import { connectCloud, disconnectCloud, geminiCandidates, useCloud } from '../ai/brain/cloud'
+import { askJson } from '../ai/brain/engine'
+
+describe('Облачный ИИ на своём ключе', () => {
+  it('из списка моделей Gemini берёт новые flash, без live, image и embedding', () => {
+    expect(geminiCandidates(['models/gemini-2.5-flash', 'models/gemini-3.8-flash', 'models/gemini-3.5-flash-lite', 'models/gemini-4-live', 'models/gemini-embedding-2', 'models/gemini-3.8-flash-image']))
+      .toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'])
+  })
+  it('подключает ключ, подбирает модель и отвечает JSON с рамкой ассистента', async () => {
+    const store: Record<string, string> = {}
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v }, removeItem: (k: string) => { delete store[k] } })
+    const sent: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('/models?')) return new Response(JSON.stringify({ models: [{ name: 'models/gemini-9-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }] }))
+      if (url.includes('gemini-9-flash')) return new Response('{}', { status: 429 })
+      sent.push(String(init?.body))
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '```json\n{"ok": true, "scale": "project"}\n```' }] } }] }))
+    }))
+    expect(await connectCloud({ provider: 'gemini', key: 'AIzaTEST' })).toBe(true)
+    expect(useCloud.getState().prefs?.model).toBe('gemini-3.8-flash')
+    expect(store['delegio:cloud']).toContain('AIzaTEST')
+    const out = await askJson<{ scale: string }>('Пойми масштаб', 'Дело: создать эндоскоп', { type: 'object' })
+    expect(out?.scale).toBe('project')
+    expect(sent.at(-1)).toContain('личный ИИ-ассистент')
+    disconnectCloud()
+    expect(store['delegio:cloud']).toBeUndefined()
+    vi.unstubAllGlobals()
+  })
+  it('неверный ключ — понятная ошибка, ничего не сохраняется', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 400 })))
+    expect(await connectCloud({ provider: 'gemini', key: 'bad' })).toBe(false)
+    expect(useCloud.getState().error).toMatch(/Ключ не подошёл/)
+    vi.unstubAllGlobals()
+  })
+})
