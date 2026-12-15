@@ -12,7 +12,7 @@ import { buildRings, doneToday, type RingInfo } from '../core/rings'
 import { buildZones, quickAct, QUICK_LABEL, type FlowGroup, type QuickAct } from '../core/zones'
 import { buildPosts, dayScore, type Post } from '../core/posts'
 import { buildStories, peopleWithDeals, withName, type StoryFilter } from '../core/stories'
-import { faceBg, FilterButton, FilterSheet, StorySheet, StoryStrip } from './Story'
+import { FilterButton, FilterSheet, StoryRing, StorySheet, StoryStrip } from './Story'
 import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
@@ -412,17 +412,6 @@ function DayRing({ done, total }: { done: number; total: number }) {
   )
 }
 
-/** Яркие фоны записей: у каждой свой, чтобы лента не сливалась в одно пятно. */
-const POST_BG = [
-  'linear-gradient(135deg,#4B3FF0 0%,#9B3CFF 55%,#FF3CAC 100%)',
-  'linear-gradient(135deg,#FF5F6D 0%,#FF9A44 100%)',
-  'linear-gradient(135deg,#0061FF 0%,#60EFFF 100%)',
-  'linear-gradient(135deg,#7F00FF 0%,#E100FF 100%)',
-  'linear-gradient(135deg,#FF0080 0%,#FF8C00 100%)',
-  'linear-gradient(135deg,#00B4DB 0%,#0083B0 50%,#4B3FF0 100%)',
-]
-const hash = (x: string) => [...x].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
-
 function ago(iso: string, now: Date) {
   const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000))
   if (m < 1) return 'сейчас'
@@ -450,31 +439,37 @@ function PostCard({ p, s, now }: { p: Post; s: ReturnType<typeof useStore.getSta
     else a.openTask(t.id)
   }
   const verb = person ? (/[ая]$/i.test(name) ? 'сделала' : 'сделал') : 'сделано'
+  // Сделанное дело в кольца уже не попадает: рисуем полную зелёную шкалу
+  const shown: RingInfo | undefined = ring ?? (t ? { id: `done:${t.id}`, kind: 'task', title: t.title, pct: 100, flag: 'none', why: '', sub: '', taskId: t.id, mine: !t.assigneeId } : undefined)
+  const pct = Math.round(shown?.pct ?? 0)
+  const isDone = p.kind === 'done' || t?.status === 'done'
+  const state = isDone ? 'done' : shown?.flag ?? 'none'
+  const when = ago(p.at, now)
   return (
-    <article className={`post ${p.kind}`}>
-      <div className="post-h">
-        <span className={`post-av ${p.kind === 'reply' ? 'hot' : ''}`}><span style={{ background: person ? faceBg(person.color) : 'linear-gradient(135deg,#4B3FF0,#B23CFF)' }}>{person?.photo ? <img src={person.photo} alt="" /> : person ? initials(person.name) : 'Я'}</span></span>
-        <span className="grow"><b>{person ? person.name : 'Вы'}</b><span>{sp ? sp.name : ''}{t?.goalId ? ` · ${s.goals.find((x) => x.id === t.goalId)?.title ?? ''}` : ''}</span></span>
-      </div>
-      <button className="post-m" style={p.kind === 'reply' ? { background: POST_BG[hash(p.id) % POST_BG.length] } : undefined} onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
-        {p.kind === 'done' && <span className="post-ok"><Check size={34} strokeWidth={3} /></span>}
-        <span className="post-q">{t?.title ?? (p.kind === 'reply' ? p.text : '')}</span>
-        {p.kind === 'done' && <span className="post-tag">Готово</span>}
+    <article className={`dcard s-${state}`}>
+      <button className="dc-main" onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
+        {shown ? <StoryRing it={{ ring: shown } as LineItem} s={s} size={60} chip={false} /> : <span className="dc-noring" />}
+        <span className="dc-body">
+          <span className="dc-who"><b>{person ? person.name : 'Вы'}</b>{sp ? ` · ${sp.name}` : ''} · {when}{when === 'сейчас' || when === 'вчера' ? '' : ' назад'}</span>
+          <span className="dc-title">{t?.title ?? (p.kind === 'reply' ? p.text : '')}</span>
+          {p.kind === 'reply' && t && <span className="dc-quote">{p.text}</span>}
+          {isDone && <span className="dc-quote ok"><Check size={14} strokeWidth={3} /> {name} {verb}</span>}
+          {!isDone && shown && (
+            <span className="dc-prog">
+              <span className="dc-bar"><i style={{ width: `${Math.max(pct, 3)}%` }} /></span>
+              <span className="dc-pct">{pct}%</span>
+            </span>
+          )}
+          {!isDone && shown?.why && <span className="dc-why">{shown.why}</span>}
+        </span>
       </button>
-      <div className="post-a">
-        {person && t && (
-          <button className={`post-ic ${thanked ? 'on' : ''}`} disabled={thanked} onClick={() => s.tell(t.id, 'Спасибо!')} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${firstName(person.name)} спасибо`}>
-            <Heart size={26} strokeWidth={2} fill={thanked ? 'currentColor' : 'none'} />
-          </button>
-        )}
-        {t && <button className="post-ic" onClick={() => s.openTask(t.id)} aria-label="Ответить в деле"><MessageCircle size={26} strokeWidth={2} /></button>}
-        <span className="grow" />
-        {act && act !== 'open' && p.kind === 'reply' && <button className="post-cta" onClick={runAct}>{QUICK_LABEL[act]}</button>}
-      </div>
-      <div className="post-c">
-        <b>{name}</b> {p.kind === 'reply' ? p.text : `${verb}${t ? ` «${t.title}»` : ''}`}
-        <time>{ago(p.at, now)}{ago(p.at, now) === 'сейчас' || ago(p.at, now) === 'вчера' ? '' : ' назад'}</time>
-      </div>
+      {t && (
+        <div className="dc-acts">
+          {act && act !== 'open' && !isDone && <button className="dc-cta" onClick={runAct}>{QUICK_LABEL[act]}</button>}
+          {!isDone && <button className="dc-btn" onClick={() => s.openTask(t.id)}><MessageCircle size={17} /> Ответить</button>}
+          {person && <button className={`dc-btn ic ${thanked ? 'on' : ''}`} disabled={thanked} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${name} спасибо`} onClick={() => s.tell(t.id, 'Спасибо!')}><Heart size={18} fill={thanked ? 'currentColor' : 'none'} /></button>}
+        </div>
+      )}
     </article>
   )
 }
