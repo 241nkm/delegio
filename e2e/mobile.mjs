@@ -126,5 +126,43 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await b.close()
 }
 
+// Голос: после фразы микрофон выключается сам, даже если браузер не завершает распознавание
+{
+  console.log('\nГолос')
+  const b = await chromium.launch()
+  const ctx = await b.newContext({ ...devices['Pixel 7'], locale: 'ru-RU' })
+  await ctx.addInitScript(() => {
+    window.__mic = { live: 0 }
+    // Распознавание, которое само никогда не заканчивается: так ведут себя некоторые телефоны
+    class Stuck {
+      start() { window.__mic.live++; window.__rec = this }
+      stop() { window.__mic.live = Math.max(0, window.__mic.live - 1); window.__mic.stopped = true }
+      abort() { window.__mic.live = Math.max(0, window.__mic.live - 1); window.__mic.aborted = true }
+    }
+    window.SpeechRecognition = Stuck
+    window.open = () => null
+  })
+  const p = await ctx.newPage()
+  await p.goto(URL)
+  await p.click('text=Сначала посмотреть на примере')
+  await p.click('.big-mic')
+  check(await p.locator('.listening').isVisible(), 'Большая кнопка включает микрофон')
+  await p.evaluate(() => { const r = window.__rec; const res = [Object.assign([{ transcript: 'позвонить в банк завтра' }], { isFinal: true })]; r.onresult({ results: res }) })
+  await p.waitForTimeout(300)
+  check(!(await p.locator('.listening').count()), 'После фразы «Слушаю» пропадает')
+  check(await p.evaluate(() => window.__mic.live === 0), 'После фразы микрофон выключен')
+  await p.click('.compose .send')
+  // Начал слушать и замолчал: через 8 секунд микрофон выключается сам
+  await p.click('.big-mic')
+  await p.waitForTimeout(8600)
+  check(!(await p.locator('.listening').count()) && await p.evaluate(() => window.__mic.live === 0), 'Тишина: микрофон выключается сам через 8 секунд')
+  // Закрыл лист во время записи
+  await p.click('.compose button[aria-label="Закрыть"]')
+  await p.click('.big-mic')
+  await p.click('.compose button[aria-label="Закрыть"]')
+  check(await p.evaluate(() => window.__mic.live === 0), 'Закрыл лист: микрофон выключен')
+  await b.close()
+}
+
 console.log(fails.length ? `\nНе прошло: ${fails.length}` : '\nВсё прошло')
 process.exit(fails.length ? 1 : 0)
