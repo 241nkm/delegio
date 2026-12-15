@@ -1,7 +1,7 @@
 // Строка ассистента: единственный вход. Текстом или голосом человек говорит цель, дело, расход,
 // срок или рассказывает о человеке. Ассистент показывает, как понял фразу, и сразу действует.
 
-import { ArrowUp, Mic, X } from 'lucide-react'
+import { Mic, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addDays } from '../ai/dates'
 import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
@@ -11,6 +11,8 @@ import { useStore, type State } from '../store'
 import { PLACE_NEAR } from '../core/place'
 import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
+import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
+import { askJson, useBrain } from '../ai/brain/engine'
 
 interface Recognition {
   lang: string
@@ -78,6 +80,11 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
   const [when, setWhen] = useState<number | null>(null)
   const [who, setWho] = useState<string | null>(null)
   const people = useStore((s) => s.people)
+  const tasks = useStore((s) => s.tasks)
+  const brainOn = useBrain((s) => s.status === 'ready')
+  // Срок своей датой (ползунок) и полный список людей открываются по кнопке, а не облаком сразу
+  const [picking, setPicking] = useState<'date' | 'who' | null>(null)
+  const [think, setThink] = useState<{ title: string; b: BrainSense | null } | null>(null)
   const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
@@ -101,7 +108,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     const r = parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
     if (r.kind !== 'task' || !pick) return r
     const out = { ...r }
-    if (!r.due && when !== null) { const d = addDays(new Date(), when); d.setHours(0, 0, 0, 0); out.due = d }
+    if (!r.due && when !== null && when >= 0) { const d = addDays(new Date(), when); d.setHours(0, 0, 0, 0); out.due = d }
     if (!r.assigneeId && who) out.assigneeId = who
     return out
   }
@@ -113,6 +120,33 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     return { r, ...describe(r, useStore.getState()) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, when, who])
+
+  // Суть дела: масштаб, срок под дело, кто подходит. Правила сразу, умный помощник уточняет через секунду
+  const title = bare?.kind === 'task' ? bare.title : bare?.kind === 'plan' ? bare.title : ''
+  const sctx = useMemo(() => ({ people, tasks, spaceId: bare?.kind === 'task' ? bare.spaceId : useStore.getState().ui.spaceId }), [people, tasks, bare])
+  const sense = useMemo(() => {
+    if (!title) return null
+    const base = senseOf(title, sctx)
+    return think?.title === title ? mergeSense(base, think.b, sctx, title) : base
+  }, [title, sctx, think])
+  useEffect(() => {
+    if (!title || listening || !brainOn) return
+    let live = true
+    const id = window.setTimeout(() => {
+      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 160, timeoutMs: 25000 }).then((b) => { if (live) setThink({ title, b }) })
+    }, 700)
+    return () => { live = false; window.clearTimeout(id) }
+  }, [title, listening, brainOn])
+  const thinking = brainOn && !!title && think?.title !== title
+  const project = sense?.scale === 'project' || bare?.kind === 'plan'
+  const split = () => {
+    const s = useStore.getState()
+    const raw = text.trim()
+    const hit = splitPlan(raw)
+    hush(true)
+    s.startFlow({ raw, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: heard?.r.kind === 'task' ? heard.r.spaceId : s.ui.spaceId })
+    setText(''); setWhen(null); setWho(null); setPicking(null)
+  }
 
   const grp = useMemo(() => groupHit(text, groups), [text, groups])
   const grpWhen = useMemo(() => {
@@ -131,7 +165,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     const gh = groupHit(raw, s.groups)
     if (gh) {
       s.sendToGroup(gh.group.id, gh.rest)
-      setText(''); setWhen(null); setWho(null)
+      setText(''); setWhen(null); setWho(null); setPicking(null)
       onClose()
       return
     }
@@ -151,6 +185,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     setText('')
     setWhen(null)
     setWho(null)
+    setPicking(null)
     onClose()
   }
 
@@ -257,34 +292,19 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
               placeholder="Что, кому и когда"
             />
           )}
-          {text.trim() && !listening ? (
-            <button className="mic live" onClick={() => submit()} aria-label="Отправить"><ArrowUp size={22} /></button>
-          ) : (
-            <button className={`mic ${listening ? 'live' : ''}`} onClick={mic} aria-label={listening ? 'Остановить запись' : 'Сказать голосом'}><Mic size={22} strokeWidth={1.9} /></button>
-          )}
+          {/* Одна кнопка микрофона: если текст уже есть, она надиктовывает заново. Записывает большая кнопка внизу */}
+          <button className={`mic ${listening ? 'live' : ''}`} onClick={mic} aria-label={listening ? 'Остановить запись' : text.trim() ? 'Надиктовать заново' : 'Сказать голосом'} title={text.trim() && !listening ? 'Надиктовать заново' : undefined}><Mic size={22} strokeWidth={1.9} /></button>
         </div>
         <div className="under">
           {grp && !listening ? (
             <span className="heard"><b>Всей группе «{grp.group.name}»</b> · {grpCount} {plural(grpCount, ['человек', 'человека', 'человек'])} · {grpWhen}</span>
           ) : heard && !listening ? (
-            <>
-              <span className="heard"><b>{heard.kind}</b>{heard.text ? ` · ${heard.text}` : ''}</span>
-              {bare?.kind === 'task' && !bare.due && !bare.recur && !bare.place && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
-                <button key={label} className={`pill ${when === n ? 'on' : ''}`} aria-pressed={when === n} onClick={() => setWhen(when === n ? null : (n as number))}>{label}</button>
-              ))}
-              {bare?.kind === 'task' && !bare.assigneeId && !bare.self && people.slice(0, 6).map((p) => (
-                <button key={p.id} className={`pill ${who === p.id ? 'on' : ''}`} aria-pressed={who === p.id} onClick={() => setWho(who === p.id ? null : p.id)}>→ {firstName(p.name)}</button>
-              ))}
-              {canSplit && heard.r.kind === 'task' && (
-                <button className="pill" onClick={() => {
-                  const s = useStore.getState()
-                  const raw = text.trim()
-                  const hit = splitPlan(raw)
-                  s.startFlow({ raw, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: heard.r.kind === 'task' ? heard.r.spaceId : s.ui.spaceId })
-                  setText('')
-                }}>Разложить на шаги</button>
-              )}
-            </>
+            <span className="heard">
+              <b>{project ? 'Проект' : heard.kind}</b>
+              {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text ? ` · ${heard.text}` : ''}
+              {!project && sense?.note && think?.title === title && <span className="sense-note">{sense.note}</span>}
+              {thinking && <span className="sense-think blink"> · думаю над делом…</span>}
+            </span>
           ) : !listening ? (
             examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
           ) : (
@@ -295,7 +315,52 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
           )}
         </div>
       </div>
-      {grp && !listening ? (
+      {heard && !listening && !grp && bare?.kind === 'task' && !project && (
+        <div className="sense">
+          {!bare.due && !bare.recur && !bare.place && sense && (
+            <div className="srow">
+              <span className="slbl">Срок</span>
+              {sense.when.map((w) => (
+                <button key={w.label} className={`pill ${when === w.days ? 'on' : ''}`} aria-pressed={when === w.days} onClick={() => { setWhen(when === w.days ? null : w.days); setPicking(null) }}>{w.label}</button>
+              ))}
+              <button className={`pill ${picking === 'date' || (when !== null && !sense.when.some((w) => w.days === when)) ? 'on' : ''}`} onClick={() => setPicking(picking === 'date' ? null : 'date')}>
+                {when !== null && when >= 0 && !sense.when.some((w) => w.days === when) ? fmtDate(addDays(new Date(), when).toISOString()) : 'Дата…'}
+              </button>
+            </div>
+          )}
+          {picking === 'date' && (
+            <div className="srow">
+              <input type="range" min={0} max={90} value={when ?? 3} onChange={(e) => setWhen(Number(e.target.value))} aria-label="Срок" style={{ flex: 1, accentColor: 'var(--accent)' }} />
+              <span className="slbl" style={{ minWidth: 92, textAlign: 'right' }}>{when === null ? 'выберите' : when === 0 ? 'сегодня' : fmtDate(addDays(new Date(), when).toISOString())}</span>
+            </div>
+          )}
+          {!bare.assigneeId && !bare.self && people.length > 0 && (
+            <div className="srow">
+              <span className="slbl">Кто</span>
+              {(sense?.fit ?? []).map((c) => (
+                <button key={c.person.id} className={`pill ${who === c.person.id ? 'on' : ''}`} aria-pressed={who === c.person.id} onClick={() => setWho(who === c.person.id ? null : c.person.id)} title={c.why}>→ {firstName(c.person.name)}</button>
+              ))}
+              {who && !(sense?.fit ?? []).some((c) => c.person.id === who) && <button className="pill on" onClick={() => setWho(null)}>→ {firstName(people.find((p) => p.id === who)?.name ?? '')}</button>}
+              <button className={`pill ${picking === 'who' ? 'on' : ''}`} onClick={() => setPicking(picking === 'who' ? null : 'who')}>{sense?.fit.length ? 'Другой…' : 'Поручить…'}</button>
+            </div>
+          )}
+          {picking === 'who' && (
+            <div className="srow wrap">
+              {people.map((p) => (
+                <button key={p.id} className={`pill ${who === p.id ? 'on' : ''}`} onClick={() => { setWho(who === p.id ? null : p.id); setPicking(null) }}>{firstName(p.name)}{p.role ? <small> · {p.role}</small> : null}</button>
+              ))}
+            </div>
+          )}
+          {canSplit && <button className="link split-link" onClick={split}>Разложить на шаги</button>}
+        </div>
+      )}
+      {heard && !listening && !grp && project && bare?.kind === 'task' ? (
+        <>
+          {(sense?.fit.length ?? 0) > 0 && <p className="tiny muted" style={{ padding: '0 6px', margin: 0 }}>Подойдут: {sense!.fit.map((c) => `${firstName(c.person.name)} (${c.why.split(' · ')[0].replace(/^навык /, '')})`).join(', ')}. Предложу им шаги на карте.</p>}
+          <button className="btn accent big send" onClick={split}>Разложить на этапы</button>
+          <button className="link muted" style={{ alignSelf: 'center' }} onClick={() => submit()}>Просто записать одним делом</button>
+        </>
+      ) : grp && !listening ? (
         <button className="btn accent big send" onClick={() => submit()}>Отправить группе «{grp.group.name}»</button>
       ) : heard && !listening && (
         <button className="btn accent big send" onClick={() => submit()}>{heard.r.kind === 'task' && heard.r.assigneeId ? `Поручить: ${firstName(people.find((p) => p.id === (heard.r.kind === 'task' ? heard.r.assigneeId : ''))?.name ?? '')}` : heard.r.kind === 'plan' ? 'Разложить на шаги' : 'Записать'}</button>
