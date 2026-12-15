@@ -41,9 +41,9 @@ describe('кольца-сторис', () => {
   })
 
   it('короткие подписи и творительный падеж', () => {
-    expect(shortTitle('Подготовить отчёт за ноябрь')).toBe('Отчёт')
-    expect(shortTitle('Купить хлеб')).toBe('Хлеб')
-    expect(shortTitle('Презентация').length).toBeLessThanOrEqual(10)
+    expect(shortTitle('Подготовить отчёт за ноябрь')).toBe('Подготовить отчёт')
+    expect(shortTitle('На машине поменять резину на зимнюю')).toBe('Поменять резину')
+    expect(shortTitle('Презентация')).toBe('Презентация')
     expect(withName('Дина')).toBe('Диной')
     expect(withName('Сын')).toBe('Сыном')
   })
