@@ -174,17 +174,32 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
+/** Модели, которые не приняли настройку «думать меньше»: больше её не шлём. */
+const noThinkCfg = new Set<string>()
+
 async function gemini(p: CloudPrefs, c: Call): Promise<string> {
-  const data = (await post(`${GEMINI}/models/${encodeURIComponent(p.model)}:generateContent`, { 'x-goog-api-key': p.key }, {
+  // Быстрые ответы (понять дело, подобрать фильмы) — с коротким размышлением, иначе ждать 20+ секунд
+  const think = c.fast && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}
+  const body = (cfg: object) => ({
     systemInstruction: { parts: [{ text: c.system }] },
     contents: [{ role: 'user', parts: [{ text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
-    generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}) },
-  }, c.timeoutMs)) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }
+    generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
+  })
+  const url = `${GEMINI}/models/${encodeURIComponent(p.model)}:generateContent`
+  let raw: unknown
+  try {
+    raw = await post(url, { 'x-goog-api-key': p.key }, body(think), c.timeoutMs)
+  } catch (e) {
+    if (!('thinkingConfig' in think) || !(e instanceof CloudError) || e.kind !== 'bad') throw e
+    noThinkCfg.add(p.model)
+    raw = await post(url, { 'x-goog-api-key': p.key }, body({}), c.timeoutMs)
+  }
+  const data = raw as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }
   const text = (data.candidates?.[0]?.content?.parts ?? []).filter((x) => !x.thought).map((x) => x.text ?? '').join('')
   if (!text.trim() && !c.ping) throw new CloudError('empty', 'bad', 'Пустой ответ модели')
   return text

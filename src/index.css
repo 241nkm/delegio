@@ -1051,3 +1051,15 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .addp { display: flex; gap: 10px; align-items: stretch; width: 100%; }
 .addp .ik-open { flex: 1 1 auto; justify-content: center; }
 .addp-mic { flex: 0 0 auto; width: 56px; border: 0; border-radius: 16px; background: var(--grad-you); color: #FFF; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 8px 20px -8px rgba(155, 60, 255, .6); }
+.sense .slbl.ask { min-width: 0; color: var(--ink2); font-weight: 600; }
+
+/* Помощь прямо в «Понял так»: фильмы, книги, идеи от умного помощника */
+.sense .shelp { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sense .shelp b { font-size: 14px; }
+.sense .shelp ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.35; }
+.heard .sense-think { display: block; margin-top: 4px; color: var(--text2); font-size: 13px; }
+.dots { display: inline-flex; gap: 3px; margin-right: 4px; vertical-align: middle; }
+.dots b { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: dot 1s infinite ease-in-out; }
+.dots b:nth-child(2) { animation-delay: .15s; } .dots b:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .dots b { animation: none; opacity: .6; } }

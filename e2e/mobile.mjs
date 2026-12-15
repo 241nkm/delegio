@@ -241,7 +241,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await p.click('.compose .rec-done')
   check(!(await p.locator('.listening').count()) && await live() === 0, '«Готово» заканчивает запись и выключает микрофон')
   // Дописать голосом
-  await p.click('.compose .pill:has-text("Дописать голосом")')
+  await p.click('.compose .pill:has-text("Уточнить голосом")')
   await p.evaluate(() => window.__say('и взять паспорт'))
   await p.click('.compose .rec-done')
   check(/15:00 и взять паспорт/i.test(await p.inputValue('#cmd')), `«Дописать голосом» добавляет к сказанному: «${await p.inputValue('#cmd')}»`)
