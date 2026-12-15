@@ -73,7 +73,7 @@ export default function App() {
   const data = useStore()
   const a = useStore.getState
   const [menu, setMenu] = useState(false)
-  const [compose, setCompose] = useState<null | 'voice' | 'text'>(null)
+  const [compose, setCompose] = useState<null | 'voice' | 'hold' | 'text'>(null)
   const closeCompose = useCallback(() => setCompose(null), [])
   // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним
   useEffect(() => { if (ui.prefill !== null) setCompose('text') }, [ui.prefill])
@@ -155,7 +155,7 @@ export default function App() {
           <button className={`nv ${ui.tab === 'people' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'people' && !layer ? 'page' : undefined} onClick={() => { a().setTab('people') }} aria-label="Люди">
             <Users size={25} strokeWidth={2.1} />
           </button>
-          <button className="big-mic" onClick={() => setCompose('voice')} aria-label="Новое дело: сказать голосом или написать"><Mic size={26} strokeWidth={2.2} /></button>
+          <button className="big-mic" style={{ touchAction: 'none' }} onPointerDown={(e) => { if (e.button === 0) setCompose((c) => c ?? 'hold') }} onClick={() => setCompose((c) => c ?? 'voice')} aria-label="Новое дело: сказать голосом или написать"><Mic size={26} strokeWidth={2.2} /></button>
           <button className={`nv ${ui.more === 'outbox' ? 'on' : ''}`} onClick={() => a().openMore('outbox')} aria-label={`Сообщения${outbox ? `: готово к отправке ${outbox}` : ''}`}>
             <Send size={24} strokeWidth={2.1} />
             {outbox > 0 && <b />}
@@ -181,7 +181,7 @@ export default function App() {
           </div>
         </nav>
       )}
-      {compose && !ui.flow && <Bar voice={compose === 'voice'} onClose={closeCompose} />}
+      {compose && !ui.flow && <Bar voice={compose === 'voice' || compose === 'hold'} held={compose === 'hold'} onClose={closeCompose} />}
       {task ? <TaskSheet key={task.id} task={task} /> : person ? <PersonSheet key={person.id} person={person} /> : memo ? <MemoSheet key={memo.id} memo={memo} /> : null}
       {ui.toast && (
         <div className="toast" role="status">

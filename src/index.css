@@ -956,6 +956,11 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .days-pick { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--card, #fff); border: 1px solid var(--line, #e6e6ea); }
 .days-pick label { font-weight: 600; }
 .days-pick input[type=range] { accent-color: var(--accent); height: 28px; }
+.compose .rec-done { min-height: 40px; padding: 8px 22px; }
+/* Строка ввода в листе нового дела: общий .line (линия дел) не должен её ломать */
+.bar .line { flex-direction: row; position: static; }
+.compose .bar { min-width: 0; }
+.compose .bar .under .heard { white-space: normal; flex: 1 1 100%; min-width: 0; }
 /* Фото людей и дел вместо инициалов */
 .sphoto, .fp-av > img, .post-av img, .sact-av img, .fav img, .tl-av img, .face img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
 .fp-av, .post-av > span, .sact-av, .fav, .tl-av { overflow: visible; }
