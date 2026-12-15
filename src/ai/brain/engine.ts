@@ -235,6 +235,13 @@ export async function disable(remove = false) {
   }
 }
 
+/** Стереть файлы модели, которая больше не нужна (после перехода на другую). */
+export async function removeModel(key: ModelKey) {
+  const w = await lib()
+  const m = modelByKey(key)
+  await Promise.all([m.f16, m.f32].map((id) => w.deleteModelAllInfoInCache(id).catch(() => {})))
+}
+
 /** При запуске приложения: если модель была включена, поднять её из кэша, не мешая первому экрану. */
 export function boot() {
   if (!useBrain.getState().prefs.on) return
