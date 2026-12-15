@@ -3,11 +3,13 @@
 // не справилась, дело остаётся таким, каким его сделали правила.
 // Подписка на хранилище, а не правка каждого места, где создаются дела: так ни одно новое дело не пропадёт.
 
+import { create } from 'zustand'
 import { useStore } from '../../store'
 import type { Prepared, Task } from '../../types'
-import { fmtDue } from '../../lib/format'
+import { fmtDue, uid } from '../../lib/format'
 import { sphereOf } from '../parser'
-import { askJson, brainReady, useBrain } from './engine'
+import { askJson, askText, brainReady, useBrain } from './engine'
+import { execPrompt, liveBase, offerFor, preparedOf, readExec } from './executor'
 import { readTaskAnswer, SPACE_TYPE, TASK_SCHEMA, taskPrompt, type TaskBrainResult } from './task'
 
 /** Дела, которые уже были, когда приложение открылось, или уже прошли через модель. */
@@ -106,6 +108,49 @@ export function watchTasks() {
     const fresh = st.tasks.filter((t) => worth(t, now))
     // Если одной фразой создано много дел (повторы, «3 раза в день»), дополняем только первое.
     for (const t of fresh) seen.add(t.id)
-    if (fresh.length) void helpWith(fresh[0].id, { quiet: true })
+    const first = fresh[0]
+    if (!first) return
+    const o = offerFor(first.title)
+    if (o) {
+      // Работу, которую ассистент может сделать сам, он предлагает, а не делает молча: это дольше и не всегда нужно.
+      setTimeout(() => useStore.getState().say(`Могу сделать сам ${o.what}, примерно ${o.share}% работы`, { label: 'Сделай', run: () => { useStore.getState().openTask(first.id); void doBase(first.id) } }), 1800)
+    } else void helpWith(first.id, { quiet: true })
   })
+}
+
+// ───── Ассистент делает основу сам ─────
+
+/**
+ * Ассистент делает основу дела: текст, план, конспект. onDelta показывает текст по мере написания.
+ * Возвращает, получилось ли. Дело остаётся за человеком: основа лежит в нём, а «что осталось» становится пунктами.
+ */
+/** Над каким делом ассистент сейчас работает и что уже написал: карточка показывает это вживую. */
+export const useWork = create<{ taskId: string | null; text: string }>(() => ({ taskId: null, text: '' }))
+
+export async function doBase(taskId: string): Promise<boolean> {
+  if (useWork.getState().taskId) return false
+  seen.add(taskId)
+  const s = useStore.getState()
+  const t = s.tasks.find((x) => x.id === taskId)
+  const o = t && offerFor(t.title)
+  if (!t || !o || !brainReady()) return false
+  const { system, user } = execPrompt(t, o)
+  useWork.setState({ taskId, text: '' })
+  const raw = await askText(system, user, { maxTokens: 1100, onDelta: (x) => useWork.setState({ text: liveBase(x) }) }).finally(() => useWork.setState({ taskId: null, text: '' }))
+  const r = raw ? readExec(raw, o.share) : null
+  const now = useStore.getState()
+  const fresh = now.tasks.find((x) => x.id === taskId)
+  if (!fresh) return false
+  if (!r) {
+    now.say('Не получилось сделать основу. Попробуйте ещё раз или опишите задачу подробнее')
+    return false
+  }
+  const had = new Set((fresh.checklist ?? []).map((c) => c.text.toLowerCase()))
+  const add = r.left.filter((x) => !had.has(x.toLowerCase())).map((text) => ({ id: uid(), text, done: false }))
+  now.updateTask(taskId, {
+    prepared: preparedOf(o, r),
+    checklist: add.length ? [...(fresh.checklist ?? []), ...add] : fresh.checklist,
+  }, `Ассистент сделал основу, примерно ${r.share}%`)
+  now.say(`Сделал основу, примерно ${r.share}%: «${fresh.title}»`, { label: 'Открыть', run: () => useStore.getState().openTask(taskId) })
+  return true
 }

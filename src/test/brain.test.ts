@@ -74,3 +74,31 @@ describe('мозг: что модель может поменять в деле'
     expect(p.priority).toBeUndefined()
   })
 })
+
+import { offerFor, readExec, liveBase, preparedOf } from '../ai/brain/executor'
+
+describe('ассистент как исполнитель', () => {
+  it('берётся за умственную работу и не берётся за физическую', () => {
+    expect(offerFor('Сделать анализ рынка кофеен')?.share).toBe(35)
+    expect(offerFor('Прочитать книгу «Атомные привычки»')?.fresh).toBe(true)
+    expect(offerFor('Написать письмо поставщику')?.what).toBe('черновик текста')
+    expect(offerFor('Купить хлеб')).toBeNull()
+    expect(offerFor('Позвонить маме')).toBeNull()
+  })
+  const raw = 'ОСНОВА:\nЦель: понять спрос на кофейни в районе.\n1. Конкуренты\n2. Цены\nОСТАЛОСЬ ВАМ:\n- Посетить 3 кофейни\n- Уточнить аренду\nНАЙТИ:\n- аренда помещений центр\nГОТОВО: 37'
+  it('разбирает ответ по разделам', () => {
+    const r = readExec(raw, 35)!
+    expect(r.base).toContain('Конкуренты')
+    expect(r.base).not.toContain('ОСТАЛОСЬ')
+    expect(r.left).toEqual(['Посетить 3 кофейни', 'Уточнить аренду'])
+    expect(r.search).toEqual(['аренда помещений центр'])
+    expect(r.share).toBe(35)
+    const p = preparedOf(offerFor('Анализ рынка')!, r)
+    expect(p.title).toBe('основа примерно на 35%')
+    expect(p.links?.[0].url).toContain('google.com/search')
+  })
+  it('без разметки весь текст — основа; живой показ только основы', () => {
+    expect(readExec('Вот черновик письма поставщику: добрый день, просим перенести поставку.', 70)?.share).toBe(70)
+    expect(liveBase('ОСНОВА:\nПервая строка\nОСТАЛОСЬ ВАМ:\n- x')).toBe('Первая строка')
+  })
+})

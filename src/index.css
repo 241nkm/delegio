@@ -573,3 +573,8 @@ body { background: #F6F6F8; }
 /* Полоса загрузки модели умного помощника */
 .pbar { height: 8px; border-radius: 6px; background: var(--soft); overflow: hidden; }
 .pbar span { display: block; height: 100%; background: var(--accent); border-radius: 6px; transition: width .3s; }
+
+/* Ассистент предлагает сделать работу сам */
+.offer { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); color: #2A2190; }
+.ai-live pre { white-space: pre-wrap; max-height: 320px; overflow: auto; }
+.apick-c.ai { background: var(--accent); }
