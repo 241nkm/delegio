@@ -90,6 +90,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const waiting = person ? messages.find((m) => m.taskId === t.id && isPending(m, now)) : undefined
   const fix = !done && !d && ring.flag !== 'none'
   const stage = stageOf(t, { people, messages }, now)
+  const thread = messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled').sort((x, y) => x.at.localeCompare(y.at)).slice(-30)
   const said = (text: string) => person && a().incoming(person.id, text, t.id)
   const setDue = (date: string, time: string) => a().updateTask(t.id, fromDateTimeInput(date, time))
 
@@ -239,6 +240,27 @@ export function TaskSheet({ task: t }: { task: Task }) {
               <button className="btn line" type="submit" disabled={!item.trim()}>Добавить</button>
             </form>
           )}
+        </div>
+      )}
+
+      {person && thread.length > 0 && (
+        <div className="field">
+          <span className="label">Переписка по делу</span>
+          <div className="thread" aria-live="polite">
+            {thread.map((m) => {
+              const out = m.from === 'assistant'
+              const draft = out && !m.handed && m.via !== 'bot'
+              const where = out
+                ? m.via === 'bot' ? 'Telegram, ушло само' : m.handed ? `${channelName(person.channel)}, отправили вы` : 'Черновик: ещё не отправлено'
+                : m.via === 'bot' ? `${firstName(person.name)} · Telegram` : `${firstName(person.name)} · записано вами`
+              return (
+                <div key={m.id} className={`tmsg ${out ? 'out' : 'in'} ${draft ? 'draft' : ''}`}>
+                  <div className="b">{m.text}</div>
+                  <div className="src">{where} · {fmtDue(m.at, true, now)}</div>
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
 

@@ -373,6 +373,14 @@ const purchase: Archetype = {
 
 // ───── Общий каркас для любой большой цели ─────
 
+/** Части цели, перечисленные через запятую или «и»: «сделать сайт, логотип и визитки» → три части. */
+export function partsOf(title: string): string[] {
+  const body = title.replace(/^\S+\s+/, '').replace(/\s+(к|до|за)\s+\S+(\s+\S+)?$/i, '')
+  if (!/,|\sи\s/.test(body)) return []
+  const parts = body.split(/\s*,\s*|\s+и\s+/).map((x) => x.trim()).filter((x) => x.length > 1)
+  return parts.length >= 2 && parts.length <= 8 ? parts : []
+}
+
 export const generic: Archetype = {
   id: 'generic',
   label: 'Цель',
@@ -384,7 +392,7 @@ export const generic: Archetype = {
       q('block', 'Что самое неясное?', [['start', 'С чего начать'], ['people', 'Не хватает людей'], ['money', 'Не хватает денег'], ['time', 'Не хватает времени'], ['none', 'Всё понятно']]),
     ]
   },
-  build(_title, a): Blueprint {
+  build(title, a): Blueprint {
     const size = one(a, 'size') || 'm'
     const k = size === 'w' ? 0.25 : size === 'm' ? 1 : size === 'q' ? 3 : 7
     const d = (n: number) => Math.max(1, Math.round(n * k))
@@ -398,10 +406,20 @@ export const generic: Archetype = {
     if (has(a, 'block', 'time')) s.push(st('cut', 0, 'Вычеркнуть или отложить то, что не влияет на результат', d(1), 'me', { after: ['works'] }))
     const prep = ['works', ...(s.some((x) => x.key === 'people') ? ['people'] : []), ...(s.some((x) => x.key === 'money') ? ['money'] : [])]
     s.push(st('first', 1, 'Сделать первый шаг, после которого назад уже не хочется', d(4), 'me', { after: prep }))
-    s.push(st('main1', 1, 'Первая половина работ', d(10), team ? 'manager' : 'me', { after: ['first'] }))
-    s.push(st('mid', 1, 'Проверка на середине: идём ли к результату', 1, 'me', { after: ['main1'], crit: 'Решение: продолжаем как есть или меняем план' }))
-    s.push(st('main2', 1, 'Вторая половина работ', d(10), team ? 'manager' : 'me', { after: ['mid'] }))
-    s.push(st('check', 2, 'Сверить результат с тем, что записали в начале', d(2), 'me', { after: ['main2'] }))
+    // Если во фразе перечислены части («сайт, логотип и визитки»), каждая становится своим шагом
+    const parts = partsOf(title)
+    let lastWork = 'main2'
+    if (parts.length >= 2) {
+      const verb = title.match(/^\S+/)?.[0] ?? ''
+      parts.forEach((p, i) => s.push(st('part' + i, 1, `${verb} ${p}`.trim().replace(/^./, (c) => c.toUpperCase()), d(7), team ? 'manager' : 'me', { after: ['first'] })))
+      s.push(st('mid', 1, 'Проверка: всё ли из перечисленного готово и сходится', 1, 'me', { after: parts.map((_, i) => 'part' + i), crit: 'Решение: доделываем или меняем план' }))
+      lastWork = 'mid'
+    } else {
+      s.push(st('main1', 1, 'Первая половина работ', d(10), team ? 'manager' : 'me', { after: ['first'] }))
+      s.push(st('mid', 1, 'Проверка на середине: идём ли к результату', 1, 'me', { after: ['main1'], crit: 'Решение: продолжаем как есть или меняем план' }))
+      s.push(st('main2', 1, 'Вторая половина работ', d(10), team ? 'manager' : 'me', { after: ['mid'] }))
+    }
+    s.push(st('check', 2, 'Сверить результат с тем, что записали в начале', d(2), 'me', { after: [lastWork] }))
     s.push(st('close', 2, 'Закрыть хвосты и записать, что учесть в следующий раз', d(2), 'me', { after: ['check'] }))
     return {
       phases: ['Ясность', 'Работа', 'Результат'], steps: s,

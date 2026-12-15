@@ -5,8 +5,9 @@ import { routeOf } from '../life'
 import { assemble, type Answers, type Archetype, type Plan, type PlanContext, type PlanQuestion } from '../planner'
 import { BUSINESS } from './business'
 import { generic, HOME, NOT_TRAVEL } from './home'
+import { MORE } from './more'
 
-export const ARCHETYPES: Archetype[] = [...HOME, ...BUSINESS, generic]
+export const ARCHETYPES: Archetype[] = [...MORE, ...HOME, ...BUSINESS, generic]
 
 export const archetypeById = (id: string): Archetype => ARCHETYPES.find((a) => a.id === id) ?? generic
 
