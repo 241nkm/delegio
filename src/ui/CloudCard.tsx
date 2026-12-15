@@ -15,7 +15,7 @@ export function CloudCard() {
   const [more, setMore] = useState(false)
   const info = PROVIDERS.find((x) => x.id === provider)!
   const p = c.prefs
-  const go = () => void connectCloud({ provider, key, model: model || undefined, base }).then((ok) => { if (ok) setKey('') })
+  const go = () => void connectCloud({ provider, key: key.replace(/\s+/g, '').replace(/^["'«]|["'»]$/g, ''), model: model || undefined, base }).then((ok) => { if (ok) setKey('') })
 
   return (
     <div className="card pad stack" style={{ gap: 12 }} aria-label="Облачный ИИ">
@@ -62,7 +62,7 @@ export function CloudCard() {
             <label htmlFor="c-key">Ключ</label>
             <input id="c-key" className="inp" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Вставьте ключ" autoComplete="off" spellCheck={false} />
           </div>
-          {c.error && <div className="note warn">{c.error}</div>}
+          {c.error && <div className="note warn">{c.error}{c.detail && <span className="tiny" style={{ display: 'block', marginTop: 6, opacity: 0.8, wordBreak: 'break-word' }}>Ответ сервиса: {c.detail}</span>}</div>}
           <div className="row" style={{ alignItems: 'center' }}>
             <button className="btn accent" onClick={go} disabled={!key.trim() || c.checking || (provider === 'custom' && !model.trim())} aria-busy={c.checking}>{c.checking ? 'Проверяю ключ…' : 'Подключить'}</button>
             {provider !== 'custom' && <button className="link muted" onClick={() => setMore((v) => !v)}>{more ? 'Скрыть' : 'Своя модель'}</button>}

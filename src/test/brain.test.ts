@@ -225,13 +225,13 @@ describe('Суть дела до записи', () => {
   })
 })
 
-import { connectCloud, disconnectCloud, geminiCandidates, useCloud } from '../ai/brain/cloud'
+import { classify, connectCloud, disconnectCloud, geminiCandidates, useCloud } from '../ai/brain/cloud'
 import { askJson } from '../ai/brain/engine'
 
 describe('Облачный ИИ на своём ключе', () => {
   it('из списка моделей Gemini берёт новые flash, без live, image и embedding', () => {
-    expect(geminiCandidates(['models/gemini-2.5-flash', 'models/gemini-3.8-flash', 'models/gemini-3.5-flash-lite', 'models/gemini-4-live', 'models/gemini-embedding-2', 'models/gemini-3.8-flash-image']))
-      .toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'])
+    expect(geminiCandidates(['models/gemini-2.5-flash', 'models/gemini-3.8-flash', 'models/gemini-3.5-flash-lite', 'models/gemini-4-live', 'models/gemini-embedding-2', 'models/gemini-3.8-flash-image', 'models/gemini-3.9-flash-preview-11-2026', 'models/gemma-4-31b-it']))
+      .toEqual(['gemini-3.8-flash', 'gemini-3.9-flash-preview-11-2026', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemma-4-31b-it'])
   })
   it('подключает ключ, подбирает модель и отвечает JSON с рамкой ассистента', async () => {
     const store: Record<string, string> = {}
@@ -253,9 +253,31 @@ describe('Облачный ИИ на своём ключе', () => {
     expect(store['delegio:cloud']).toBeUndefined()
     vi.unstubAllGlobals()
   })
+  it('ошибки Google разбираются по причине', () => {
+    const g = (code: number, message: string, status = '', reason = '') => JSON.stringify({ error: { code, message, status, details: reason ? [{ reason }] : [] } })
+    expect(classify(400, g(400, 'API key not valid. Please pass a valid API key.', 'INVALID_ARGUMENT', 'API_KEY_INVALID')).kind).toBe('auth')
+    expect(classify(400, g(400, 'User location is not supported for the API use.', 'FAILED_PRECONDITION')).kind).toBe('region')
+    expect(classify(403, g(403, 'Generative Language API has not been used in project 1 before or it is disabled.', 'PERMISSION_DENIED', 'SERVICE_DISABLED')).kind).toBe('disabled')
+    expect(classify(429, g(429, 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0', 'RESOURCE_EXHAUSTED')).kind).toBe('nofree')
+    expect(classify(429, g(429, 'Resource has been exhausted', 'RESOURCE_EXHAUSTED')).kind).toBe('limit')
+    expect(classify(404, g(404, 'models/gemini-x is not found for API version v1beta', 'NOT_FOUND')).kind).toBe('model')
+  })
+  it('новая модель с нулевым лимитом пропускается, берётся следующая', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/models?')) return new Response(JSON.stringify({ models: [{ name: 'models/gemini-9-flash' }, { name: 'models/gemini-2.5-flash' }] }))
+      if (url.includes('gemini-9-flash')) return new Response(JSON.stringify({ error: { code: 429, message: 'Quota exceeded, limit: 0', status: 'RESOURCE_EXHAUSTED' } }), { status: 429 })
+      // Думающая модель потратила всё на размышления: текст пустой, но ключ рабочий
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hmm', thought: true }] } }] }))
+    }))
+    expect(await connectCloud({ provider: 'gemini', key: 'AIzaOK' })).toBe(true)
+    expect(useCloud.getState().prefs?.model).toBe('gemini-2.5-flash')
+    disconnectCloud()
+    vi.unstubAllGlobals()
+  })
   it('неверный ключ — понятная ошибка, ничего не сохраняется', async () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 400 })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }), { status: 400 })))
     expect(await connectCloud({ provider: 'gemini', key: 'bad' })).toBe(false)
     expect(useCloud.getState().error).toMatch(/Ключ не подошёл/)
     vi.unstubAllGlobals()
