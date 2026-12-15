@@ -2,7 +2,7 @@
 // Если по делу нужно решение владельца (приёмка, перенос, вопрос, черновик сообщения), оно стоит первым.
 
 import { useEffect, useRef, useState } from 'react'
-import { detectPlan, planTitle } from '../ai/plans'
+import { detectPlan, splitPlan } from '../ai/plans'
 import { candidates, roleOfText } from '../ai/roles'
 import { isPending } from '../core/channels'
 import { isOverdue } from '../core/metrics'
@@ -330,7 +330,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
         <span className="row">
           {!ai && !(person && d?.kind === 'accept') && <button className={`btn ${person && !done ? 'line' : 'dark'}`} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
           {full && !plan && !t.goalId && !done && !ai && (
-            <button className="btn line" onClick={() => a().startFlow({ raw: t.title, title: planTitle(t.title) || t.title, archetype: 'generic', fit: 'generic', spaceId: t.spaceId, fromTaskId: t.id })}>Разложить на шаги</button>
+            <button className="btn line" onClick={() => { const hit = splitPlan(t.title); a().startFlow({ raw: t.title, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: t.spaceId, fromTaskId: t.id }) }}>Разложить на шаги</button>
           )}
         </span>
         {confirm ? (

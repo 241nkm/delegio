@@ -4,10 +4,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
-import { one, planStats, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
+import { fmtAnswer, one, planStats, qDeadline, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
 import { aiArchetype, aiPlan, aiQuestions } from '../ai/brain/goal'
 import { roleLabel } from '../ai/roles'
+import { parseDate, addDays } from '../ai/dates'
+import { noteRun } from '../ai/style'
 import { firstName, fmtDate, fmtDue, fmtRange, plural } from '../lib/format'
 import { useStore, type FlowSeed } from '../store'
 import { OwnerLabel, type OwnerOption } from './kit'
@@ -26,11 +28,12 @@ const INTRO: Record<string, string> = {
   trip: 'Соберу поездку: подготовлю поиск билетов и дела до выезда.',
   cooking: 'Помогу приготовить: дам список продуктов и разложу всё по времени.',
   generic: 'Готового плана для такой цели в моей базе пока нет. Соберу общий каркас по вашим ответам. Чтобы я разложил её по существу, включите умного помощника в Настройках.',
-  ai: 'Сначала расспрошу о цели, потом разложу её на этапы и шаги. Думаю прямо на вашем устройстве.',
+  ai: 'Сначала уточню то, без чего план будет неточным, потом разложу по шагам. Думаю прямо на вашем устройстве.',
+  buy: 'Разложу покупку на шаги. Пара вопросов, чтобы шаги были про вашу покупку, а не общие.',
 }
 /** Цели, которые с умным помощником раскладывает модель: свои вопросы под цель и план по ответам.
  * Для остальных видов (производство, поездка, готовка…) встроенные планы подробнее, их оставляем. */
-const AI_FIRST = new Set(['generic', 'product'])
+const AI_FIRST = new Set(['generic', 'product', 'buy'])
 const BUILD = ['Раскладываю цель на этапы…', 'Ищу, что могу сделать сам…', 'Подбираю, кому поручить…', 'Ставлю сроки по календарю…']
 
 function applyOver(plan: Plan, over: Record<string, Over>): Plan {
@@ -47,8 +50,24 @@ function applyOver(plan: Plan, over: Record<string, Over>): Plan {
 }
 
 function answerLabel(q: PlanQuestion, values: string[]): string {
-  if (!values.length) return 'пропущено'
-  return values.map((v) => q.options.find((o) => o.id === v)?.label ?? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v + 'T12:00:00') : v)).join(', ')
+  return values.length ? fmtAnswer(q, values) : 'пропущено'
+}
+
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** Срок ползунком: от завтра до полугода, под ним дата словами. */
+function DaysPick({ now, onPick }: { now: Date; onPick: (v: string) => void }) {
+  const [n, setN] = useState(14)
+  const d = addDays(now, n)
+  return (
+    <div className="days-pick">
+      <label htmlFor="days">До {fmtDate(d.toISOString(), now)} · {n} {plural(n, ['день', 'дня', 'дней'])}</label>
+      <div className="row" style={{ gap: 10 }}>
+        <input id="days" type="range" min={1} max={180} step={1} value={n} onChange={(e) => setN(Number(e.target.value))} style={{ flex: 1 }} aria-label="Срок в днях" />
+        <button className="btn dark" onClick={() => onPick(iso(d))}>Ок</button>
+      </div>
+    </div>
+  )
 }
 
 export function Flow({ seed }: { seed: FlowSeed }) {
@@ -65,6 +84,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
   const bpRef = useRef<Blueprint | null>(null)
   const skipped = useRef(false)
+  // Как человек отвечает: по этому ассистент подстраивает число вопросов в следующий раз
+  const habit = useRef({ taps: 0, free: [] as string[], skipped: false, noted: false })
   const [stage, setStage] = useState<'think' | 'ask' | 'build' | 'map'>(() => (aiMode ? 'think' : 'ask'))
   const [over, setOver] = useState<Record<string, Over>>({})
   const [shown, setShown] = useState(0)
@@ -97,8 +118,10 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     void aiQuestions(seed.title).then((qs) => {
       if (!live || skipped.current) return
       if (qs) {
-        DYNAMIC.set('ai', aiArchetype(qs, () => bpRef.current, archetypeById(seed.archetype)))
-        setAiQs(qs)
+        // Срок спрашиваем всегда сами (кнопки и ползунок), если его нет в словах
+        const all = parseDate(seed.title, new Date()).date ? qs : [...qs, qDeadline()]
+        DYNAMIC.set('ai', aiArchetype(all, () => bpRef.current, archetypeById(seed.archetype)))
+        setAiQs(all)
       }
       setStage('ask')
     })
@@ -108,11 +131,17 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   useEffect(() => {
     if (stage !== 'build' || !aiQs || aiState !== 'idle') return
     setAiState('busy')
-    void aiPlan(seed.title, aiQs, answers).then((bp) => {
+    void aiPlan(seed.title, aiQs, answers, now).then((bp) => {
       bpRef.current = bp
       setAiState('done')
     })
-  }, [stage, aiQs, aiState, seed.title, answers])
+  }, [stage, aiQs, aiState, seed.title, answers, now])
+  // Вопросы пройдены: запоминаем, как человек отвечал
+  useEffect(() => {
+    if (stage !== 'build' || habit.current.noted) return
+    habit.current.noted = true
+    if (habit.current.taps || habit.current.free.length || habit.current.skipped) noteRun(habit.current)
+  }, [stage])
 
   // Вопросов нет — сразу собираем карту
   useEffect(() => { if (stage === 'ask' && !questions.length) setStage('build') }, [stage, questions.length])
@@ -134,6 +163,11 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   useEffect(() => { window.scrollTo({ top: 0 }) }, [stage])
 
   const give = (qid: string, values: string[]) => {
+    const qq = questions.find((x) => x.id === qid)
+    for (const v of values) {
+      if (qq?.options.some((o) => o.id === v) || /^\d{4}-\d{2}-\d{2}$/.test(v)) habit.current.taps += 1
+      else habit.current.free.push(v)
+    }
     const next = { ...answers, [qid]: values }
     setAnswers(next)
     setFree('')
@@ -284,7 +318,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                 {showWhy && <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text2)' }}>{plan.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>}
               </div>
             )}
-            <p className="tiny muted">План собран на вашем устройстве по базе типовых планов. С подключением ИИ я уточню его под вашу ситуацию и сам соберу данные из сети.</p>
+            <p className="tiny muted">{aiQs && bpRef.current ? 'План разложил ИИ на вашем устройстве по вашим ответам.' : brainReady() ? 'План собран на вашем устройстве по базе типовых планов.' : 'План собран по базе типовых планов. Включите умного помощника в Настройках, и я буду раскладывать по смыслу и задавать вопросы под каждое дело.'}</p>
             <div className="launch">
               <span>
                 {stats.ai > 0 ? `Начну сразу: ${stats.ai}. ` : `План из ${stats.total} ${plural(stats.total, ['дела', 'дел', 'дел'])} готов. `}
@@ -330,7 +364,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
               </button>
             ))}
           </div>
-          {q.free && (
+          {q.free === 'days' && <DaysPick now={now} onPick={(v) => give(q.id, [v])} />}
+          {q.free && q.free !== 'days' && (
             <form className="free" onSubmit={(e) => { e.preventDefault(); if (free.trim()) give(q.id, [free.trim()]) }}>
               <label htmlFor="free">{q.freeLabel ?? 'Свой ответ'}</label>
               <input id="free" className="inp" style={{ width: 'auto', flex: '0 1 220px' }} type={q.free === 'date' ? 'date' : 'text'} value={free} onChange={(e) => setFree(e.target.value)} />
@@ -339,13 +374,13 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           )}
           <div className="row" style={{ gap: 16 }}>
             {q.multi && <button className="btn dark" onClick={() => give(q.id, multi)}>{multi.length ? 'Дальше' : 'Ничего из этого'}</button>}
-            <button className="link muted" onClick={() => setStage('build')}>Хватит вопросов, сделай как считаешь лучше</button>
+            <button className="link muted" onClick={() => { habit.current.skipped = true; setStage('build') }}>Хватит вопросов, сделай как считаешь лучше</button>
           </div>
         </div>
       )}
       {stage === 'think' && (
         <div className="in stack" style={{ gap: 10 }}>
-          <div className="blink" style={{ fontSize: 18, color: 'var(--text2)' }}>Думаю, что важно спросить именно об этой цели…</div>
+          <div className="blink" style={{ fontSize: 18, color: 'var(--text2)' }}>Думаю, что важно уточнить именно по этому делу…</div>
           <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => { skipped.current = true; setStage('ask') }}>Не ждать, задать общие вопросы</button>
         </div>
       )}

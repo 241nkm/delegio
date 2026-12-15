@@ -3,10 +3,11 @@
 // раскладывает цель на этапы и шаги. Сроки, исполнителей и проверку берёт на себя planner.ts,
 // поэтому модель отдаёт тот же Blueprint, что и встроенные планы.
 
-import { st, type Answers, type Archetype, type Blueprint, type PlanQuestion, type StepDef } from '../planner'
+import { deadlineOf, fmtAnswer, st, type Answers, type Archetype, type Blueprint, type PlanQuestion, type StepDef } from '../planner'
 import { roleOfText } from '../roles'
 import { askJson } from './engine'
 import { offerFor } from './executor'
+import { STYLE, styleOf, type Style } from '../style'
 
 const CYR = /[а-яё]/i
 const clean = (s: unknown, n: number) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').replace(/^[-•*\d.)\s]+/, '').trim().slice(0, n) : '')
@@ -20,7 +21,7 @@ const Q_SCHEMA = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { text: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, multi: { type: 'boolean' } },
+        properties: { text: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, multi: { type: 'boolean' }, free: { type: 'boolean' } },
         required: ['text', 'options'],
       },
     },
@@ -28,29 +29,39 @@ const Q_SCHEMA = {
   required: ['questions'],
 }
 
-const Q_SYSTEM = `Ты — опытный консультант и личный ассистент. Человек назвал большую цель. Прежде чем раскладывать её на шаги, задай 4 самых важных уточняющих вопроса, без которых план будет пустым.
-Вопросы конкретные для этой цели (для приложения: для кого, что главное умеет, какие платформы, есть ли команда и бюджет, срок). К каждому 3–4 коротких варианта ответа (до 5 слов). multi=true, если можно выбрать несколько.
+function qSystem(style: Style): string {
+  const n = STYLE[style].questions
+  return `Ты — внимательный личный ассистент. Человек записал дело или цель и попросил разложить его на шаги. Прежде чем раскладывать, реши, чего тебе не хватает, чтобы шаги были точными именно для этого дела.
+Задай от 0 до ${n} уточняющих вопросов, только тех, без ответа на которые план будет неточным. Если всё понятно, верни пустой список.
+Вопросы конкретные для этого дела, не общие. Примеры: «Купить сыну зимнюю куртку» — какой рост или размер, на маркетплейсе или в магазине, бюджет. «Поменять резину» — своя резина или покупать новую, в каком сервисе, нужна ли запись. «Разработать приложение» — для кого, что главное умеет, какие платформы.
+Не спрашивай про срок, его я спрошу сам. Не спрашивай «что неясно», «хватает ли денег, людей, времени».
+К каждому вопросу 2–4 коротких варианта ответа (до 5 слов). multi=true, если можно выбрать несколько. free=true, если удобнее ответить своими словами (размер, модель, адрес).
+${STYLE[style].say}
 Пиши по-русски. Ответ JSON.`
+}
 
-export async function aiQuestions(title: string): Promise<PlanQuestion[] | null> {
-  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean }[] }>(Q_SYSTEM, `Цель: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000 })
-  const qs = (raw?.questions ?? [])
+/** Вопросы модели под это дело. [] — уточнять нечего; null — модель не ответила. */
+export async function aiQuestions(title: string, style: Style = styleOf()): Promise<PlanQuestion[] | null> {
+  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000 })
+  if (!raw) return null
+  const qs = (raw.questions ?? [])
     .map((q, i): PlanQuestion | null => {
       const text = clean(q.text, 140)
       const opts = [...new Set((q.options ?? []).map((o) => clean(o, 40)).filter((o) => o && !/[\u4e00-\u9fff]/.test(o)))].slice(0, 5)
-      if (!text || !CYR.test(text) || opts.length < 2) return null
-      return { id: `ai${i}`, text: text.endsWith('?') ? text : text + '?', options: opts.map((label, j) => ({ id: `o${j}`, label })), multi: !!q.multi, free: 'text', freeLabel: 'Или своими словами' }
+      if (!text || !CYR.test(text) || /срок|когда|к какому числу|неясн/i.test(text)) return null
+      if (opts.length < 2 && !q.free) return null
+      return { id: `ai${i}`, text: text.endsWith('?') ? text : text + '?', options: opts.map((label, j) => ({ id: `o${j}`, label })), multi: !!q.multi, free: 'text', freeLabel: q.free ? 'Запишите или надиктуйте' : 'Или своими словами' }
     })
     .filter((q): q is PlanQuestion => !!q)
-    .slice(0, 4)
-  return qs.length >= 2 ? qs : null
+    .slice(0, STYLE[style].questions)
+  return qs
 }
 
 /** Ответы человеком словами: «Для кого: подростки, родители». */
 export function answersText(qs: PlanQuestion[], a: Answers): string {
   return qs
     .filter((q) => a[q.id]?.length)
-    .map((q) => `${q.text} ${a[q.id].map((v) => q.options.find((o) => o.id === v)?.label ?? v).join(', ')}`)
+    .map((q) => `${q.text} ${fmtAnswer(q, a[q.id])}`)
     .join('\n')
 }
 
@@ -80,13 +91,17 @@ const P_SCHEMA = {
   required: ['phases', 'steps'],
 }
 
-const P_SYSTEM = `Ты — опытный руководитель проектов и личный ассистент. Разложи цель человека на дорожную карту по его ответам.
-- phases: 3–5 этапов по порядку, короткие названия.
-- steps: 10–16 конкретных шагов. title — действие с глаголом, понятное без пояснений. phase — номер этапа с 0. days — сколько дней займёт шаг.
-- who: "ai" — если шаг можно сделать за столом текстом (анализ, план, тексты, список требований, сравнение, вопросы, презентация): это сделает ассистент; "team" — нужен специалист (разработчик, дизайнер, юрист, бухгалтер); "me" — решение или действие самого человека.
+function pSystem(style: Style): string {
+  return `Ты — опытный руководитель проектов и личный ассистент. Разложи дело человека на шаги по смыслу, с учётом его ответов. Не используй общий шаблон вроде «ясность, работа, результат»: этапы и шаги должны быть про это конкретное дело.
+- Размер плана по делу: небольшое дело (покупка, ремонт машины, звонок, поездка в сервис) — 1–2 этапа и 3–6 шагов; большая цель (бизнес, приложение, переезд) — 3–5 этапов и 8–14 шагов.
+- phases: этапы по порядку, короткие названия.
+- steps: title — действие с глаголом, понятное без пояснений («Выбрать 2–3 куртки на маркетплейсе по росту 128»). Используй данные из ответов. phase — номер этапа с 0. days — сколько дней займёт шаг.
+- who: "ai" — шаг за столом текстом (анализ, сравнение, список требований, тексты): сделает ассистент; "team" — нужен специалист (мастер, разработчик, юрист, бухгалтер); "me" — решение или действие самого человека.
 - sub: 0–3 подпункта шага.
-- assumptions: 1–3 допущения, которые ты сделал.
+- assumptions: 0–2 допущения, которые ты сделал.
+${STYLE[style].say}
 Пиши по-русски, без воды. Ответ JSON.`
+}
 
 interface RawStep { title?: string; phase?: number; days?: number; who?: string; sub?: unknown[] }
 
@@ -94,7 +109,7 @@ interface RawStep { title?: string; phase?: number; days?: number; who?: string;
 export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawStep[]; assumptions?: unknown[] } | null): Blueprint | null {
   if (!raw) return null
   const phases = (raw.phases ?? []).map((p) => clean(p, 40)).filter((p) => p && CYR.test(p)).slice(0, 5)
-  if (phases.length < 2) return null
+  if (!phases.length) return null
   const steps: StepDef[] = []
   const byPhase: string[][] = phases.map(() => [])
   for (const [i, s] of (raw.steps ?? []).slice(0, 18).entries()) {
@@ -111,7 +126,7 @@ export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawS
     steps.push(st(key, phase, title, days, who, { sub: sub.length ? sub : undefined, after: before ? [...before] : undefined }))
     byPhase[phase].push(key)
   }
-  if (steps.length < 4) return null
+  if (steps.length < 2) return null
   const assumptions = (raw.assumptions ?? []).map((x) => clean(x, 200)).filter((x) => x && CYR.test(x)).slice(0, 3)
   return {
     title: clean(raw.title, 80) || undefined,
@@ -121,9 +136,12 @@ export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawS
   }
 }
 
-export async function aiPlan(title: string, qs: PlanQuestion[], a: Answers): Promise<Blueprint | null> {
-  const user = `Цель: ${title}\nОтветы человека:\n${answersText(qs, a) || 'не ответил, реши сам'}`
-  return readPlan(await askJson(P_SYSTEM, user, P_SCHEMA, { maxTokens: 1400, timeoutMs: 180000 }))
+export async function aiPlan(title: string, qs: PlanQuestion[], a: Answers, now = new Date(), style: Style = styleOf()): Promise<Blueprint | null> {
+  const due = deadlineOf(a.when?.[0] ?? '', now)
+  const when = due ? `\nСрок: до ${due.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} (${Math.max(1, Math.round((due.getTime() - now.getTime()) / 864e5))} дн.)` : ''
+  const user = `Дело: ${title}${when}\nОтветы человека:\n${answersText(qs.filter((q) => q.id !== 'when'), a) || 'уточнять не понадобилось'}`
+  const bp = readPlan(await askJson(pSystem(style), user, P_SCHEMA, { maxTokens: 1400, timeoutMs: 180000 }))
+  return bp ? { ...bp, deadline: due } : null
 }
 
 /** План «как разложил ИИ»: вопросы и каркас уже получены от модели, остальное считает planner. */
