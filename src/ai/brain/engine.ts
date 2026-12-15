@@ -282,6 +282,14 @@ export async function removeModel(key: ModelKey) {
 
 /** При запуске приложения: если модель была включена, поднять её из кэша, не мешая первому экрану. */
 export function boot() {
+  // Безопасный режим: ?safe=1 в адресе выключает модель на устройстве, дела не трогаем
+  if (typeof location !== 'undefined' && /[?&]safe=1\b/.test(location.search)) {
+    const off = { ...useBrain.getState().prefs, on: false }
+    savePrefs(off)
+    unmark()
+    set({ prefs: off, status: 'error', error: CRASH_TEXT, crashed: useBrain.getState().prefs.model })
+    return
+  }
   const { prefs } = useBrain.getState()
   if (!prefs.on) { unmark(); return }
   // Прошлая загрузка оборвалась (приложение вылетело) или на телефоне включена слишком большая модель:
