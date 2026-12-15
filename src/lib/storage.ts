@@ -1,6 +1,7 @@
 // Хранение на устройстве (local-first). Данные пользователя нельзя терять при обновлениях:
 // каждое изменение формата получает номер схемы и шаг переноса в migrate().
 
+import { defaultGroups } from '../core/groups'
 import type { Data, Decision, Settings, Space } from '../types'
 
 export const SCHEMA = 2
@@ -86,6 +87,7 @@ export function migrate(raw: unknown): Data | null {
   return {
     schema: SCHEMA,
     spaces,
+    groups: Array.isArray(d.groups) ? d.groups.map((g: Any) => ({ ...g, memberIds: list(g.memberIds) })) : defaultGroups(spaces, list(d.people)),
     tasks: list(d.tasks).map((t: Any) => ({ ...t, history: list(t.history) })),
     people: list(d.people).map((p: Any) => ({ ...p, facts: list(p.facts), promises: list(p.promises), skills: list(p.skills), formal: p.formal ?? true, consent: p.consent ?? { status: 'none' } })),
     messages: list(d.messages).map((m: Any) => ({ ...m, state: m.state ?? 'sent', sending: undefined })),

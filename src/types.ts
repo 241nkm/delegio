@@ -263,9 +263,19 @@ export interface Settings {
   places?: Partial<Record<PlaceKey, Spot>>
 }
 
+/** Своя группа людей: «Дом», «Офис», «Друзья». Человек может быть в нескольких. */
+export interface Group {
+  id: string
+  name: string
+  color: string
+  memberIds: string[]
+}
+
 export interface Data {
   schema: number
   spaces: Space[]
+  /** Группы людей, которые владелец собрал сам. */
+  groups: Group[]
   tasks: Task[]
   people: Person[]
   messages: Message[]

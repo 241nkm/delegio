@@ -3,33 +3,37 @@
 // На кольце один знак: синяя точка — ваш ход, жёлтый треугольник — застряло. Нет знака — всё идёт.
 
 import {
-  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, Mic,
+  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, Mic, Bell, Check, Clock, Maximize2, Pencil, Send, UserPlus,
   Plane, Plus, Presentation, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
 import { projectSteps } from '../core/line'
-import type { RingInfo } from '../core/rings'
 import { involves, shortTitle, withName, type StoryFilter } from '../core/stories'
 import { quickAct, QUICK_LABEL } from '../core/zones'
 import { firstName, fmtDue, fmtShort, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import type { Person } from '../types'
 import { Sheet } from './kit'
+import { Picker } from './Assign'
 
 export const STORY_ICONS: Record<string, LucideIcon> = {
   work: Briefcase, home: HomeIcon, doc: FileText, cart: ShoppingCart, book: BookOpen, car: Car,
   health: HeartPulse, trip: Plane, gift: Gift, slides: Presentation, store: StoreIcon, flag: Flag, people: Users, date: CalendarClock,
 }
+/** Яркие заливки внутри кольца: у каждой картинки свой градиент. */
 const ICON_BG: Record<string, string> = {
-  work: '#3F51D0', home: '#B45309', doc: '#2F6FDB', cart: '#BE185D', book: '#2563EB', car: '#475569', health: '#C2410C',
-  trip: '#0E7490', gift: '#9333EA', slides: '#7A3FD0', store: '#0F766E', flag: '#16161D', people: '#4B3FF0', date: '#5E5E6A',
+  work: 'linear-gradient(135deg,#3D5AFE,#00B8FF)', home: 'linear-gradient(135deg,#FF8A00,#FF3D71)', doc: 'linear-gradient(135deg,#00C6FF,#0072FF)',
+  cart: 'linear-gradient(135deg,#FF3CAC,#784BA0)', book: 'linear-gradient(135deg,#2B86C5,#784BA0)', car: 'linear-gradient(135deg,#5A5F73,#16161D)',
+  health: 'linear-gradient(135deg,#FF5F6D,#FFB347)', trip: 'linear-gradient(135deg,#00C9A7,#0081CF)', gift: 'linear-gradient(135deg,#F857A6,#FF5858)',
+  slides: 'linear-gradient(135deg,#8E2DE2,#4A00E0)', store: 'linear-gradient(135deg,#11998E,#38D97D)', flag: 'linear-gradient(135deg,#4B3FF0,#B23CFF)',
+  people: 'linear-gradient(135deg,#4B3FF0,#FF3CAC)', date: 'linear-gradient(135deg,#FF9A44,#FC6076)',
 }
+export const faceBg = (color: string) => `linear-gradient(135deg, color-mix(in oklab, ${color} 70%, #FFF), ${color} 70%)`
 
 type S = ReturnType<typeof useStore.getState>
 
 const C = (r: number) => 2 * Math.PI * r
-const arcOf = (f: RingInfo['flag']) => (f === 'you' ? 'var(--accent)' : f === 'stuck' ? 'var(--amber)' : 'var(--ok)')
 
 /** Что внутри кольца: своя картинка, лицо исполнителя или значок сферы. */
 function face(it: LineItem, s: S): { icon?: string; person?: Person } {
@@ -46,27 +50,33 @@ function face(it: LineItem, s: S): { icon?: string; person?: Person } {
   return { icon: sp?.type === 'family' || /дом|семь/i.test(sp?.name ?? '') ? 'home' : 'work' }
 }
 
-/** Кольцо с картинкой и одним знаком. size — внешний диаметр. */
-export function StoryRing({ it, s, size = 68 }: { it: LineItem; s: S; size?: number }) {
+/**
+ * Кольцо как в историях: яркая обводка — нужен ваш ход (сине-розовая) или застряло (жёлто-красная, с треугольником).
+ * Спокойное дело — тонкое серое кольцо, на нём зелёная дуга прогресса. size — внешний диаметр.
+ */
+export function StoryRing({ it, s, size = 84 }: { it: LineItem; s: S; size?: number }) {
   const r = it.ring
-  const w = size >= 60 ? 3.5 : 3
-  const rad = size / 2 - w / 2
-  const inner = size - 2 * (w + 3)
   const f = face(it, s)
   const Icon = f.icon ? STORY_ICONS[f.icon] : null
-  const pct = Math.max(r.pct, 2)
+  const hot = r.flag !== 'none'
+  const pad = size >= 70 ? 3 : 2.5
+  const inner = size - 2 * (pad + 3)
+  const w = 2.5, rad = size / 2 - w / 2
   return (
-    <span className="sring" style={{ width: size, height: size }} aria-hidden="true">
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke="var(--line3)" strokeWidth={w} />
-        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={arcOf(r.flag)} strokeWidth={w} strokeLinecap="round"
-          strokeDasharray={`${(C(rad) * Math.min(pct, 100)) / 100} ${C(rad)}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
-      </svg>
-      <span className="sface" style={{ width: inner, height: inner, background: f.person ? f.person.color : ICON_BG[f.icon ?? 'work'] }}>
-        {f.person ? <span className="sini" style={{ fontSize: Math.round(inner * 0.33) }}>{initials(f.person.name)}</span>
-          : Icon ? <Icon size={Math.round(inner * 0.44)} color="#FFF" strokeWidth={1.9} /> : null}
+    <span className={`sring f-${r.flag}`} style={{ width: size, height: size, padding: hot ? pad : 0 }} aria-hidden="true">
+      {!hot && (
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+          <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke="#E3E3E8" strokeWidth={w} />
+          {r.pct > 0 && <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke="#12B76A" strokeWidth={w} strokeLinecap="round"
+            strokeDasharray={`${(C(rad) * Math.min(r.pct, 100)) / 100} ${C(rad)}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+        </svg>
+      )}
+      <span className="sgap">
+        <span className="sface" style={{ width: inner, height: inner, background: f.person ? faceBg(f.person.color) : ICON_BG[f.icon ?? 'work'] }}>
+          {f.person ? <span className="sini" style={{ fontSize: Math.round(inner * 0.32) }}>{initials(f.person.name)}</span>
+            : Icon ? <Icon size={Math.round(inner * 0.42)} color="#FFF" strokeWidth={2} /> : null}
+        </span>
       </span>
-      {r.flag === 'you' && <span className="sbadge you"><i /></span>}
       {r.flag === 'stuck' && (
         <span className="sbadge stuck">
           <svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.2l3.8 7H1.2z" fill="#FFF" /></svg>
@@ -120,6 +130,18 @@ export function FilterButton({ f, s, onOpen, onReset }: { f: StoryFilter; s: S; 
       </span>
     )
   }
+  if (f.kind === 'group') {
+    const g = s.groups.find((x) => x.id === f.id)
+    return (
+      <span className="fbtn on">
+        <button className="fbtn-main" onClick={onOpen} aria-label={`Фильтр: группа ${g?.name ?? ''}. Сменить`}>
+          <span className="fav" style={{ background: g?.color }}>{g?.name.slice(0, 1).toUpperCase()}</span>
+          {g?.name ?? 'Группа'}
+        </button>
+        <button className="fbtn-x" onClick={onReset} aria-label="Показать все дела"><X size={16} strokeWidth={2.4} /></button>
+      </span>
+    )
+  }
   const name = f.kind === 'space' ? s.spaces.find((x) => x.id === f.id)?.name ?? 'Все' : 'Все'
   return <button className="fbtn" onClick={onOpen} aria-label={`Фильтр: ${name}. Сменить`}>{name} <ChevronDown size={16} strokeWidth={2.4} /></button>
 }
@@ -141,7 +163,7 @@ export function FilterSheet({ f, s, people, onPick, onClose }: {
         return (
           <button key={x.id} className={`fperson ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick({ kind: 'person', id: x.id })}
             aria-label={`${p.name}: ${x.n} ${plural(x.n, ['дело', 'дела', 'дел'])}`}>
-            <span className="fp-av" style={{ background: p.color }}>{initials(p.name)}<b>{x.n}</b></span>
+            <span className="fp-av" style={{ background: faceBg(p.color) }}>{initials(p.name)}<b>{x.n}</b></span>
             <span className="fp-n">{firstName(p.name)}</span>
           </button>
         )
@@ -154,6 +176,14 @@ export function FilterSheet({ f, s, people, onPick, onClose }: {
         {opt('Все дела', { kind: 'all' }, f.kind === 'all')}
         {s.spaces.map((sp) => opt(sp.name, { kind: 'space', id: sp.id }, f.kind === 'space' && f.id === sp.id))}
       </div>
+      {s.groups.some((g) => g.memberIds.length) && (
+        <div className="frows">
+          {s.groups.filter((g) => g.memberIds.length).map((g) => {
+            const on = f.kind === 'group' && f.id === g.id
+            return <button key={g.id} className={`frow grp ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick({ kind: 'group', id: g.id })}><i style={{ background: g.color }} />{g.name}</button>
+          })}
+        </div>
+      )}
       {people.length > 0 && <p className="fhint">Встретились с человеком? Нажмите на него — покажу всё, что с ним связано.</p>}
       {groups.map((g) => <div key={g.sp.id}><div className="fgh">{g.sp.name}</div>{grid(g.list)}</div>)}
       {rest.length > 0 && grid(rest)}
@@ -168,6 +198,9 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
   const it = rings[index]
   const [text, setText] = useState('')
   const [pics, setPics] = useState(false)
+  const [assign, setAssign] = useState(false)
+  const [dates, setDates] = useState(false)
+  const [edit, setEdit] = useState<string | null>(null)
   const touch = useRef<{ x: number; y: number } | null>(null)
   if (!it) return null
   const r = it.ring
@@ -175,7 +208,7 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
   const g = r.kind === 'goal' ? s.goals.find((x) => x.id === r.goalId) : undefined
   const p = t?.assigneeId ? s.people.find((x) => x.id === t.assigneeId) : undefined
   const act = quickAct(it, s)
-  const go = (d: number) => { setText(''); setPics(false); onIndex((index + d + rings.length) % rings.length) }
+  const go = (d: number) => { setText(''); setPics(false); setDates(false); setEdit(null); onIndex((index + d + rings.length) % rings.length) }
   const who = filter.kind === 'person' ? involves(it, filter.id, s) : null
   const now = new Date()
   const sub = [r.kind === 'goal' ? 'Проект' : p ? firstName(p.name) : r.kind === 'memo' ? 'Память о сроках' : 'Вы', r.due ? `до ${fmtDue(r.due, false, now)}` : '', `${r.pct}%`].filter(Boolean).join(' · ')
@@ -256,7 +289,13 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
         <div className="shead">
           <StoryRing it={it} s={s} size={56} />
           <div className="grow">
-            <h2>{r.title}</h2>
+            {edit !== null ? (
+              <form onSubmit={(e) => { e.preventDefault(); const v = edit.trim(); if (v) { if (g) s.updateGoal(g.id, { title: v }); else if (t) s.updateTask(t.id, { title: v }, 'Название изменено') } setEdit(null) }}>
+                <input className="inp stitle-inp" autoFocus value={edit} onChange={(e) => setEdit(e.target.value)} onBlur={(e) => e.currentTarget.form?.requestSubmit()} aria-label="Название" enterKeyHint="done" />
+              </form>
+            ) : (
+              <h2><button className="stitle" onClick={() => r.kind !== 'memo' && setEdit(r.title)} aria-label={`${r.title}. Изменить название`}>{r.title}{r.kind !== 'memo' && <Pencil size={15} className="stitle-pen" />}</button></h2>
+            )}
             <div className="small muted">{sub}{who === 'with' ? ' · обсудить' : ''}</div>
           </div>
         </div>
@@ -271,6 +310,37 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
           </div>
         )}
 
+        {t && (
+          <div className="sacts" role="group" aria-label="Действия">
+            <button className="sact" onClick={() => setAssign(true)}>
+              <span className="sact-i">{p ? <span className="sact-av" style={{ background: faceBg(p.color) }}>{initials(p.name)}</span> : <UserPlus size={22} />}</span>
+              {p ? firstName(p.name) : 'Поручить'}
+            </button>
+            <button className={`sact ${dates ? 'on' : ''}`} onClick={() => setDates((v) => !v)} aria-expanded={dates}>
+              <span className="sact-i"><Clock size={22} /></span>{t.due ? fmtDue(t.due, t.hasTime, now) : 'Срок'}
+            </button>
+            {t.assigneeId ? (
+              <button className="sact" onClick={() => s.remind(t.id)}><span className="sact-i"><Bell size={22} /></span>Напомнить</button>
+            ) : t.status !== 'done' ? (
+              <button className="sact" onClick={() => { s.setStatus(t.id, 'done'); s.say(`Готово: ${t.title}`); if (rings.length > 1) go(1); else onClose() }}><span className="sact-i ok"><Check size={22} strokeWidth={2.6} /></span>Готово</button>
+            ) : null}
+            <button className="sact" onClick={() => s.openTask(t.id)}><span className="sact-i"><Maximize2 size={20} /></span>Всё</button>
+          </div>
+        )}
+        {t && dates && (
+          <div className="sdates">
+            {([['Сегодня', 0], ['Завтра', 1], ['Через 3 дня', 3], ['Через неделю', 7]] as const).map(([label, n]) => (
+              <button key={label} className="pill" onClick={() => {
+                const d = new Date(); d.setDate(d.getDate() + n)
+                if (t.due && t.hasTime) { const o = new Date(t.due); d.setHours(o.getHours(), o.getMinutes(), 0, 0) } else d.setHours(12, 0, 0, 0)
+                s.updateTask(t.id, { due: d.toISOString(), hasTime: !!t.hasTime }, `Срок: ${label.toLowerCase()}`)
+                s.say(`Новый срок: ${fmtDue(d.toISOString(), !!t.hasTime)}`); setDates(false)
+              }}>{label}</button>
+            ))}
+          </div>
+        )}
+        {assign && t && <Picker task={t} onClose={() => setAssign(false)} />}
+
         {timeline && <section><h3 className="slabel">Ход дела</h3>{timeline}</section>}
 
         {p && t && (
@@ -278,8 +348,8 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
             <h3 className="slabel">Переписка с {withName(firstName(p.name))}</h3>
             {chat.map((m) => <div key={m.id} className={`bub ${m.from === 'them' ? 'b-them' : 'b-me'}`}>{m.text}</div>)}
             <form className="schat" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { s.tell(t.id, text); setText('') } }}>
-              <input className="inp" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Написать ${firstName(p.name)}…`} aria-label={`Сообщение для ${p.name}`} enterKeyHint="send" />
-              <button className="btn dark" type="submit" disabled={!text.trim()}>Отправить</button>
+              <input className="inp schat-inp" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Написать ${firstName(p.name)}…`} aria-label={`Сообщение для ${p.name}`} enterKeyHint="send" />
+              <button className="schat-send" type="submit" disabled={!text.trim()} aria-label="Отправить"><Send size={20} /></button>
             </form>
           </section>
         )}
@@ -293,8 +363,6 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
         ) : (r.kind !== 'memo' && <button className="link muted" onClick={() => setPics(true)}>Сменить картинку в кольце</button>)}
 
         <div className="sfoot">
-          {t && t.status !== 'done' && !t.assigneeId && <button className="btn dark big" onClick={() => { s.setStatus(t.id, 'done'); s.say(`Готово: ${t.title}`); if (rings.length > 1) go(1); else onClose() }}>Готово</button>}
-          {t && t.assigneeId && r.flag === 'none' && <button className="btn dark big" onClick={() => s.remind(t.id)}>Спросить, как дела</button>}
           {g && <button className="btn dark big" onClick={() => s.openGoal(g.id)}>Весь план</button>}
           {rings.length > 1 && <button className="btn line" onClick={() => go(1)} aria-label="Следующее дело">Дальше ›</button>}
         </div>

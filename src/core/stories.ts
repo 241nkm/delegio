@@ -11,7 +11,7 @@ import { buildZones } from './zones'
 /** Больше десяти колец почти не листают: остальное — за кольцом «+N». */
 export const STORY_LIMIT = 10
 
-export type StoryFilter = { kind: 'all' } | { kind: 'space'; id: string } | { kind: 'person'; id: string }
+export type StoryFilter = { kind: 'all' } | { kind: 'space'; id: string } | { kind: 'person'; id: string } | { kind: 'group'; id: string }
 
 export interface Stories {
   rings: LineItem[]
@@ -26,7 +26,7 @@ export interface Stories {
   total: number
 }
 
-type D = Pick<Data, 'tasks' | 'goals' | 'people' | 'messages' | 'memos'>
+type D = Pick<Data, 'tasks' | 'goals' | 'people' | 'messages' | 'memos'> & { groups?: Data['groups'] }
 
 const time = (iso?: string) => (iso ? new Date(iso).getTime() : Infinity)
 
@@ -54,16 +54,20 @@ export function buildStories(d: D, now = new Date(), f: StoryFilter = { kind: 'a
     .sort((a, b) => imp(a) - imp(b) || time(a.ring.due) - time(b.ring.due))
   let all = [...z.you, ...z.stuck, ...calm]
   if (f.kind === 'person') all = all.filter((it) => involves(it, f.id, d))
+  if (f.kind === 'group') {
+    const ids = d.groups?.find((g) => g.id === f.id)?.memberIds ?? []
+    all = all.filter((it) => ids.some((id) => involves(it, id, d)))
+  }
 
   // Своё на сегодня — в спокойную часть экрана, а не в ленту, если ничего не горит
   const own = (it: LineItem) => {
     const t = it.ring.kind === 'task' ? d.tasks.find((x) => x.id === it.ring.taskId) : undefined
     return t && !t.assigneeId && !t.decision && t.due && dayDiff(t.due, now) <= 0 ? t : undefined
   }
-  const mineToday = f.kind === 'person' ? [] : all.map(own).filter((t): t is Task => !!t)
+  const mineToday = f.kind === 'person' || f.kind === 'group' ? [] : all.map(own).filter((t): t is Task => !!t)
   const nowTask = mineToday.filter((t) => t.hasTime).sort((a, b) => time(a.due) - time(b.due))[0]
     ?? mineToday.find((t) => t.priority === 1)
-  const rings = all.filter((it) => !own(it) || f.kind === 'person')
+  const rings = all.filter((it) => !own(it) || f.kind === 'person' || f.kind === 'group')
 
   const flowItems = z.flow.filter((g) => g.kind === 'person')
   return {

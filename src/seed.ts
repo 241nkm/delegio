@@ -1,3 +1,4 @@
+import { defaultGroups } from './core/groups'
 // Демо-данные: небольшая компания, семья и близкие. Даты считаются от текущего момента,
 // чтобы пример выглядел живым в любое время. Имён реальных людей здесь нет.
 
@@ -193,6 +194,7 @@ export function makeSeed(now = new Date()): Data {
   return {
     schema: SCHEMA,
     spaces: DEFAULT_SPACES.map((s) => ({ ...s })),
+    groups: defaultGroups(DEFAULT_SPACES, people),
     tasks, people, messages, txns, goals, events, inbox, aiLog, notices: [], memos, hidden: {},
     settings: { ...DEFAULT_SETTINGS },
   }
@@ -203,6 +205,7 @@ export function makeEmpty(): Data {
   return {
     schema: SCHEMA,
     spaces: DEFAULT_SPACES.map((s) => ({ ...s })),
+    groups: defaultGroups(DEFAULT_SPACES, []),
     tasks: [], people: [], messages: [], txns: [], goals: [], events: [], inbox: [], aiLog: [], notices: [], memos: [], hidden: {},
     settings: { ...DEFAULT_SETTINGS },
   }

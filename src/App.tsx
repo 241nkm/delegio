@@ -1,7 +1,7 @@
 // Каркас приложения под телефон: экран, внизу панель «Дела · большая кнопка · Люди».
 // Большая кнопка открывает лист нового дела и сразу слушает голос. Всё второстепенное — в меню под кружком владельца.
 
-import { Mic, Send, Users } from 'lucide-react'
+import { Home as HomeIcon, Mic, Send, Users } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { outboxOf } from './core/channels'
 import { freshFlags, notify } from './core/notify'
@@ -20,7 +20,7 @@ import { Project, Projects } from './ui/Projects'
 import { TaskSheet } from './ui/TaskSheet'
 import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
-import { RingsIcon } from './ui/Icons'
+
 import { usePlanLabel } from './ui/Plans'
 
 // Всё остальное живёт в меню, чтобы на экране оставались только кольца
@@ -149,7 +149,7 @@ export default function App() {
       {!ui.flow && (
         <nav className="nav" aria-label="Разделы">
           <button className={`nv ${ui.tab === 'today' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'today' && !layer ? 'page' : undefined} onClick={() => { a().setTab('today') }} aria-label="Дела">
-            <RingsIcon />
+            <HomeIcon size={26} strokeWidth={ui.tab === 'today' && !layer ? 2.6 : 2} />
             {waiting > 0 && (ui.tab !== 'today' || !!layer) && <b aria-label={`Дел со знаком: ${waiting}`} />}
           </button>
           <button className={`nv ${ui.tab === 'people' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'people' && !layer ? 'page' : undefined} onClick={() => { a().setTab('people') }} aria-label="Люди">

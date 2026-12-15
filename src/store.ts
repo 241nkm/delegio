@@ -7,7 +7,8 @@ import { addDays } from './ai/dates'
 import * as say from './ai/compose'
 import { helpFor } from './ai/help'
 import { MEMO_KINDS } from './ai/life'
-import { checkResult, parseReply, type ParseResult } from './ai/parser'
+import { checkResult, parsePhrase, parseReply, type ParseResult } from './ai/parser'
+import { GROUP_COLORS, membersOf } from './core/groups'
 import { addMonths, type Plan } from './ai/planner'
 import { roleLabel as roleName } from './ai/roles'
 import { handoff, isPending } from './core/channels'
@@ -17,7 +18,7 @@ import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
 import { allows, planNow, WHY } from './core/plan'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
 import { makeEmpty, makeSeed } from './seed'
-import type { CalEvent, Channel, Data, Goal, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
+import type { CalEvent, Channel, Data, Goal, Group, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
 
 export type Tab = 'today' | 'projects' | 'people' | 'memory'
 export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings'
@@ -53,6 +54,8 @@ export interface UI {
   toast: Toast | null
   /** Текст, который нужно подставить в строку ассистента. */
   prefill: string | null
+  /** Открыть главный экран с фильтром «дела с этим человеком» (из «Людей»). */
+  talkWith?: string | null
 }
 
 const closed = { goalId: null, personId: null, taskId: null, memoId: null, more: null, flow: null } as const
@@ -62,6 +65,8 @@ interface Actions {
   openGoal(id: string | null): void
   openPerson(id: string | null): void
   focusPerson(id: string | null): void
+  /** Главный экран с делами, которые надо обсудить с человеком. */
+  talkTo(personId: string): void
   openTask(id: string | null): void
   openMemo(id: string | null): void
   openMore(view: MoreView | null): void
@@ -123,6 +128,17 @@ interface Actions {
   updatePerson(id: string, patch: Partial<Person>): void
   deletePerson(id: string): void
 
+  addGroup(name: string): Group | null
+  updateGroup(id: string, patch: Partial<Pick<Group, 'name' | 'color'>>): void
+  deleteGroup(id: string): void
+  /** Добавить человека в группу или убрать из неё. */
+  toggleMember(groupId: string, personId: string): void
+  /**
+   * Одно дело всей группе: «Ужин сегодня в 19:00». Создаётся общий проект «Дом: ужин»,
+   * у каждого участника — свой шаг с тем же сроком; сообщения уходят всем, ответы видны по каждому.
+   */
+  sendToGroup(groupId: string, text: string): Goal | null
+
   addTxn(t: { type: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }): void
   deleteTxn(id: string): void
   updateGoal(id: string, patch: Partial<Goal>): void
@@ -178,8 +194,8 @@ export function nextDue(due: string | undefined, recur: Recur, now = new Date())
 const COLORS = ['#4B3FF0', '#1C7A4A', '#C2410C', '#7E22CE', '#BE185D', '#1D4ED8', '#0369A1', '#A16207']
 
 function pickData(s: State): Data {
-  const { schema, spaces, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings } = s
-  return { schema, spaces, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings }
+  const { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings } = s
+  return { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings }
 }
 
 /** С какого слова начинается дело по сроку из «Памяти». */
@@ -331,6 +347,7 @@ export const useStore = create<State>((set, get) => {
     setTab: (tab) => set((s) => ({ ui: { ...s.ui, ...closed, tab, focusPersonId: null } })),
     openGoal: (goalId) => set((s) => ({ ui: { ...s.ui, ...closed, goalId, tab: goalId ? 'projects' : s.ui.tab } })),
     openPerson: (personId) => set((s) => ({ ui: { ...s.ui, personId, taskId: null, memoId: null } })),
+    talkTo: (personId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'today', focusPersonId: null, talkWith: personId } })),
     focusPerson: (focusPersonId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'people', focusPersonId } })),
     openTask: (taskId) => set((s) => ({ ui: { ...s.ui, taskId, personId: null, memoId: null } })),
     openMemo: (memoId) => set((s) => ({ ui: { ...s.ui, memoId, taskId: null, personId: null } })),
@@ -850,6 +867,53 @@ export const useStore = create<State>((set, get) => {
       return full
     },
 
+    addGroup: (name) => {
+      const n = name.trim()
+      if (!n) return null
+      const s = get()
+      if (s.groups.some((g) => g.name.toLowerCase() === n.toLowerCase())) { s.say(`Группа «${n}» уже есть`); return null }
+      const g: Group = { id: uid(), name: n, color: GROUP_COLORS[s.groups.length % GROUP_COLORS.length], memberIds: [] }
+      set((st) => ({ groups: [...st.groups, g] }))
+      return g
+    },
+    updateGroup: (id, patch) => set((s) => ({ groups: s.groups.map((g) => (g.id === id ? { ...g, ...patch, name: patch.name?.trim() || g.name } : g)) })),
+    deleteGroup: (id) => set((s) => ({ groups: s.groups.filter((g) => g.id !== id) })),
+    toggleMember: (groupId, personId) =>
+      set((s) => ({
+        groups: s.groups.map((g) => (g.id !== groupId ? g : { ...g, memberIds: g.memberIds.includes(personId) ? g.memberIds.filter((x) => x !== personId) : [...g.memberIds, personId] })),
+      })),
+
+    sendToGroup: (groupId, text) => {
+      const s = get()
+      const g = s.groups.find((x) => x.id === groupId)
+      const body = text.trim()
+      if (!g || !body) return null
+      const members = membersOf(g, s.people)
+      if (!members.length) { s.say(`В группе «${g.name}» пока никого нет`); return null }
+      // Срок и суть берём из фразы; имена людей не ищем — получатели уже известны
+      const r = parsePhrase(body, { people: [], spaces: s.spaces, spaceId: members[0].spaceId })
+      // «Планёрка завтра в 8» разбирается как встреча: у группы это то же дело со временем
+      const title0 = r.kind === 'task' || r.kind === 'event' ? r.title : body
+      const what = title0.charAt(0).toUpperCase() + title0.slice(1)
+      const due = r.kind === 'task' && r.due ? r.due.toISOString() : r.kind === 'event' ? new Date(r.start).toISOString() : undefined
+      const hasTime = r.kind === 'task' ? r.hasTime : r.kind === 'event'
+      const spaceId = members.every((p) => p.spaceId === members[0].spaceId) ? members[0].spaceId : s.ui.spaceId
+      const goal: Goal = { id: uid(), spaceId, title: `${g.name}: ${what}`, deadline: due, brief: body, createdAt: iso(), madeBy: 'local' }
+      set((st) => ({ goals: [goal, ...st.goals] }))
+      let sent = 0
+      for (const p of members) {
+        const t = get().addTask({ title: what, due, hasTime, goalId: goal.id, spaceId, priority: r.kind === 'task' ? r.priority : 2 })
+        get().setAssignee(t.id, p.id)
+        const d = task(t.id)?.decision
+        if (d?.kind === 'draft') get().sendDraft(t.id, d.draft, 'quiet')
+        if (get().messages.some((m) => m.taskId === t.id && m.from === 'assistant' && m.state !== 'cancelled')) sent++
+      }
+      const left = members.length - sent
+      get().say(`«${g.name}»: ${what}. Сообщения готовы для ${sent} из ${members.length}${left ? `, у ${left} нет контакта` : ''}. Ответы каждого — в кольце проекта`,
+        { label: 'Сообщения', run: () => get().openMore('outbox') })
+      return goal
+    },
+
     roomForPerson: () => {
       if (allows(planNow(), 'people', get().people.length)) return true
       get().say(WHY.people, { label: 'Тарифы', run: () => get().openMore('plans') })
@@ -861,6 +925,7 @@ export const useStore = create<State>((set, get) => {
     deletePerson: (id) =>
       set((s) => ({
         people: s.people.filter((p) => p.id !== id),
+        groups: s.groups.map((g) => ({ ...g, memberIds: g.memberIds.filter((x) => x !== id) })),
         messages: s.messages.filter((m) => m.personId !== id),
         notices: s.notices.filter((n) => n.personId !== id),
         tasks: s.tasks.map((t) => {

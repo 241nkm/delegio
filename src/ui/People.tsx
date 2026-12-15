@@ -12,6 +12,8 @@ import { insightOf, nowOf, pulseOf, tasksOf, toneOf, trendMark, type Pulse } fro
 import { dayDiff, firstName, fmtDue, fmtTime } from '../lib/format'
 import { channelName, messageState, useStore } from '../store'
 import type { Autonomy, Channel, Person, Task } from '../types'
+import { GroupStrip } from './Groups'
+import { buildStories } from '../core/stories'
 import { Ring, ringLabel, SendButtons, Sheet, Spark, useNow } from './kit'
 
 function taskState(t: Task, tasks: Task[], now: Date): { text: string; cls: string } {
@@ -31,6 +33,9 @@ function Row({ id, person, pulse, open, onToggle }: { id: string; person: Person
   const tr = trendMark(pulse.trend)
   const current = nowOf(person?.id ?? null, tasks)
   const list = useMemo(() => tasksOf(person?.id ?? null, tasks).filter((t) => t.status !== 'done').sort(sortTasks), [person?.id, tasks])
+  const all = useStore()
+  // Что обсудить с человеком: его дела, проекты с его шагами и дела, где он «с кем»; сначала то, что ждёт решения
+  const talk = useMemo(() => (person && open ? buildStories(all, now, { kind: 'person', id: person.id }).rings : []), [person, open, all.tasks, all.goals, all.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (open) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [open])
   return (
@@ -49,15 +54,27 @@ function Row({ id, person, pulse, open, onToggle }: { id: string; person: Person
       </button>
       {open && (
         <div className="pmore in">
-          {list.slice(0, 5).map((t) => {
+          {person ? (
+            <div className="talk">
+              <span className="slabel" style={{ margin: '2px 0 0' }}>Обсудить · {talk.length}</span>
+              {!talk.length && <span className="small muted">Открытых общих дел нет.</span>}
+              {talk.slice(0, 6).map((it) => (
+                <button key={it.ring.id} className="crow" onClick={() => (it.ring.goalId && it.ring.kind === 'goal' ? a().openGoal(it.ring.goalId) : it.ring.taskId ? a().openTask(it.ring.taskId) : undefined)}>
+                  <span className="grow"><span className="crow-t">{it.ring.title}</span>
+                    <span className={`crow-s ${it.ring.flag === 'you' ? 'talk-why' : it.ring.flag === 'stuck' ? 'talk-why stuck' : ''}`}>{it.ring.why || it.ring.sub}</span></span>
+                </button>
+              ))}
+              {talk.length > 6 && <span className="tiny muted">И ещё {talk.length - 6}</span>}
+            </div>
+          ) : list.slice(0, 5).map((t) => {
             const st = taskState(t, tasks, now)
             return <button className="t" key={t.id} onClick={() => a().openTask(t.id)}><span>{t.title}</span><span className={st.cls}>{st.text}</span></button>
           })}
-          {list.length > 5 && <span className="tiny muted">И ещё {list.length - 5}</span>}
           <div className="note" style={{ marginTop: 4 }}>{insightOf(pulse, person, tasks, now)}</div>
           {person && (
             <div className="row" style={{ marginTop: 4 }}>
-              <button className="btn dark" onClick={() => a().prefill(`${person.name.split(' ')[0]}, `)}>Поручить</button>
+              {talk.length > 0 && <button className="btn dark" onClick={() => a().talkTo(person.id)}>Показать на главном</button>}
+              <button className={`btn ${talk.length ? 'line' : 'dark'}`} onClick={() => a().prefill(`${person.name.split(' ')[0]}, `)}>Поручить</button>
               <button className="btn line" onClick={() => a().openPerson(person.id)}>Профиль</button>
             </div>
           )}
@@ -83,7 +100,8 @@ export function People() {
   return (
     <section className="in" aria-label="Люди" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <h1 className="page-h">Люди</h1>
-      <p className="page-p" style={{ marginBottom: 12 }}>Работа и семья вместе. Процент — доля дел, сделанных вовремя, за 8 недель.</p>
+      <GroupStrip />
+      <p className="page-p" style={{ marginBottom: 12 }}>Процент — доля дел, сделанных вовремя, за 8 недель.</p>
       <Row id="me" person={null} pulse={me} open={focus === 'me'} onToggle={() => toggle('me')} />
       {rows.map(({ p, pulse }) => <Row key={p.id} id={p.id} person={p} pulse={pulse} open={focus === p.id} onToggle={() => toggle(p.id)} />)}
       <div className="row" style={{ marginTop: 8 }}>
