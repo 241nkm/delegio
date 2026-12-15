@@ -2,6 +2,7 @@
 // Открывается из меню под кружком владельца, чтобы главный экран оставался лёгким.
 
 import { useMemo, useRef, useState } from 'react'
+import { AccountCard } from './AccountCard'
 import { notifyState } from '../core/notify'
 import { isOverdue, sortTasks } from '../core/metrics'
 import { pulseOf } from '../core/pulse'
@@ -429,6 +430,7 @@ function Settings() {
           <div className="field"><span className="label">Рабочий день</span><div className="row" style={{ flexWrap: 'nowrap' }}>{hours(s.workStart, (n) => set({ workStart: n }), 'Начало рабочего дня')}<span className="muted">до</span>{hours(s.workEnd, (n) => set({ workEnd: n }), 'Конец рабочего дня')}</div></div>
         </div>
       </div>
+      <AccountCard />
       <PlacesCard />
 
       <BrainCard />
@@ -451,7 +453,7 @@ function Settings() {
       <div className="card pad stack" style={{ gap: 10 }}>
         <h2 className="sec-h">Что умеет эта версия</h2>
         <p className="small">Я работаю на вашем устройстве, без внешнего ИИ и без платы за запросы. Умный помощник выше тоже работает прямо на устройстве. Строка разбирает фразы по правилам: кому, когда, что. Кольца показывают ход каждого дела, знаки в них считаются по срокам и ответам людей. Telegram-бот отправляет поручения и принимает ответы, пока приложение открыто.</p>
-        <p className="small">Чего пока нет: работы при закрытом приложении (для неё нужен небольшой сервер), WhatsApp без вашего нажатия «Отправить» и разбора сложных целей по существу. Большую цель раскладываю по встроенной базе типовых планов.</p>
+        <p className="small">Через сервер (Настройки → Семья и команда) поручения уходят прямо в приложение родных и сотрудников, а уведомления приходят и при закрытом приложении. Чего пока нет: WhatsApp без вашего нажатия «Отправить» и разбора сложных целей по существу. Большую цель раскладываю по встроенной базе типовых планов.</p>
       </div>
 
       <div className="card pad stack" style={{ gap: 10 }}>
