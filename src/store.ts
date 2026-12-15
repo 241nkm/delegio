@@ -791,7 +791,7 @@ export const useStore = create<State>((set, get) => {
       } else if (r.kind === 'task') {
         const t = a.addTask({
           title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, withIds: r.withIds.length ? r.withIds : undefined,
-          priority: r.priority, recur: r.recur, spaceId: r.spaceId, source: 'ai', announced: r.assigneeId ? true : undefined,
+          priority: r.priority, recur: r.recur, spaceId: r.spaceId, source: 'ai', announced: r.assigneeId ? true : undefined, place: r.place,
           history: [{ at: iso(), text: `Из фразы: «${raw}»` }],
         })
         const when = t.due ? `, ${fmtDue(t.due, t.hasTime)}` : ''

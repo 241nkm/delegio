@@ -8,6 +8,8 @@ import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
 import { archetypeById, planTitle } from '../ai/plans'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../lib/format'
 import { useStore, type State } from '../store'
+import { PLACE_NEAR } from '../core/place'
+import { rememberPlace } from './Places'
 
 interface Recognition {
   lang: string
@@ -42,7 +44,7 @@ function describe(r: ParseResult, s: State): { kind: string; text: string } {
       const parts = [r.assigneeId ? `поручу: ${name(r.assigneeId)}` : 'вам']
       if (r.recur && r.times?.length) parts.push(`${every[r.recur]} в ${list(r.times.map((t) => t.replace(/^0/, '')))}`, `напомню ${r.times.length} ${plural(r.times.length, ['раз', 'раза', 'раз'])} в день`)
       else if (r.recur) parts.push(`${every[r.recur]}${r.due && r.hasTime ? ` в ${at(r.due)}` : ''}`, `первое напоминание ${r.due ? fmtDue(r.due.toISOString(), r.hasTime) : 'сегодня'}`)
-      else parts.push(r.due ? fmtDue(r.due.toISOString(), r.hasTime) : 'без срока')
+      else parts.push(r.due ? fmtDue(r.due.toISOString(), r.hasTime) : r.place ? `напомню ${PLACE_NEAR[r.place]}` : 'без срока')
       return { kind: r.assigneeId ? 'Поручение' : 'Дело', text: parts.join(' · ') }
     }
     case 'expense':
@@ -118,6 +120,11 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     // «3 раза в день»: на каждое время своё ежедневное напоминание
     const all = splitTimes(parse(raw))
     for (const r of all) s.apply(r, raw)
+    const first = all[0]
+    if (first.kind === 'task' && first.place && !useStore.getState().settings.places?.[first.place]) {
+      const k = first.place
+      s.say(`Записал. Чтобы напомнить ${PLACE_NEAR[k]}, отметьте, где ${k === 'home' ? 'дом' : 'работа'}: нажмите, когда будете там`, { label: k === 'home' ? 'Я сейчас дома' : 'Я на работе', run: () => { void rememberPlace(k) } })
+    }
     if (all.length > 1) {
       const t = (r: ParseResult) => (r.kind === 'task' && r.due ? `${r.due.getHours()}:${String(r.due.getMinutes()).padStart(2, '0')}` : '')
       const xs = all.map(t).sort((a, b) => a.padStart(5, '0').localeCompare(b.padStart(5, '0')))
@@ -205,7 +212,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     else input.current?.focus()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && !heard.r.recur && heard.r.title.split(' ').length >= 3
+  const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && !heard.r.recur && !heard.r.place && heard.r.title.split(' ').length >= 3
 
   return (
     <>
@@ -242,7 +249,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
           {heard && !listening ? (
             <>
               <span className="heard"><b>{heard.kind}</b>{heard.text ? ` · ${heard.text}` : ''}</span>
-              {bare?.kind === 'task' && !bare.due && !bare.recur && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
+              {bare?.kind === 'task' && !bare.due && !bare.recur && !bare.place && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
                 <button key={label} className={`pill ${when === n ? 'on' : ''}`} aria-pressed={when === n} onClick={() => setWhen(when === n ? null : (n as number))}>{label}</button>
               ))}
               {bare?.kind === 'task' && !bare.assigneeId && !bare.self && people.slice(0, 6).map((p) => (
