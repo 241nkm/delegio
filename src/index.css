@@ -1215,3 +1215,4 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .dcard.s-stuck { background: linear-gradient(160deg, #FFF1E6 0%, #FFF 55%); border-color: #FFDCC2; }
 .rd-q { font-size: 13.5px; font-weight: 650; color: #5B21B6; background: #F4F2FF; border-radius: 12px; padding: 8px 12px; }
 .heard .sense-by { display: block; margin-top: 2px; font-size: 11px; color: var(--text2); opacity: .8; }
+.strip:not(.gstrip) { padding-left: 16px; padding-right: 16px; scroll-padding-left: 16px; }

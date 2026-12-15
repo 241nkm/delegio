@@ -3,8 +3,8 @@
 // На кольце один знак: синяя точка — ваш ход, жёлтый треугольник — застряло. Нет знака — всё идёт.
 
 import {
-  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Mic, Bell, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
-  Plane, Plus, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
+  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Bell, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
+  Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
@@ -118,16 +118,12 @@ export function Face({ p, size, className = '' }: { p: Person; size: number; cla
   )
 }
 
-/** Лента колец. Первое кольцо — «Новое дело», последнее — «+N Все дела». */
-export function StoryStrip({ rings, more, s, onOpen, onAll, onAdd }: {
-  rings: LineItem[]; more: number; s: S; onOpen: (i: number) => void; onAll: () => void; onAdd: () => void
+/** Лента колец: сразу дела, последнее — «+N Все дела». Новое дело — большой кнопкой микрофона внизу. */
+export function StoryStrip({ rings, more, s, onOpen, onAll }: {
+  rings: LineItem[]; more: number; s: S; onOpen: (i: number) => void; onAll: () => void
 }) {
   return (
     <div className="strip" role="list" aria-label="Дела">
-      <button className="scell" onClick={onAdd} aria-label="Новое дело: сказать или написать">
-        <span className="sring add"><Mic size={24} strokeWidth={2.1} /><span className="sadd"><Plus size={14} strokeWidth={3} /></span></span>
-        <span className="slab">Новое</span>
-      </button>
       {rings.map((it, i) => {
         const r = it.ring
         const state = r.flag === 'you' ? 'нужен ваш ход' : r.flag === 'stuck' ? 'застряло' : 'идёт'

@@ -311,7 +311,7 @@ export function Home() {
         </button>
       </header>
 
-      <StoryStrip rings={st.rings} more={st.more} s={s} onOpen={setStory} onAll={() => setList(true)} onAdd={() => s.prefill('')} />
+      <StoryStrip rings={st.rings} more={st.more} s={s} onOpen={setStory} onAll={() => setList(true)} />
       </div>
       <PlanNudge />
 
