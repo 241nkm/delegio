@@ -275,6 +275,21 @@ describe('Облачный ИИ на своём ключе', () => {
     disconnectCloud()
     vi.unstubAllGlobals()
   })
+  it('рабочий ключ: модель без доступа (403/401) не делает ключ «неверным», берётся lite', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
+    const asked: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/models?')) return new Response(JSON.stringify({ models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].map((n) => ({ name: `models/${n}` })) }))
+      asked.push(url.match(/models\/([^:]+)/)?.[1] ?? '')
+      if (url.includes('flash-lite')) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ок' }] } }] }))
+      return new Response(JSON.stringify({ error: { code: 403, message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } }), { status: 403 })
+    }))
+    expect(await connectCloud({ provider: 'gemini', key: 'AQ.test' })).toBe(true)
+    expect(asked[0]).toBe('gemini-3.5-flash-lite')
+    expect(useCloud.getState().prefs?.model).toBe('gemini-3.5-flash-lite')
+    disconnectCloud()
+    vi.unstubAllGlobals()
+  })
   it('неверный ключ — понятная ошибка, ничего не сохраняется', async () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} })
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }), { status: 400 })))

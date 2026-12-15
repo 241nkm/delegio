@@ -133,13 +133,14 @@ export function classify(status: number, body: string): CloudError {
   } catch { /* не JSON */ }
   const all = `${st} ${msg}`
   const kind: CloudKind =
-    /API_KEY_INVALID|API key not valid|invalid api key|incorrect api key|unauthori[sz]ed/i.test(all) ? 'auth'
+    /API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|invalid api key|incorrect api key|invalid_api_key/i.test(all) || status === 401 ? 'auth'
     : /location is not supported|not available in your (country|region)|unsupported_country|region/i.test(all) ? 'region'
     : /SERVICE_DISABLED|has not been used in project|is disabled|API_DISABLED/i.test(all) ? 'disabled'
     : status === 429 && /limit:\s*0\b|free_tier|free tier/i.test(all) ? 'nofree'
     : status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(all) ? 'limit'
     : status === 404 || /no longer available|not found|is not supported for generateContent|NOT_FOUND|does not exist|model_not_found/i.test(all) ? 'model'
-    : status === 401 || status === 403 ? 'auth'
+    // 403 без слов о ключе: у ключа нет доступа к этой модели, другая может подойти
+    : status === 403 ? 'model'
     : status >= 500 ? 'net'
     : 'bad'
   return new CloudError(`HTTP ${status}`, kind, msg)
@@ -261,7 +262,7 @@ async function geminiModels(key: string): Promise<string[]> {
   return [...new Set([...list.slice(0, 6), 'gemini-flash-latest', 'gemini-flash-lite-latest', ...list.slice(6)])]
 }
 
-const PING: Omit<Call, 'system'> = { user: 'Ответь JSON {"ok": true}', json: true, maxTokens: 20, timeoutMs: 30000, ping: true }
+const PING: Omit<Call, 'system'> = { user: 'Ответь одним словом: ок', json: false, maxTokens: 20, timeoutMs: 20000, ping: true }
 
 // Какая ошибка важнее показать человеку, если не подошла ни одна модель
 const RANK: CloudKind[] = ['auth', 'disabled', 'region', 'cors', 'nofree', 'limit', 'net', 'model', 'bad']
@@ -274,7 +275,11 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
   const info = PROVIDERS.find((x) => x.id === input.provider)!
   const draft: CloudPrefs = { provider: input.provider, key, model: input.model?.trim() || info.model, base: input.base?.trim() ?? '', heavyOnly: useCloud.getState().prefs?.heavyOnly ?? false }
   try {
-    const tries = draft.provider === 'gemini' && !draft.model ? (await geminiModels(key)).slice(0, 10) : [draft.model]
+    // Gemini: список моделей приходит только на рабочий ключ. Сначала «lite» — отвечает быстрее всех
+    // и почти всегда есть в бесплатном тарифе; потом в фоне пробуем модель посильнее.
+    const listed = draft.provider === 'gemini' && !draft.model ? await geminiModels(key) : null
+    const keyOk = !!listed
+    const tries = listed ? liteFirst(listed).slice(0, 6) : [draft.model]
     let last: CloudError | null = null
     const seen: CloudError[] = []
     for (const model of tries) {
@@ -282,10 +287,13 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
         await once({ ...draft, model }, { system: 'Ты проверка связи.', ...PING })
         const prefs = { ...draft, model }
         localStorage.setItem(KEY, JSON.stringify(prefs))
-        useCloud.setState({ prefs, checking: false, error: undefined, pauseUntil: 0 })
+        useCloud.setState({ prefs, checking: false, error: undefined, detail: undefined, pauseUntil: 0 })
+        if (listed) void upgradeGemini(prefs, listed)
         return true
       } catch (e) {
         last = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
+        // Список моделей уже пришёл, значит ключ рабочий: «нет доступа» относится к модели
+        if (keyOk && last.kind === 'auth') last = new CloudError(last.message, 'model', last.detail)
         seen.push(last)
         // Ключ, проект, страна или браузер: другие модели не помогут
         if (['auth', 'disabled', 'region', 'cors'].includes(last.kind)) break
@@ -296,6 +304,28 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     const err = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
     useCloud.setState({ checking: false, error: human[err.kind], detail: err.detail || err.message })
     return false
+  }
+}
+
+/** Порядок проверки: сначала самые свежие «lite», потом остальные. */
+export function liteFirst(list: string[]): string[] {
+  const lite = list.filter((m) => /flash-lite/.test(m) && !/latest/.test(m))
+  return [...new Set([...lite.slice(0, 2), ...list])]
+}
+
+/** После подключения на «lite»: тихо пробуем сильную «flash» и переходим на неё, если отвечает бесплатно. */
+async function upgradeGemini(p: CloudPrefs, listed: string[]) {
+  if (/flash$|flash-latest$/.test(p.model) && !/lite/.test(p.model)) return
+  for (const model of listed.filter((m) => /flash/.test(m) && !/lite/.test(m)).slice(0, 3)) {
+    try {
+      await once({ ...p, model }, { system: 'Ты проверка связи.', ...PING })
+      const cur = useCloud.getState().prefs
+      if (!cur || cur.key !== p.key) return
+      const prefs = { ...cur, model }
+      localStorage.setItem(KEY, JSON.stringify(prefs))
+      useCloud.setState({ prefs })
+      return
+    } catch { /* остаёмся на lite */ }
   }
 }
 
