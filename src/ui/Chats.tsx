@@ -10,7 +10,7 @@ import { channelName, useStore } from '../store'
 import type { Message, Person } from '../types'
 import { GroupStrip } from './Groups'
 import { SendButtons, Sheet, useNow } from './kit'
-import { PersonIntake } from './PersonIntake'
+import { AddPerson } from './PersonIntake'
 import { faceBg } from './Story'
 
 interface ChatItem { person: Person; last?: Message; waiting: number }
@@ -23,7 +23,6 @@ export function Chats() {
   const close = useStore((s) => s.openMore)
   const a = useStore.getState
   const [open, setOpen] = useState<string | null>(null)
-  const [intake, setIntake] = useState(false)
   const outbox = useMemo(() => outboxOf(messages, people, now), [messages, people, now])
   const chats = useMemo<ChatItem[]>(() => {
     const list = people.map((person) => {
@@ -78,10 +77,9 @@ export function Chats() {
           </button>
         ))}
       </div>
-      <button className="btn big ik-open" onClick={() => setIntake(true)}>Добавить человека</button>
+      <AddPerson />
 
       {who && createPortal(<ChatSheet key={who.id} person={who} onClose={() => setOpen(null)} />, document.body)}
-      {intake && createPortal(<PersonIntake onClose={() => setIntake(false)} />, document.body)}
     </section>
   )
 }
