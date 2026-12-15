@@ -187,7 +187,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
           <div className="field">
             <span className="label">Кто делает</span>
             <div className="row">
-              <OwnerLabel kind={person ? 'them' : 'me'} text={person ? `→ ${firstName(person.name)}` : 'Вы'} options={done ? undefined : options} groups={groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} />
+              <OwnerLabel kind={person ? 'them' : 'me'} text={person ? `→ ${firstName(person.name)}` : 'Вы'} options={done ? undefined : options} groups={groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} onAdd={done ? undefined : (n) => { const p = a().addPerson({ name: n }); a().setAssignee(t.id, p.id) }} />
               {person && !done && !fix && <button className="btn line" onClick={() => a().remind(t.id)}>Напомнить</button>}
             </div>
             {best && !fix && (

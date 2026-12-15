@@ -11,6 +11,7 @@ const fails = []
 const check = (ok, what) => { console.log(`${ok ? '✓' : '✗'} ${what}`); if (!ok) fails.push(what) }
 
 async function typeKeepsFocus(p, selector, text, what) {
+  await p.fill(selector, '')
   await p.click(selector)
   let lost = 0
   for (const ch of text) {
@@ -72,6 +73,42 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await p.waitForTimeout(300)
   const swiped = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).tasks.find((t) => /английский/i.test(t.title))?.status)
   check(swiped === 'done', `Свайп вправо отмечает дело готовым (статус: ${swiped})`)
+
+  // Большая цель: карта плана правится целиком
+  await p.click('.nv >> nth=0')
+  await p.click('.big-mic')
+  await p.fill('#cmd', 'Хочу открыть кофейню')
+  await p.click('.compose .send')
+  for (let i = 0; i < 12 && !(await p.locator('.map-h').count()); i++) {
+    const chip = p.locator('.chips .chip').first()
+    if (await chip.count()) await chip.click()
+    else break
+    await p.waitForTimeout(250)
+  }
+  await p.waitForSelector('.phase-inp')
+  await p.waitForTimeout(3500)
+  await typeKeepsFocus(p, '.phase-inp', 'Подготовка', 'Название этапа')
+  await p.locator('.step .owner').first().click()
+  check(await p.locator('.pop').isVisible(), 'Исполнитель выбирается из списка людей')
+  await p.fill('.pop-add .inp', 'Руслан')
+  await p.click('.pop-add button')
+  await p.locator('.step .mid').first().click()
+  await p.locator('.step .more .inp').first().fill('Найти помещение 60 м²')
+  await p.locator('.link', { hasText: '+ Добавить шаг' }).first().click()
+  await p.keyboard.press('Control+A')
+  await p.keyboard.type('Купить кофемашину')
+  await p.click('text=Запустить план')
+  await p.waitForTimeout(400)
+  const plan = await p.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('delegio:v1'))
+    const g = d.goals.at(-1)
+    const ts = d.tasks.filter((t) => t.goalId === g.id)
+    const room = ts.find((t) => t.title === 'Найти помещение 60 м²')
+    return { phase: g.phases[0], who: d.people.find((x) => x.id === room?.assigneeId)?.name, own: ts.some((t) => t.title === 'Купить кофемашину' && t.phase === g.phases[0]) }
+  })
+  check(plan.phase === 'Подготовка', `Этап переименован: ${plan.phase}`)
+  check(plan.who === 'Руслан', `Шаг переименован и поручен новому человеку: ${plan.who}`)
+  check(plan.own, 'Свой шаг добавлен в этап')
 
   check(errors.length === 0, `Без ошибок на странице ${errors.join('; ')}`)
   await b.close()

@@ -15,6 +15,8 @@ interface Over {
   /** null — поручить, но пока некому. */
   assigneeId?: string | null
   on?: boolean
+  /** Своё название шага. */
+  title?: string
 }
 
 const INTRO: Record<string, string> = {
@@ -33,7 +35,7 @@ function applyOver(plan: Plan, over: Record<string, Over>): Plan {
       if (!o) return s
       const who = o.who ?? s.who
       const assigneeId = who === 'delegate' ? (o.assigneeId === null ? undefined : o.assigneeId ?? s.assigneeId ?? s.options[0]?.person.id) : undefined
-      return { ...s, who, assigneeId, why: s.options.find((c) => c.person.id === assigneeId)?.why, on: o.on ?? s.on }
+      return { ...s, who, assigneeId, why: s.options.find((c) => c.person.id === assigneeId)?.why, on: o.on ?? s.on, title: o.title ?? s.title }
     }),
   }
 }
@@ -59,12 +61,18 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [free, setFree] = useState('')
   const [multi, setMulti] = useState<string[]>([])
   const [showWhy, setShowWhy] = useState(false)
+  // Правки владельца: названия этапов и свои шаги
+  const [names, setNames] = useState<Record<number, string>>({})
+  const [extra, setExtra] = useState<PlanStep[]>([])
 
   const ctx = useMemo<PlanContext>(() => ({ people, tasks, spaces, spaceId: seed.spaceId, settings, now }), [people, tasks, spaces, seed.spaceId, settings, now])
   const arch = archetypeById(seed.archetype)
   const questions = useMemo(() => questionsFor(seed.archetype, seed.title, answers, ctx), [seed, answers, ctx])
   const base = useMemo(() => buildPlan(seed.archetype, seed.title, answers, ctx), [seed, answers, ctx])
-  const plan = useMemo(() => applyOver(base, over), [base, over])
+  const plan = useMemo(() => {
+    const p = applyOver({ ...base, steps: [...base.steps, ...extra] }, over)
+    return { ...p, phases: p.phases.map((n, i) => names[i]?.trim() || n) }
+  }, [base, over, extra, names])
   const stats = planStats(plan)
   const q = questions[idx]
 
@@ -107,16 +115,21 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   }
 
   const patch = (key: string, o: Over) => setOver((m) => ({ ...m, [key]: { ...m[key], ...o } }))
-  const cycle = (st: PlanStep) => {
-    // «Сделаю я» → «Вы» → «Поручить» → снова по кругу; «Сделаю я» есть только там, где ассистенту есть что подготовить
-    if (st.who === 'assistant') patch(st.key, { who: 'me' })
-    else if (st.who === 'me') patch(st.key, { who: 'delegate', assigneeId: st.options[0]?.person.id ?? null })
-    else patch(st.key, { who: st.prepared ? 'assistant' : 'me' })
-  }
   const pick = (st: PlanStep, id: string) => {
     if (id === 'ai') patch(st.key, { who: 'assistant' })
     else if (id === 'me') patch(st.key, { who: 'me' })
     else patch(st.key, { who: 'delegate', assigneeId: id })
+  }
+  const addPerson = (st: PlanStep, name: string) => {
+    const p = useStore.getState().addPerson({ name })
+    pick(st, p.id)
+  }
+  const addStep = (phase: number) => {
+    const like = plan.steps.filter((x) => x.phase === phase).at(-1)
+    if (!like) return
+    const key = `own-${Date.now()}`
+    setExtra((xs) => [...xs, { ...like, key, title: 'Новый шаг', who: 'me', assigneeId: undefined, why: undefined, prepared: undefined, sub: undefined, crit: undefined, note: undefined, role: undefined, on: true, critical: false, options: like.options }])
+    setOpenKey(key)
   }
   const optionsOf = (st: PlanStep): { list: OwnerOption[]; groups: Record<number, string> } => {
     const list: OwnerOption[] = []
@@ -161,7 +174,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           <div style={{ borderRight: 0 }}><div className="v">{stats.people}</div><div className="k"><i className="dot" style={{ background: 'var(--amber)' }} />поручить</div></div>
         </div>
         <p className="small muted" style={{ marginTop: -8 }}>
-          Нажмите на метку исполнителя, чтобы поменять: «Сделаю я» → «Вы» → «Поручить». Стрелка рядом открывает всех людей.
+          Всё можно поправить: нажмите на метку исполнителя, чтобы выбрать человека из списка или добавить нового; на шаг, чтобы переименовать; на название этапа, чтобы изменить его.
           {stats.gapSteps > 0 && ` Для ${stats.gapSteps} ${plural(stats.gapSteps, ['дела', 'дел', 'дел'])} исполнителя нет: пока они на вас.`}
         </p>
         <div>
@@ -172,10 +185,13 @@ export function Flow({ seed }: { seed: FlowSeed }) {
             const from = live.reduce((m, x) => (x.startAt < m ? x.startAt : m), live[0]?.startAt ?? steps[0].startAt)
             const to = live.reduce((m, x) => (x.dueAt > m ? x.dueAt : m), live[0]?.dueAt ?? steps[0].dueAt)
             return (
-              <div className="phase in" key={name}>
-                <div className="rail" aria-hidden="true"><span className="n">{pi + 1}</span></div>
+              <div className="phase in" key={pi}>
+                <div className="rail" aria-hidden="true"><span className="n">{plan.phases.slice(0, pi).filter((_, j) => plan.steps.some((x) => x.phase === j)).length + 1}</span></div>
                 <div className="body">
-                  <div className="head"><h3>{name}</h3><span className="when">{fmtRange(from, to, now)}</span></div>
+                  <div className="head">
+                    <input className="phase-inp" value={names[pi] ?? name} onChange={(e) => setNames((m) => ({ ...m, [pi]: e.target.value }))} aria-label={`Название этапа ${pi + 1}`} />
+                    <span className="when">{fmtRange(from, to, now)}</span>
+                  </div>
                   {steps.map((st) => {
                     const p = people.find((x) => x.id === st.assigneeId)
                     const kind = st.who === 'assistant' ? 'ai' : st.who === 'me' ? 'me' : p ? 'them' : 'gap'
@@ -188,7 +204,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                     const open = openKey === st.key
                     return (
                       <div className={`step ${st.on ? '' : 'off'}`} key={st.key}>
-                        <OwnerLabel kind={kind} text={text} title={kind === 'gap' ? 'Некому поручить: выберите человека или оставьте дело себе' : undefined} onCycle={st.on ? () => cycle(st) : undefined} options={st.on ? o.list : undefined} groups={o.groups} onPick={(id) => pick(st, id)} />
+                        <OwnerLabel kind={kind} text={text} title={kind === 'gap' ? 'Некому поручить: выберите человека или оставьте дело себе' : undefined} options={st.on ? o.list : undefined} groups={o.groups} onPick={(id) => pick(st, id)} onAdd={(n) => addPerson(st, n)} />
                         <button className="mid" onClick={() => setOpenKey(open ? null : st.key)} aria-expanded={open}>
                           <div className={`ttl ${st.on ? '' : 'strike'}`}>{st.title}</div>
                           {sub && <div className="sub">{sub}</div>}
@@ -196,6 +212,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                         <span className="due">{st.who === 'assistant' ? 'сразу' : fmtDue(st.dueAt, st.hasTime, now)}</span>
                         {open && (
                           <div className="more in">
+                            <input className="inp" value={st.title} onChange={(e) => patch(st.key, { title: e.target.value })} aria-label="Название шага" autoFocus={st.key.startsWith('own-')} />
                             {st.crit && kind !== 'me' && <div>Готово, когда: {st.crit}</div>}
                             {st.sub && <ul>{st.sub.map((x) => <li key={x}>{x}</li>)}</ul>}
                             {st.prepared && (
@@ -213,6 +230,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                       </div>
                     )
                   })}
+                  <button className="link" onClick={() => addStep(pi)}>+ Добавить шаг</button>
                 </div>
               </div>
             )
