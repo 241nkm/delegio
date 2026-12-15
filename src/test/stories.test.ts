@@ -47,4 +47,28 @@ describe('кольца-сторис', () => {
     expect(withName('Дина')).toBe('Диной')
     expect(withName('Сын')).toBe('Сыном')
   })
+
+  it('порядок колец: ваш ход и просроченное, застрявшее, сегодня, завтра, неделя, позже; важное раньше', () => {
+    s().clearAll()
+    const son = s().addPerson({ name: 'Сын', channel: 'telegram' })
+    const give = (title: string, due: string | undefined, priority?: 1 | 2 | 3) => {
+      const t = s().addTask({ title, due, priority })
+      doing(t.id, son.id)
+      return t
+    }
+    give('Позже без срока', undefined)
+    give('Через две недели важное', at(14), 1)
+    give('На неделе', at(4))
+    give('На неделе важное', at(5), 1)
+    give('Завтра', at(1))
+    give('Сегодня', at(0))
+    give('Просрочено', at(-2))
+    const rep = s().addTask({ title: 'Ответ ждёт', due: at(3) })
+    s().setAssignee(rep.id, son.id)
+    s().incoming(son.id, 'Готово', rep.id)
+    const titles = buildStories(s(), NOW).rings.map((x) => x.ring.title)
+    expect(titles.indexOf('Ответ ждёт')).toBeLessThan(titles.indexOf('Сегодня'))
+    expect(titles.indexOf('Просрочено')).toBeLessThan(titles.indexOf('Сегодня'))
+    expect(titles.slice(-6)).toEqual(['Сегодня', 'Завтра', 'На неделе важное', 'На неделе', 'Через две недели важное', 'Позже без срока'])
+  })
 })

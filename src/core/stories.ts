@@ -47,13 +47,13 @@ export function involves(it: LineItem, personId: string, d: Pick<Data, 'tasks'>)
 
 export function buildStories(d: D, now = new Date(), f: StoryFilter = { kind: 'all' }): Stories {
   const z = buildZones(d, now, f.kind === 'space' ? f.id : null)
-  const imp = (it: LineItem) => {
-    const t = it.ring.taskId ? d.tasks.find((x) => x.id === it.ring.taskId) : undefined
-    return t?.priority === 1 ? 0 : 1
-  }
-  const calm = [...z.mine, ...z.flow.flatMap((g) => g.items), ...z.later]
-    .sort((a, b) => imp(a) - imp(b) || time(a.ring.due) - time(b.ring.due))
-  let all = [...z.you, ...z.stuck, ...calm]
+  const you = new Set(z.you.map((it) => it.ring.id))
+  const stuck = new Set(z.stuck.map((it) => it.ring.id))
+  const key = (it: LineItem) => orderKey(it, d, now, you.has(it.ring.id), stuck.has(it.ring.id))
+  const seen = new Set<string>()
+  const pool = [...z.you, ...z.stuck, ...z.mine, ...z.flow.flatMap((g) => g.items), ...z.later].filter((it) => !seen.has(it.ring.id) && !!seen.add(it.ring.id))
+  const keys = new Map(pool.map((it) => [it.ring.id, key(it)]))
+  let all = pool.sort((a, b) => cmp(keys.get(a.ring.id)!, keys.get(b.ring.id)!))
   if (f.kind === 'person') all = all.filter((it) => involves(it, f.id, d))
   if (f.kind === 'group') {
     const ids = d.groups?.find((g) => g.id === f.id)?.memberIds ?? []
@@ -79,6 +79,27 @@ export function buildStories(d: D, now = new Date(), f: StoryFilter = { kind: 'a
     flow: { count: flowItems.reduce((n, g) => n + g.items.length, 0), people: flowItems.length },
     total: all.length,
   }
+}
+
+/**
+ * Порядок колец — чтобы ничего не упустить и время шло на главное:
+ * 0 — ваш ход и просроченное; 1 — застряло у исполнителя; 2 — сегодня; 3 — завтра; 4 — на неделе; 5 — позже и без срока.
+ * Внутри ступени: дело со временем в ближайшие 3 часа и важное — раньше, дальше по сроку.
+ */
+export function orderKey(it: LineItem, d: Pick<Data, 'tasks'>, now: Date, yourMove: boolean, isStuck: boolean): number[] {
+  const due = it.ring.due
+  const t = it.ring.taskId ? d.tasks.find((x) => x.id === it.ring.taskId) : undefined
+  const day = due ? dayDiff(due, now) : Infinity
+  const late = !!due && (t?.hasTime ? time(due) < now.getTime() : day < 0)
+  const tier = yourMove || late ? 0 : isStuck ? 1 : day <= 0 ? 2 : day === 1 ? 3 : day <= 7 ? 4 : 5
+  const soon = !!t?.hasTime && time(due) - now.getTime() < 3 * 3600e3
+  const imp = soon ? 0 : t?.priority === 1 ? 1 : 2
+  return [tier, imp, time(due)]
+}
+
+const cmp = (a: number[], b: number[]) => {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1
+  return 0
 }
 
 /** Люди для фильтра: у кого есть открытые дела с владельцем, по числу дел. */

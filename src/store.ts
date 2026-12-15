@@ -91,6 +91,8 @@ interface Actions {
   remind(taskId: string, open?: boolean): void
   /** Написать исполнителю по делу: через бота, если человек подключён, иначе открыть его мессенджер с текстом. */
   tell(taskId: string, text: string): void
+  /** Написать человеку без дела: через бота, если подключён, иначе открыть его мессенджер с текстом. */
+  write(personId: string, text: string): void
   shiftDue(taskId: string, days: number): void
   moveToTomorrow(ids: string[]): void
   toggleCheck(taskId: string, itemId: string): void
@@ -138,6 +140,8 @@ interface Actions {
    * у каждого участника — свой шаг с тем же сроком; сообщения уходят всем, ответы видны по каждому.
    */
   sendToGroup(groupId: string, text: string): Goal | null
+  /** Просто сообщить всем в группе, без дела: каждому готовится своё сообщение. Возвращает, скольким готово. */
+  tellGroup(groupId: string, text: string): number
 
   addTxn(t: { type: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }): void
   deleteTxn(id: string): void
@@ -532,6 +536,16 @@ export const useStore = create<State>((set, get) => {
       if (!t || !p || !body) return
       patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}: «${body}»`)
       const m = post(p.id, body, taskId)
+      if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
+      if (m.sending) { get().say(`Отправил ${firstName(p.name)} через бота`); return }
+      get().handOff(m.id)
+    },
+
+    write: (personId, text) => {
+      const p = person(personId)
+      const body = text.trim()
+      if (!p || !body) return
+      const m = post(p.id, body)
       if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
       if (m.sending) { get().say(`Отправил ${firstName(p.name)} через бота`); return }
       get().handOff(m.id)
@@ -952,6 +966,20 @@ export const useStore = create<State>((set, get) => {
       get().say(`«${g.name}»: ${what}. Сообщения готовы для ${sent} из ${members.length}${left ? `, у ${left} нет контакта` : ''}. Ответы каждого — в кольце проекта`,
         { label: 'Сообщения', run: () => get().openMore('outbox') })
       return goal
+    },
+
+    tellGroup: (groupId, text) => {
+      const s = get()
+      const g = s.groups.find((x) => x.id === groupId)
+      const body = text.trim()
+      if (!g || !body) return 0
+      const members = membersOf(g, s.people)
+      let ready = 0
+      for (const p of members) if (post(p.id, body)) ready++
+      const left = members.length - ready
+      get().say(`«${g.name}»: сообщение готово для ${ready} из ${members.length}${left ? `, ${left} просили не писать` : ''}`,
+        { label: 'Сообщения', run: () => get().openMore('outbox') })
+      return ready
     },
 
     roomForPerson: () => {

@@ -2,7 +2,6 @@
 // Открывается из меню под кружком владельца, чтобы главный экран оставался лёгким.
 
 import { useMemo, useRef, useState } from 'react'
-import { outboxOf } from '../core/channels'
 import { notifyState } from '../core/notify'
 import { isOverdue, sortTasks } from '../core/metrics'
 import { pulseOf } from '../core/pulse'
@@ -10,10 +9,11 @@ import { dayDiff, firstName, fmtDue, fmtMoney, fmtTime, plural } from '../lib/fo
 import { loadBackup } from '../lib/storage'
 import { channelName, exportData, useStore, type MoreView } from '../store'
 import type { Autonomy, SpaceType, Task } from '../types'
-import { Check, SendButtons, StageMark, Tag, useNow } from './kit'
+import { Check, StageMark, Tag, useNow } from './kit'
 import { PlacesCard } from './Places'
 import { stageOf } from '../core/delegation'
 import { BrainCard } from './BrainCard'
+import { Chats } from './Chats'
 import { Plans } from './Plans'
 import { allows, usePlan, planState } from '../core/plan'
 
@@ -245,37 +245,6 @@ function Inbox() {
         </div>
       ))}
       {!open.length && <div className="card empty">Всё разобрано. Почта и мессенджеры пока не подключены: сюда попадает то, что вы записали как ответ человека, а я не понял, к какому делу он относится.</div>}
-    </section>
-  )
-}
-
-// ───── Сообщения к отправке ─────
-
-function Outbox() {
-  const now = useNow()
-  const messages = useStore((s) => s.messages)
-  const people = useStore((s) => s.people)
-  const tasks = useStore((s) => s.tasks)
-  const a = useStore.getState
-  const list = useMemo(() => outboxOf(messages, people, now), [messages, people, now])
-  return (
-    <section className="in stack" aria-label="Сообщения к отправке">
-      <Head title="Сообщения" lead="Тексты, которые я подготовил для людей. Мессенджеры ко мне ещё не подключены, поэтому отправляете вы: я открываю чат с готовым текстом, остаётся нажать «Отправить»." />
-      {list.map(({ message: m, person: p }) => {
-        const t = tasks.find((x) => x.id === m.taskId)
-        return (
-          <div className="card pad stack" key={m.id} style={{ gap: 10 }}>
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <button className="link" style={{ padding: 0, fontWeight: 600, color: 'var(--ink)' }} onClick={() => a().openPerson(p.id)}>{p.name}</button>
-              <span className="tiny muted">{channelName(p.channel)} · {fmtDue(m.at, true, now)}</span>
-            </div>
-            <div className="msg out" style={{ alignSelf: 'stretch', maxWidth: 'none' }}>{m.text}</div>
-            {t && <button className="link muted" style={{ padding: 0, alignSelf: 'flex-start', textAlign: 'left' }} onClick={() => a().openTask(t.id)}>По делу: {t.title}</button>}
-            <SendButtons message={m} person={p} />
-          </div>
-        )
-      })}
-      {!list.length && <div className="card empty">Всё отправлено. Когда я подготовлю поручение, напоминание или ответ, текст появится здесь и в ленте «Сегодня».</div>}
     </section>
   )
 }
@@ -533,7 +502,7 @@ function Settings() {
 
 export function More({ view }: { view: MoreView }) {
   if (view === 'tasks') return <Tasks />
-  if (view === 'outbox') return <Outbox />
+  if (view === 'outbox') return <Chats />
   if (view === 'calendar') return <Calendar />
   if (view === 'money') return <Money />
   if (view === 'inbox') return <Inbox />
