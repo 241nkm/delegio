@@ -5,7 +5,7 @@ import { ArrowUp, Mic, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addDays } from '../ai/dates'
 import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
-import { archetypeById, planTitle } from '../ai/plans'
+import { archetypeById, splitPlan } from '../ai/plans'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../lib/format'
 import { useStore, type State } from '../store'
 import { PLACE_NEAR } from '../core/place'
@@ -279,7 +279,8 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
                 <button className="pill" onClick={() => {
                   const s = useStore.getState()
                   const raw = text.trim()
-                  s.startFlow({ raw, title: planTitle(raw) || raw, archetype: 'generic', fit: 'generic', spaceId: heard.r.kind === 'task' ? heard.r.spaceId : s.ui.spaceId })
+                  const hit = splitPlan(raw)
+                  s.startFlow({ raw, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: heard.r.kind === 'task' ? heard.r.spaceId : s.ui.spaceId })
                   setText('')
                 }}>Разложить на шаги</button>
               )}

@@ -2,7 +2,9 @@
 
 import { addDays, parseDate, startOfDay } from '../dates'
 import { cityByName, dishOf, flightLinks, hotelLinks, RECIPES, routeLink, routeOf, searchLink, shoppingList, trainLinks, type Recipe } from '../life'
-import { deadlineOf, has, one, q, qWhen, st, type Archetype, type Blueprint, type PlanQuestion, type StepDef } from '../planner'
+import { helpFor } from '../help'
+import { styleOf } from '../style'
+import { daysTo, deadlineOf, has, one, q, qDeadline, qWhen, st, type Archetype, type Blueprint, type PlanQuestion, type StepDef } from '../planner'
 import type { Prepared } from '../../types'
 
 const text = (title: string, body: string, note = 'Черновик из моего шаблона: замените текст в квадратных скобках на свои данные.'): Prepared => ({ kind: 'text', title, text: body, note })
@@ -371,6 +373,72 @@ const purchase: Archetype = {
   },
 }
 
+// ───── Обычная покупка, которую человек сам захотел разложить ─────
+// «Купить сыну зимнюю куртку»: без нажатия «Разложить» это одно дело с подсказкой.
+// Нажал — спрашиваем то, от чего зависят шаги: где покупаем, что уже известно, к какому сроку.
+
+export const BUY = /^(купить|заказать|подобрать|выбрать|приобрести|найти)\s+\S+/i
+const WEAR = /(куртк|пуховик|комбинезон|пальто|шапк|варежк|перчат|ботин|сапог|кроссовк|обув|штаны|брюк|джинс|платье|костюм|форм[уы]|одежд|кофт|свитер|шуб|жилет)/i
+const KID = /(сын|доч|ребён|ребен|дет|внук|внучк|малыш)/i
+
+export const buy: Archetype = {
+  id: 'buy',
+  label: 'Покупка',
+  home: true,
+  match: /$^/, // само не срабатывает: только когда человек нажал «Разложить на шаги»
+  questions(title) {
+    const wear = WEAR.test(title)
+    const short = styleOf() === 'short'
+    return [
+      q('where', 'Где удобнее купить?', [['online', 'На маркетплейсе'], ['shop', 'Съезжу в магазин'], ['any', 'Пока не знаю']]),
+      ...(short ? [] : [q('known', wear ? 'Что уже известно? Размер, рост, цвет, бюджет' : 'Что уже известно? Модель, бюджет, пожелания', [['none', 'Пока ничего, надо узнать']], { free: 'text', freeLabel: 'Запишите или надиктуйте' })]),
+      qDeadline('К какому сроку купить?'),
+    ]
+  },
+  build(title, a, ctx): Blueprint {
+    const wear = WEAR.test(title)
+    const kid = KID.test(title)
+    const shoes = /(ботин|сапог|кроссовк|обув)/i.test(title)
+    const where = one(a, 'where') || 'any'
+    const known = one(a, 'known')
+    const knows = !!known && known !== 'none'
+    const days = daysTo(one(a, 'when'), ctx.now) ?? 14
+    const tips = helpFor(title)?.prepared
+    const what = title.replace(BUY, (m) => m.split(/\s+/)[1] ?? '').trim()
+    const s: StepDef[] = []
+    const need: string[] = []
+    if (!knows) {
+      if (wear && kid) s.push(st('size', 0, shoes ? 'Обвести стопу ребёнка и узнать размер' : 'Измерить рост и обхват груди ребёнка', 1, 'me', { sub: shoes ? ['Длина стопы + 1 см на носок'] : ['Взять на размер больше «на вырост», не больше'] }))
+      else if (wear) s.push(st('size', 0, 'Свериться с размером любимой вещи', 1, 'me'))
+      else s.push(st('size', 0, 'Решить, что именно нужно и какой бюджет', 1, 'me'))
+      need.push('size')
+    }
+    const mind = knows ? [`Учесть: ${known}`.slice(0, 100)] : []
+    if (tips) { s.push(st('tips', 0, tips.title, 0, 'ai', { prepared: tips })); need.push('tips') }
+    const choose = Math.max(1, Math.min(3, Math.round(days / 5)))
+    if (where === 'online') {
+      s.push(st('pick', 1, 'Выделить полчаса и выбрать 2–3 варианта на маркетплейсе', choose, 'me', { after: need, sub: [...mind, 'Фильтр по размеру и цене', 'Отзывы с фото', ...(wear ? ['Таблица размеров продавца'] : [])] }))
+      s.push(st('order', 1, 'Заказать лучший вариант', 1, 'me', { after: ['pick'] }))
+      s.push(st('get', 2, wear ? 'Забрать заказ и примерить' : 'Забрать заказ и проверить', Math.max(2, Math.min(5, days - choose - 1)), 'me', { after: ['order'], note: 'Не подошло — оформить возврат в пункте выдачи сразу.' }))
+    } else if (where === 'shop') {
+      s.push(st('plan', 1, 'Выбрать магазин и время, когда съездить', 1, 'me', { after: need, sub: [...mind, 'Проверить на сайте магазина, что нужный размер есть'] }))
+      s.push(st('go', 1, wear ? `Съездить${kid ? ' с ребёнком' : ''}, примерить и купить` : 'Съездить и купить', Math.max(1, Math.min(7, days - 2)), 'me', { after: ['plan'], rigid: true }))
+    } else {
+      s.push(st('look', 1, 'Посмотреть цены и варианты онлайн', choose, 'me', { after: need, sub: mind.length ? mind : undefined }))
+      s.push(st('decide', 1, 'Решить: заказать или съездить в магазин', 1, 'me', { after: ['look'] }))
+      s.push(st('buy', 2, `Купить ${what}`.trim(), Math.max(1, Math.min(7, days - choose - 1)), 'me', { after: ['decide'] }))
+      if (wear) s.push(st('fit', 2, 'Примерить, при необходимости обменять', 1, 'me', { after: ['buy'] }))
+    }
+    const single = where === 'shop'
+    return {
+      phases: single ? ['Подготовка', 'Покупка'] : ['Подготовка', 'Выбор', 'Покупка'],
+      steps: s,
+      assumptions: knows ? [`Учёл, что вы написали: ${known}`] : [],
+      deadline: deadlineOf(one(a, 'when'), ctx.now),
+    }
+  },
+}
+
 // ───── Общий каркас для любой большой цели ─────
 
 /** Части цели, перечисленные через запятую или «и»: «сделать сайт, логотип и визитки» → три части. */
@@ -386,15 +454,15 @@ export const generic: Archetype = {
   label: 'Цель',
   match: /$^/,
   questions() {
-    return [
-      q('size', 'Насколько это большая задача?', [['w', 'На неделю'], ['m', 'Около месяца'], ['q', 'Несколько месяцев'], ['y', 'Больше полугода']]),
-      q('who', 'Кто будет делать?', [['me', 'В основном я'], ['mix', 'Я и помощники'], ['team', 'В основном другие люди']]),
-      q('block', 'Что самое неясное?', [['start', 'С чего начать'], ['people', 'Не хватает людей'], ['money', 'Не хватает денег'], ['time', 'Не хватает времени'], ['none', 'Всё понятно']]),
-    ]
+    const qs = [qDeadline('К какому сроку нужно сделать?')]
+    // Кто любит коротко, тому только срок
+    if (styleOf() !== 'short') qs.push(q('who', 'Кто будет делать?', [['me', 'В основном я'], ['mix', 'Я и помощники'], ['team', 'В основном другие люди']]))
+    return qs
   },
-  build(title, a): Blueprint {
-    const size = one(a, 'size') || 'm'
-    const k = size === 'w' ? 0.25 : size === 'm' ? 1 : size === 'q' ? 3 : 7
+  build(title, a, ctx): Blueprint {
+    // Без срока считаем, что на дело около месяца; общий каркас занимает примерно 31 день
+    const days = daysTo(one(a, 'when'), ctx.now) ?? 30
+    const k = Math.max(0.1, days / 31)
     const d = (n: number) => Math.max(1, Math.round(n * k))
     const team = !has(a, 'who', 'me')
     const s: StepDef[] = []
@@ -422,12 +490,12 @@ export const generic: Archetype = {
     s.push(st('check', 2, 'Сверить результат с тем, что записали в начале', d(2), 'me', { after: [lastWork] }))
     s.push(st('close', 2, 'Закрыть хвосты и записать, что учесть в следующий раз', d(2), 'me', { after: ['check'] }))
     return {
-      phases: ['Ясность', 'Работа', 'Результат'], steps: s,
-      assumptions: ['Для такой цели в моей базе нет готового плана, поэтому это общий каркас. Переименуйте шаги под себя. С подключением ИИ я разложу цель по существу.'],
-      deadline: undefined,
+      phases: ['Подготовка', 'Работа', 'Проверка'], steps: s,
+      assumptions: ['Для такой цели в моей базе нет готового плана, поэтому это общий каркас. Переименуйте шаги под себя. С умным помощником (Настройки) я разложу её по смыслу.'],
+      deadline: deadlineOf(one(a, 'when'), ctx.now),
     }
   },
 }
 
-export const HOME: Archetype[] = [cooking, trip, event, renovation, study, move, purchase]
+export const HOME: Archetype[] = [cooking, trip, event, renovation, study, move, purchase, buy]
 export { NOT_TRAVEL }

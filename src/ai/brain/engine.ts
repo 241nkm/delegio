@@ -124,10 +124,11 @@ async function startChrome(system: string): Promise<Runner> {
     },
   })
   return {
-    async json(_system, user, schema) {
+    async json(system, user, schema) {
       const s = await base.clone()
       try {
-        return await s.prompt(user, { responseConstraint: schema })
+        // Задание у каждого вызова своё (вопросы, план, разбор дела), поэтому идёт вместе с запросом
+        return await s.prompt(`${system}\n\n${user}`, { responseConstraint: schema })
       } finally {
         s.destroy()
       }

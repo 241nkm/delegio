@@ -161,3 +161,41 @@ describe('большая цель через ИИ', () => {
     expect(answersText(qs, { ai0: ['o0', 'и для семей'] })).toBe('Для кого? Для руководителей, и для семей')
   })
 })
+
+import { buildPlan, splitPlan } from '../ai/plans'
+import { makeSeed } from '../seed'
+import { __test as styleT } from '../ai/style'
+
+describe('Разложить простое дело по смыслу', () => {
+  const NOW = new Date(2026, 11, 15, 14, 0)
+  const seedData = makeSeed()
+  const ctx = { people: seedData.people, tasks: [], spaces: seedData.spaces, spaceId: seedData.spaces[0].id, settings: seedData.settings, now: NOW }
+  it('покупка раскладывается как покупка, а не «ясность, работа, результат»', () => {
+    const hit = splitPlan('Купить сыну зимнюю куртку')
+    expect(hit.archetype).toBe('buy')
+    const online = buildPlan('buy', hit.title, { where: ['online'], known: ['рост 128, синяя'], when: ['w1'] }, ctx)
+    expect(online.phases).not.toContain('Ясность')
+    expect(online.steps.some((s) => /маркетплейс/.test(s.title))).toBe(true)
+    expect(online.steps.some((s) => s.sub?.some((x) => x.includes('рост 128')))).toBe(true)
+    expect(online.deadline).toBeTruthy()
+    const shop = buildPlan('buy', hit.title, { where: ['shop'], known: ['none'] }, ctx)
+    expect(shop.steps.some((s) => /рост и обхват/.test(s.title))).toBe(true)
+    expect(shop.steps.some((s) => /Съездить/.test(s.title))).toBe(true)
+  })
+  it('общий каркас без вопроса «что неясно» и со сроком', () => {
+    const hit = splitPlan('Поменять резину на машине')
+    expect(hit.archetype).toBe('generic')
+    const p = buildPlan('generic', hit.title, { when: ['w1'] }, ctx)
+    expect(p.phases).not.toContain('Ясность')
+  })
+  it('небольшое дело от модели: один этап, три шага', () => {
+    const bp = readPlan({ phases: ['Шиномонтаж'], steps: [{ title: 'Записаться в шиномонтаж', phase: 0, days: 1, who: 'me' }, { title: 'Достать зимнюю резину из гаража', phase: 0, days: 1, who: 'me' }, { title: 'Съездить и поменять', phase: 0, days: 1, who: 'me' }] })
+    expect(bp?.steps).toHaveLength(3)
+  })
+  it('стиль: пропускает вопросы — коротко, пишет много — подробно', () => {
+    const { styleOf, EMPTY } = styleT
+    expect(styleOf({ ...EMPTY, runs: 1 })).toBe('normal')
+    expect(styleOf({ ...EMPTY, runs: 4, skips: 3 })).toBe('short')
+    expect(styleOf({ ...EMPTY, runs: 3, free: 3, freeChars: 150, taps: 3 })).toBe('detailed')
+  })
+})

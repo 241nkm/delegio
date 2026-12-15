@@ -24,7 +24,7 @@ export interface PlanQuestion {
   options: PlanOption[]
   multi?: boolean
   /** Поле для своего ответа рядом с вариантами. */
-  free?: 'text' | 'date'
+  free?: 'text' | 'date' | 'days'
   freeLabel?: string
   /** Вопрос задаётся только при таких ответах на предыдущие. */
   when?: (a: Answers) => boolean
@@ -153,6 +153,22 @@ export function deadlineOf(answer: string, now: Date): Date | undefined {
   const iso = answer.match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]), 12)
   return undefined
+}
+
+/** Срок: две быстрые кнопки и ползунок с датой (ответ — w1, m1 или ГГГГ-ММ-ДД). */
+export const qDeadline = (text = 'К какому сроку?', id = 'when'): PlanQuestion => ({
+  id, text, options: [{ id: 'w1', label: 'За неделю' }, { id: 'm1', label: 'За месяц' }], free: 'days', freeLabel: 'Или выберите дату',
+})
+
+/** Ответ словами: подписи вариантов, свой текст или дата «22 декабря». */
+export function fmtAnswer(q: PlanQuestion, values: string[]): string {
+  return values.map((v) => q.options.find((o) => o.id === v)?.label ?? (/^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v + 'T12:00:00') : v)).join(', ')
+}
+
+/** Сколько дней до срока из ответа; undefined — срок не задан. */
+export function daysTo(answer: string, now: Date): number | undefined {
+  const d = deadlineOf(answer, now)
+  return d ? Math.max(1, Math.round((d.getTime() - now.getTime()) / 864e5)) : undefined
 }
 
 export const qWhen = (text: string, options: [string, string][], id = 'when'): PlanQuestion => ({

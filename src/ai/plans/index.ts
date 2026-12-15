@@ -4,7 +4,7 @@
 import { routeOf } from '../life'
 import { assemble, type Answers, type Archetype, type Plan, type PlanContext, type PlanQuestion } from '../planner'
 import { BUSINESS } from './business'
-import { generic, HOME, NOT_TRAVEL } from './home'
+import { BUY, generic, HOME, NOT_TRAVEL } from './home'
 import { MORE } from './more'
 
 export const ARCHETYPES: Archetype[] = [...MORE, ...HOME, ...BUSINESS, generic]
@@ -54,6 +54,16 @@ export function detectPlan(text: string): PlanHit | null {
   const asGoal = /^(?:моя\s+)?(?:цель|проект)\s*[:—-]/i.test(text.trim())
   if (asGoal || (BIG_VERB.test(title) && BIG_OBJECT.test(title) && title.split(' ').length >= 3)) return { archetype: 'generic', title, fit: 'generic' }
   return null
+}
+
+/** Человек сам нажал «Разложить на шаги»: подбираем план по смыслу дела, даже если это простое дело.
+ * Готовый план из базы → он; покупка → план покупки; иначе общий каркас (с умным помощником его заменит ИИ). */
+export function splitPlan(text: string): PlanHit {
+  const title = planTitle(text) || text.trim()
+  const hit = detectPlan(text)
+  if (hit) return hit
+  if (BUY.test(title)) return { archetype: 'buy', title, fit: 'exact' }
+  return { archetype: 'generic', title, fit: 'generic' }
 }
 
 /** Вопросы, которые ещё имеют смысл при уже данных ответах. */

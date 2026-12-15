@@ -951,3 +951,8 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .ihead .fbtn.on { color: #FFF; font-size: 16px; font-weight: 700; }
 /* Подпись кольца — суть дела в две строки (core/meaning.ts) */
 .slab { white-space: normal; text-align: center; line-height: 1.22; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: clip; min-height: 2.44em; overflow-wrap: anywhere; }
+
+/* Срок ползунком в разборе дела */
+.days-pick { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--card, #fff); border: 1px solid var(--line, #e6e6ea); }
+.days-pick label { font-weight: 600; }
+.days-pick input[type=range] { accent-color: var(--accent); height: 28px; }
