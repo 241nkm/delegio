@@ -200,41 +200,88 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await b.close()
 }
 
-// Голос: после фразы микрофон выключается сам, даже если браузер не завершает распознавание
+// Голос: паузы не обрывают запись, «Готово» заканчивает, можно дописать, можно держать кнопку как в мессенджере
 {
   console.log('\nГолос')
   const b = await chromium.launch()
   const ctx = await b.newContext({ ...devices['Pixel 7'], locale: 'ru-RU' })
   await ctx.addInitScript(() => {
-    window.__mic = { live: 0 }
-    // Распознавание, которое само никогда не заканчивается: так ведут себя некоторые телефоны
-    class Stuck {
-      start() { window.__mic.live++; window.__rec = this }
-      stop() { window.__mic.live = Math.max(0, window.__mic.live - 1); window.__mic.stopped = true }
-      abort() { window.__mic.live = Math.max(0, window.__mic.live - 1); window.__mic.aborted = true }
+    window.__mic = { live: 0, starts: 0 }
+    // Распознавание под нашим управлением: телефон может закончить его сам (onend), а может не закончить никогда
+    class Fake {
+      start() { window.__mic.live++; window.__mic.starts++; window.__rec = this }
+      stop() { window.__mic.live = Math.max(0, window.__mic.live - 1) }
+      abort() { window.__mic.live = Math.max(0, window.__mic.live - 1) }
     }
-    window.SpeechRecognition = Stuck
+    window.SpeechRecognition = Fake
+    window.__say = (text, fin = true) => window.__rec.onresult({ results: [Object.assign([{ transcript: text }], { isFinal: fin })] })
     window.open = () => null
   })
   const p = await ctx.newPage()
+  const errors = []
+  p.on('pageerror', (e) => errors.push(e.message))
   await p.goto(URL)
   await p.click('text=Сначала посмотреть на примере')
+  const field = async () => (await p.locator('.compose .listening, #cmd').first().evaluate((el) => el.value ?? el.textContent)).replace('Слушаю…', '').trim()
+  const live = () => p.evaluate(() => window.__mic.live)
+
   await p.click('.big-mic')
   check(await p.locator('.listening').isVisible(), 'Большая кнопка включает микрофон')
-  await p.evaluate(() => { const r = window.__rec; const res = [Object.assign([{ transcript: 'позвонить в банк завтра' }], { isFinal: true })]; r.onresult({ results: res }) })
+  await p.evaluate(() => window.__say('позвонить в банк'))
   await p.waitForTimeout(300)
-  check(!(await p.locator('.listening').count()), 'После фразы «Слушаю» пропадает')
-  check(await p.evaluate(() => window.__mic.live === 0), 'После фразы микрофон выключен')
-  await p.click('.compose .send')
-  // Начал слушать и замолчал: через 8 секунд микрофон выключается сам
+  check(await p.locator('.listening').isVisible(), 'Пауза после фразы не обрывает запись')
+  // Телефон сам закончил распознавание на паузе — ассистент продолжает слушать
+  const before = await p.evaluate(() => window.__mic.starts)
+  await p.evaluate(() => { window.__mic.live--; window.__rec.onend() })
+  await p.waitForTimeout(400)
+  check((await p.evaluate(() => window.__mic.starts)) === before + 1 && await live() === 1, 'Телефон оборвал распознавание: запись продолжилась сама')
+  await p.evaluate(() => window.__say('завтра в 15:00'))
+  await p.waitForTimeout(200)
+  check(/позвонить в банк завтра в 15:00/i.test(await field()), `Сказанное до и после паузы собрано вместе: «${await field()}»`)
+  await p.click('.compose .rec-done')
+  check(!(await p.locator('.listening').count()) && await live() === 0, '«Готово» заканчивает запись и выключает микрофон')
+  // Дописать голосом
+  await p.click('.compose .pill:has-text("Дописать голосом")')
+  await p.evaluate(() => window.__say('и взять паспорт'))
+  await p.click('.compose .rec-done')
+  check(/15:00 и взять паспорт/i.test(await p.inputValue('#cmd')), `«Дописать голосом» добавляет к сказанному: «${await p.inputValue('#cmd')}»`)
+  await p.click('.compose button[aria-label="Закрыть"]')
+
+  // Долгая тишина: через 12 секунд запись заканчивается сама
   await p.click('.big-mic')
-  await p.waitForTimeout(8600)
-  check(!(await p.locator('.listening').count()) && await p.evaluate(() => window.__mic.live === 0), 'Тишина: микрофон выключается сам через 8 секунд')
+  await p.waitForTimeout(12600)
+  check(!(await p.locator('.listening').count()) && await live() === 0, 'Тишина 12 секунд: микрофон выключается сам')
+  await p.click('.compose button[aria-label="Закрыть"]')
+
+  // Как в мессенджере: держу большую кнопку, говорю, отпускаю
+  const mic = await p.locator('.big-mic').boundingBox()
+  await p.mouse.move(mic.x + mic.width / 2, mic.y + mic.height / 2)
+  await p.mouse.down()
+  await p.waitForTimeout(300)
+  check(await p.locator('.listening').isVisible(), 'Держу кнопку: идёт запись')
+  await p.evaluate(() => window.__say('купить хлеб'))
+  await p.waitForTimeout(600)
+  await p.mouse.up()
+  await p.waitForTimeout(200)
+  check(!(await p.locator('.listening').count()) && await live() === 0 && /купить хлеб/.test(await p.inputValue('#cmd')), 'Отпустил кнопку: запись закончена, текст на месте')
+  await p.click('.compose button[aria-label="Закрыть"]')
+
+  // Держу и сдвигаю вверх: запись закрепилась, отпускаю — продолжает слушать
+  await p.mouse.move(mic.x + mic.width / 2, mic.y + mic.height / 2)
+  await p.mouse.down()
+  await p.waitForTimeout(500)
+  await p.mouse.move(mic.x + mic.width / 2, mic.y - 100, { steps: 5 })
+  await p.mouse.up()
+  await p.waitForTimeout(200)
+  check(await p.locator('.listening').isVisible() && await live() === 1, 'Сдвинул вверх: запись закреплена и не обрывается, когда отпускаю')
+  await p.click('.compose .rec-done')
+
   // Закрыл лист во время записи
   await p.click('.compose button[aria-label="Закрыть"]')
   await p.click('.big-mic')
   await p.click('.compose button[aria-label="Закрыть"]')
-  check(await p.evaluate(() => window.__mic.live === 0), 'Закрыл лист: микрофон выключен')
+  check(await live() === 0, 'Закрыл лист: микрофон выключен')
+  check(errors.length === 0, `Без ошибок на странице ${errors.join('; ')}`)
   await b.close()
 }
 
