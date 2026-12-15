@@ -1,0 +1,330 @@
+// Рабочая соцсеть в ленте главного экрана.
+// «Процесс»: ассистент рассказывает, что сделал по делу, как и почему выбрал так; можно согласиться,
+// взять другой вариант или сказать, что поправить. Под ответом человека — «Принято», «Долго», «Не так»
+// и комментарий, который уходит ему по делу.
+// «Знания»: статьи по делам в работе (ai/brain/learn.ts), читаются здесь же, пункты — «В дело».
+// Карточки в том же виде, что и карточки дел (.dcard): белые, кольцо-шкала слева, без больших картинок-заливок.
+
+import { BookOpen, Check, ChevronRight, Heart, Lock, Minus, Pencil, Plus, RefreshCw, Send, Sparkles, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import type { LineItem } from '../core/line'
+import { buildRings, type RingInfo } from '../core/rings'
+import { PER_DAY_MAX, shownArticles, type Article } from '../core/learn'
+import type { Person, Task, WorkDecision } from '../types'
+import { firstName } from '../lib/format'
+import { useStore } from '../store'
+import { doBase, useWork } from '../ai/brain/enhance'
+import { brainReady, useSmart } from '../ai/brain/engine'
+import { addToTask, learnTick, patchArticle, setLearnPrefs, useLearn } from '../ai/brain/learn'
+import { StoryRing } from './Story'
+import { Sheet, useNow } from './kit'
+
+type S = ReturnType<typeof useStore.getState>
+
+function ago(iso: string, now: Date) {
+  const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000))
+  if (m < 1) return 'только что'
+  if (m < 60) return `${m} мин назад`
+  const h = Math.round(m / 60)
+  return h < 24 ? `${h} ч назад` : 'вчера'
+}
+
+function ringFor(t: Task, s: S, now: Date, pct: number, flag: RingInfo['flag']): LineItem {
+  const r = buildRings(s, now).find((x) => x.taskId === t.id)
+  return { ring: { ...(r ?? { id: `task:${t.id}`, kind: 'task', title: t.title, why: '', sub: '', taskId: t.id, mine: !t.assigneeId }), pct, flag } } as LineItem
+}
+
+// ───── Процесс: ассистент ─────
+
+/** Пост ассистента: что сделал по шагам, почему так, выборы с другими вариантами. */
+export function WorkPost({ taskId, s, now }: { taskId: string; s: S; now: Date }) {
+  const t = s.tasks.find((x) => x.id === taskId)
+  const work = useWork()
+  const [fix, setFix] = useState(false)
+  const [text, setText] = useState('')
+  const w = t?.work
+  const item = useMemo(() => (t && w ? ringFor(t, s, now, w.share, w.decisions.some((d) => !d.verdict) ? 'you' : 'none') : null), [t, w, s, now])
+  if (!t || !w || !item) return null
+  const goal = t.goalId ? s.goals.find((g) => g.id === t.goalId) : undefined
+  const open = w.decisions.filter((d) => !d.verdict).length
+  const busy = work.taskId === t.id
+  const redo = (hint: string) => {
+    if (!brainReady()) { s.say('Подключите умного помощника в Настройках, чтобы ассистент мог переделать'); return }
+    void doBase(t.id, { any: true, hint })
+  }
+  const setVerdict = (d: WorkDecision, verdict: string) => {
+    const decisions = w.decisions.map((x) => (x.id === d.id ? { ...x, verdict } : x))
+    s.updateTask(t.id, { work: { ...w, decisions } }, verdict === 'ok' ? `Вы согласились: ${d.chose}` : `Вы выбрали другой вариант: ${verdict}`)
+    if (verdict !== 'ok') redo(`вместо «${d.chose}» взять «${verdict}»`)
+  }
+  const send = () => {
+    const h = text.trim()
+    if (!h) return
+    setText('')
+    setFix(false)
+    redo(h)
+  }
+  return (
+    <article className={`dcard wpost ${open ? 's-you' : ''}`} aria-label={`Ассистент: ${t.title}`}>
+      <button className="dc-main" onClick={() => (goal ? s.openGoal(goal.id) : s.openTask(t.id))} aria-label={`Открыть: ${t.title}`}>
+        <StoryRing it={item} s={s} size={60} chip={false} />
+        <span className="dc-body">
+          <span className="dc-who"><b>Ассистент</b> · {ago(w.at, now)}<span className="ptag proc">Процесс</span></span>
+          <span className="dc-title">{goal ? `${goal.title}: ${t.title}` : t.title}</span>
+          <span className="dc-prog">
+            <span className="dc-bar"><i style={{ width: `${Math.max(w.share, 3)}%` }} /></span>
+            <span className="dc-pct">{w.share}%</span>
+          </span>
+        </span>
+      </button>
+      <div className="wp-body">
+        {busy ? (
+          <div className="wp-live"><RefreshCw size={15} className="spin" /> Переделываю… {work.text && <span className="wp-live-t">{work.text.slice(-160)}</span>}</div>
+        ) : (
+          <>
+            {w.steps.length > 0 && (
+              <ul className="wp-steps" aria-label="Что сделал">
+                {w.steps.map((x) => <li key={x}><Check size={15} strokeWidth={3} /> <span>{x}</span></li>)}
+              </ul>
+            )}
+            {w.approach && <p className="wp-why"><b>Почему так:</b> {w.approach}</p>}
+            {w.decisions.map((d) => <Choice key={d.id} d={d} onOk={() => setVerdict(d, 'ok')} onAlt={(a) => setVerdict(d, a)} />)}
+          </>
+        )}
+        {fix && (
+          <form className="wp-fix" onSubmit={(e) => { e.preventDefault(); send() }}>
+            <input className="inp" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Что поменять: «сначала тест, потом эскизы»" aria-label="Что поправить" enterKeyHint="send" />
+            <button className="dc-cta" type="submit" disabled={!text.trim()} aria-label="Отправить правку"><Send size={17} /></button>
+          </form>
+        )}
+      </div>
+      <div className="dc-acts">
+        <button className="dc-btn" onClick={() => setFix((v) => !v)} disabled={busy}><Pencil size={16} /> Поправить</button>
+        <button className="dc-btn" onClick={() => (goal ? s.openGoal(goal.id) : s.openTask(t.id))}>{goal ? 'Этапы' : 'Результат'} <ChevronRight size={16} /></button>
+      </div>
+    </article>
+  )
+}
+
+function Choice({ d, onOk, onAlt }: { d: WorkDecision; onOk: () => void; onAlt: (a: string) => void }) {
+  const done = !!d.verdict
+  return (
+    <div className={`wp-dec ${done ? 'done' : ''}`}>
+      <div className="wp-dec-k">Выбрал</div>
+      <div className="wp-dec-t">{d.chose}</div>
+      {d.why && <div className="wp-dec-why">{d.why}</div>}
+      {done ? (
+        <div className="wp-dec-v"><Check size={14} strokeWidth={3} /> {d.verdict === 'ok' ? 'Вы согласны' : `Вы выбрали: ${d.verdict}`}</div>
+      ) : (
+        <>
+          {d.alts.length > 0 && (
+            <div className="wp-alts" aria-label="Другие варианты">
+              {d.alts.map((a) => <button key={a} className="wp-alt" onClick={() => onAlt(a)}>Взять: {a}</button>)}
+            </div>
+          )}
+          <button className="dc-cta wp-ok" onClick={onOk}>Согласен</button>
+        </>
+      )}
+    </div>
+  )
+}
+
+// ───── Процесс: человек ─────
+
+const QUICK = [
+  { id: 'ok', label: 'Принято', text: 'Принято, спасибо!' },
+  { id: 'slow', label: 'Долго', text: 'Видел. Можно побыстрее? Если что-то мешает — напиши, помогу.' },
+  { id: 'wrong', label: 'Не так', text: '' },
+] as const
+
+/** Под ответом человека: быстрые реакции и комментарий ему по делу. Ниже — ваша переписка после его поста. */
+export function PeopleReact({ t, person, since }: { t: Task; person: Person; since: string }) {
+  const s = useStore()
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const name = firstName(person.name)
+  const after = s.messages.filter((m) => m.taskId === t.id && m.at > since && m.state !== 'cancelled').slice(-3)
+  const mine = after.filter((m) => m.from === 'assistant')
+  const picked = QUICK.find((q) => q.text && mine.some((m) => m.text === q.text))?.id
+  const react = (q: typeof QUICK[number]) => {
+    if (q.id === 'wrong') { setOpen(true); setText('Не так: '); return }
+    if (q.id === 'ok' && t.status === 'review') { s.decide(t.id, true); return }
+    s.tell(t.id, q.text)
+  }
+  const send = () => {
+    const x = text.trim()
+    if (!x || x === 'Не так:') return
+    s.tell(t.id, x)
+    setText('')
+    setOpen(false)
+  }
+  return (
+    <div className="preact">
+      <div className="pr-quick" role="group" aria-label={`Реакция для ${name}`}>
+        {/* Принять работу уже можно главной кнопкой карточки: второе «Принято» не нужно */}
+        {QUICK.filter((q) => !(q.id === 'ok' && (t.status === 'review' || t.decision?.kind === 'accept'))).map((q) => (
+          <button key={q.id} className={`pr-q q-${q.id} ${picked === q.id ? 'on' : ''}`} onClick={() => react(q)}>{q.label}</button>
+        ))}
+      </div>
+      {after.length > 0 && (
+        <div className="pr-thread">
+          {after.map((m) => <div key={m.id} className="pr-msg"><b>{m.from === 'assistant' ? 'Вы' : name}</b> {m.text}</div>)}
+        </div>
+      )}
+      {open ? (
+        <form className="wp-fix" onSubmit={(e) => { e.preventDefault(); send() }}>
+          <input className="inp" autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder={`Комментарий ${name}…`} aria-label={`Комментарий ${name}`} enterKeyHint="send" />
+          <button className="dc-cta" type="submit" disabled={!text.trim()} aria-label="Отправить"><Send size={17} /></button>
+        </form>
+      ) : (
+        <button className="pr-inp" onClick={() => setOpen(true)}>Комментарий {name}…</button>
+      )}
+    </div>
+  )
+}
+
+// ───── Знания ─────
+
+/** Статьи по делам в ленте. Пока лента открыта, по одной ищет следующую, если сегодня ещё можно. */
+export function LearnFeed({ s }: { s: S }) {
+  const learn = useLearn()
+  const smart = useSmart()
+  const [reading, setReading] = useState<Article | null>(null)
+  const [privacy, setPrivacy] = useState(false)
+  useEffect(() => {
+    if (!learn.prefs.on) return
+    const go = () => { void learnTick() }
+    const first = setTimeout(go, 2500)
+    const every = setInterval(go, 90_000)
+    return () => { clearTimeout(first); clearInterval(every) }
+  }, [learn.prefs.on, smart])
+  const shown = useMemo(() => shownArticles(learn.list, s, learn.prefs.perDay), [learn.list, s.tasks, s.goals, learn.prefs.perDay]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!learn.prefs.on) return null
+  return (
+    <>
+      {shown.map((a) => <LearnPost key={a.id} a={a} s={s} onRead={() => { setReading(a); patchArticle(a.id, { read: true }) }} onPrivacy={() => setPrivacy(true)} />)}
+      {learn.busy && !shown.length && (
+        <div className="lpost-wait"><BookOpen size={16} /> Ищу полезное по вашим делам…</div>
+      )}
+      {reading && <Reader a={learn.list.find((x) => x.id === reading.id) ?? reading} s={s} onClose={() => setReading(null)} onNext={(n) => setReading(n)} next={shown.find((x) => x.id !== reading.id && !x.read)} />}
+      {privacy && <SentSheet onClose={() => setPrivacy(false)} />}
+    </>
+  )
+}
+
+/** К какому делу статья и чьё оно. */
+function whose(a: Article, s: S): { label: string; task?: Task; person?: Person } {
+  const [kind, id] = a.key.split(':')
+  if (kind === 'goal') {
+    const g = s.goals.find((x) => x.id === id)
+    return { label: g ? `к проекту «${g.title}»` : '' }
+  }
+  const t = s.tasks.find((x) => x.id === id)
+  const person = t?.assigneeId ? s.people.find((p) => p.id === t.assigneeId) : undefined
+  return { label: t ? `к делу ${person ? `${firstName(person.name)} ` : ''}«${t.title}»` : '', task: t, person }
+}
+
+function LearnPost({ a, s, onRead, onPrivacy }: { a: Article; s: S; onRead: () => void; onPrivacy: () => void }) {
+  const w = whose(a, s)
+  return (
+    <article className="dcard lpost" aria-label={`Статья: ${a.title}`}>
+      <button className="lp-main" onClick={onRead}>
+        <span className="dc-who"><b>Знания</b> {w.label}<span className="ptag know">Знания</span></span>
+        {a.image ? (
+          <span className="lp-img"><img src={a.image.url} alt="" loading="lazy" referrerPolicy="no-referrer" /></span>
+        ) : null}
+        <span className="lp-title">{a.title}</span>
+        {a.lead && <span className="lp-lead">{a.lead}</span>}
+        <span className="lp-meta">{a.minutes} мин · {srcLine(a)}</span>
+      </button>
+      <div className="dc-acts">
+        <button className="dc-cta" onClick={onRead}><BookOpen size={17} /> Читать</button>
+        <button className={`dc-btn ic ${a.liked ? 'on' : ''}`} aria-label={a.liked ? 'Полезно' : 'Отметить: полезно'} onClick={() => patchArticle(a.id, { liked: !a.liked })}><Heart size={18} fill={a.liked ? 'currentColor' : 'none'} /></button>
+        <button className="dc-btn ic" aria-label="Не то: больше по этому делу не искать" onClick={() => { patchArticle(a.id, { hidden: true }); s.say('Понял, по этому делу больше не ищу') }}><X size={18} /></button>
+        <button className="dc-btn ic" aria-label="Что ушло в интернет" onClick={onPrivacy}><Lock size={16} /></button>
+      </div>
+    </article>
+  )
+}
+
+function srcLine(a: Article): string {
+  const wiki = a.sources.filter((x) => x.from === 'wiki').length
+  const sci = a.sources.filter((x) => x.from === 'science').length
+  const parts = [wiki ? 'Википедия' : '', sci ? `${sci} ${sci === 1 ? 'исследование' : 'исследования'}` : ''].filter(Boolean)
+  return parts.join(' + ') + (a.by === 'ai' ? ' · пересказ ассистента' : '')
+}
+
+/** Читалка: статья целиком, вывод для дела и «В дело», источники, следующая статья. */
+function Reader({ a, s, onClose, next, onNext }: { a: Article; s: S; onClose: () => void; next?: Article; onNext: (a: Article) => void }) {
+  const w = whose(a, s)
+  return (
+    <Sheet title={w.label || 'Статья'} onClose={onClose}>
+      <article className="reader">
+        {a.image && (
+          <figure className="rd-img">
+            <img src={a.image.url} alt="" referrerPolicy="no-referrer" />
+            <figcaption><a href={a.image.page} target="_blank" rel="noreferrer">{a.image.credit}</a></figcaption>
+          </figure>
+        )}
+        <h1 className="rd-title">{a.title}</h1>
+        <div className="rd-meta">{a.minutes} мин · {a.by === 'ai' ? 'пересказ ассистента по источникам' : 'Википедия, текст как есть'}</div>
+        {a.lead && <p className="rd-lead">{a.lead}</p>}
+        {a.paras.map((p, i) => (
+          <div key={i}>
+            <p className="rd-p">{p}</p>
+            {i === 1 && a.fact && <div className="rd-fact"><b>{a.fact.big}</b><span>{a.fact.text}</span></div>}
+          </div>
+        ))}
+        {a.forTask.length > 0 && (
+          <section className="rd-mean">
+            <h2>Что это значит для вашего дела</h2>
+            <ul>{a.forTask.map((x) => <li key={x}>{x}</li>)}</ul>
+            {a.added ? <div className="wp-dec-v"><Check size={14} strokeWidth={3} /> Добавлено в дело</div>
+              : <button className="dc-cta" onClick={() => { const n = addToTask(a); s.say(n ? `Добавил в дело: ${n}` : 'Эти пункты уже есть в деле') }}><Plus size={17} /> В дело</button>}
+          </section>
+        )}
+        <section className="rd-src">
+          <h2>Источники</h2>
+          {a.sources.map((x, i) => <a key={x.url} href={x.url} target="_blank" rel="noreferrer">[{i + 1}] {x.title} · {x.from === 'science' ? 'OpenAlex' : 'Википедия'}</a>)}
+          {a.by === 'wiki' && <p className="small muted">Текст Википедии, лицензия CC BY-SA. Авторы — на странице статьи.</p>}
+        </section>
+        {next && (
+          <button className="rd-next" onClick={() => { patchArticle(next.id, { read: true }); onNext(next) }}>
+            <Sparkles size={18} />
+            <span><span className="small muted">Следующая · {whose(next, s).label}</span><b>{next.title}</b></span>
+            <ChevronRight size={18} />
+          </button>
+        )}
+      </article>
+    </Sheet>
+  )
+}
+
+/** Что уходило в интернет сегодня и настройки ленты знаний. */
+function SentSheet({ onClose }: { onClose: () => void }) {
+  const learn = useLearn()
+  const now = useNow()
+  const start = new Date(now); start.setHours(0, 0, 0, 0)
+  const today = learn.sent.filter((x) => new Date(x.at) >= start).slice().reverse()
+  return (
+    <Sheet title="Что ушло в интернет" onClose={onClose}>
+      <p className="small muted">Только темы дел. Имена, телефоны, суммы, адреса и переписка не уходят никогда.</p>
+      {today.length ? (
+        <ul className="sent-list">
+          {today.map((x, i) => <li key={i}><b>«{x.q}»</b><span>{x.to} · {new Date(x.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</span></li>)}
+        </ul>
+      ) : <p className="small muted">Сегодня ничего не уходило.</p>}
+      <div className="sent-set">
+        <label className="sent-row"><span>Статьи по моим делам</span><input type="checkbox" checked={learn.prefs.on} onChange={(e) => setLearnPrefs({ on: e.target.checked })} /></label>
+        <label className="sent-row"><span>И по делам моих людей</span><input type="checkbox" checked={learn.prefs.people} onChange={(e) => setLearnPrefs({ people: e.target.checked })} /></label>
+        <div className="sent-row"><span>Новых статей в день</span>
+          <span className="stepper">
+            <button className="icon-btn" aria-label="Меньше" onClick={() => setLearnPrefs({ perDay: Math.max(1, learn.prefs.perDay - 1) })}><Minus size={16} /></button>
+            <b>{learn.prefs.perDay}</b>
+            <button className="icon-btn" aria-label="Больше" onClick={() => setLearnPrefs({ perDay: Math.min(PER_DAY_MAX, learn.prefs.perDay + 1) })}><Plus size={16} /></button>
+          </span>
+        </div>
+      </div>
+    </Sheet>
+  )
+}

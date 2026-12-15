@@ -3,7 +3,7 @@
 // сделал и что осталось. В интернет модель не ходит, поэтому свежие данные даёт готовыми ссылками поиска.
 
 import { searchLink } from '../life'
-import type { Prepared, Task } from '../../types'
+import type { Prepared, Task, WorkLog } from '../../types'
 
 export interface Offer {
   /** Что сделает ассистент: «структуру анализа и что проверить». */
@@ -59,11 +59,17 @@ export const EXEC_SYSTEM = `Ты — личный ассистент, котор
 - (2–4 пункта: что человеку проверить или доделать)
 НАЙТИ:
 - (1–3 поисковых запроса, если нужны свежие данные; иначе пусто)
+КАК ДЕЛАЛ:
+- (2–4 пункта: что ты сделал по шагам, коротко, с цифрами, если есть: «Сравнил 5 вариантов по цене и весу»)
+РЕШЕНИЯ:
+- (1–3 главных выбора, каждый в одну строку так: выбрал … | почему … | другие варианты: …; …)
+ПОДХОД: (одна фраза: почему начал именно так)
 ГОТОВО: (число от 10 до 90 — какую часть работы ты сделал)`
 
-export function execPrompt(t: Pick<Task, 'title' | 'notes'>, o: Offer, sources?: string): { system: string; user: string } {
+export function execPrompt(t: Pick<Task, 'title' | 'notes'>, o: Offer, sources?: string, hint?: string): { system: string; user: string } {
   const lines = [`Задача: ${t.title.trim()}`, `Что нужно: ${o.brief}`]
   if (t.notes?.trim()) lines.push(`Заметка: ${t.notes.trim().slice(0, 400)}`)
+  if (hint?.trim()) lines.push(`Владелец посмотрел прошлую версию и просит: ${hint.trim().slice(0, 400)}. Переделай с учётом этого.`)
   if (sources) lines.push(`Что я нашёл в интернете (опирайся на это, где уместно ставь номер источника, например [1]):\n${sources}`)
   return { system: EXEC_SYSTEM, user: lines.join('\n') }
 }
@@ -73,27 +79,68 @@ export interface ExecResult {
   left: string[]
   search: string[]
   share: number
+  /** Что сделал по шагам. */
+  steps: string[]
+  /** Главные выборы с причиной и другими вариантами. */
+  decisions: { chose: string; why: string; alts: string[] }[]
+  approach?: string
 }
 
-const bullets = (s: string): string[] =>
-  s.split('\n').map((x) => x.replace(/^\s*[-•*\d.)]+\s*/, '').trim()).filter((x) => x.length > 2 && /[а-яё]/i.test(x)).slice(0, 5)
+const bullets = (s: string, n = 5): string[] =>
+  s.split('\n').map((x) => x.replace(/^\s*[-•*\d.)]+\s*/, '').trim()).filter((x) => x.length > 2 && /[а-яё]/i.test(x)).slice(0, n)
+
+/** Разделы ответа по порядку: так разбор не зависит от того, какие из них модель пропустила. */
+const HEADS = ['ОСНОВА', 'ОСТАЛОСЬ ВАМ', 'НАЙТИ', 'КАК ДЕЛАЛ', 'РЕШЕНИЯ', 'ПОДХОД', 'ГОТОВО'] as const
+type Head = typeof HEADS[number]
+
+function sections(s: string): Partial<Record<Head, string>> {
+  const at: { h: Head; i: number; body: number }[] = []
+  for (const h of HEADS) {
+    const m = new RegExp(`(^|\\n)\\s*${h.replace(' ', '\\s+')}\\s*:`, 'i').exec(s)
+    if (m) at.push({ h, i: m.index, body: m.index + m[0].length })
+  }
+  at.sort((a, b) => a.i - b.i)
+  const out: Partial<Record<Head, string>> = {}
+  at.forEach((x, k) => { out[x.h] = s.slice(x.body, k + 1 < at.length ? at[k + 1].i : s.length).trim() })
+  return out
+}
+
+/** «выбрал сетку | почему: дышит | другие варианты: экокожа; ткань» → части. */
+export function readDecision(line: string): { chose: string; why: string; alts: string[] } | null {
+  const parts = line.split('|').map((x) => x.trim())
+  const chose = parts[0].replace(/^(я\s+)?выбрал[аи]?\s*:?\s*/i, '').trim()
+  if (chose.length < 2) return null
+  const why = (parts[1] ?? '').replace(/^почему\s*:?\s*/i, '').trim()
+  const alts = (parts[2] ?? '').replace(/^(другие\s+)?(варианты|альтернативы)\s*:?\s*/i, '').split(/\s*[;,]\s*/).map((x) => x.trim()).filter((x) => x.length > 1 && !/^(нет|—|-)$/i.test(x)).slice(0, 3)
+  return { chose: chose.slice(0, 120), why: why.slice(0, 240), alts }
+}
 
 /** Разбирает ответ модели. Если разметку она не соблюла, весь текст считаем основой. */
 export function readExec(raw: string, fallbackShare: number): ExecResult | null {
   const s = raw.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/\*\*/g, '').trim()
   if (s.length < 40 || !/[а-яё]/i.test(s)) return null
-  const pick = (name: string, next: string[]) => {
-    const m = s.match(new RegExp(`${name}\\s*:?\\s*\\n?([\\s\\S]*?)(?=${next.map((n) => `\\n\\s*${n}`).join('|') || '$'}|$)`, 'i'))
-    return m?.[1]?.trim() ?? ''
-  }
-  const has = /ОСНОВА\s*:/i.test(s)
-  const base = has ? pick('ОСНОВА', ['ОСТАЛОСЬ', 'НАЙТИ', 'ГОТОВО']) : s
-  const left = bullets(pick('ОСТАЛОСЬ ВАМ', ['НАЙТИ', 'ГОТОВО']))
-  const search = bullets(pick('НАЙТИ', ['ГОТОВО'])).slice(0, 3)
+  const sec = sections(s)
+  const base = sec['ОСНОВА'] ?? s
+  const left = bullets(sec['ОСТАЛОСЬ ВАМ'] ?? '')
+  const search = bullets(sec['НАЙТИ'] ?? '').slice(0, 3)
+  const steps = bullets(sec['КАК ДЕЛАЛ'] ?? '', 4)
+  const decisions = bullets(sec['РЕШЕНИЯ'] ?? '', 3).map(readDecision).filter((x): x is NonNullable<typeof x> => !!x)
+  const approach = sec['ПОДХОД']?.split('\n')[0].trim() || undefined
   const n = Number(s.match(/ГОТОВО\s*:?\s*(\d{1,3})/i)?.[1])
   const share = Number.isFinite(n) && n >= 5 && n <= 95 ? Math.round(n / 5) * 5 : fallbackShare
   if (base.length < 30) return null
-  return { base: base.slice(0, 4000), left, search, share }
+  return { base: base.slice(0, 4000), left, search, share, steps, decisions, approach: approach?.slice(0, 200) }
+}
+
+/** Отчёт о работе для поста «Процесс» в ленте. */
+export function workOf(r: ExecResult, at: string, id: () => string): WorkLog {
+  return {
+    at,
+    share: r.share,
+    approach: r.approach,
+    steps: r.steps,
+    decisions: r.decisions.map((d) => ({ id: id(), ...d })),
+  }
 }
 
 /** Только то, что модель успела написать в разделе ОСНОВА: для живого показа по мере написания. */
