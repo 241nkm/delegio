@@ -199,3 +199,28 @@ describe('Разложить простое дело по смыслу', () => {
     expect(styleOf({ ...EMPTY, runs: 3, free: 3, freeChars: 150, taps: 3 })).toBe('detailed')
   })
 })
+
+import { mergeSense, senseOf } from '../ai/sense'
+
+describe('Суть дела до записи', () => {
+  const NOW = new Date(2026, 11, 15, 14, 0)
+  const d = makeSeed()
+  const ctx = { people: d.people, tasks: [], spaceId: d.spaces[0].id, now: NOW }
+  it('новое устройство с нуля — проект, без кнопок «Сегодня, Завтра»', () => {
+    expect(senseOf('Создать с нуля капсульный эндоскоп нового типа', ctx).scale).toBe('project')
+    expect(senseOf('Открыть кофейню', ctx).scale).toBe('project')
+  })
+  it('срок под дело: звонок — сегодня, покупка — до выходных', () => {
+    expect(senseOf('Позвонить в банк', ctx).when[0].label).toBe('Сегодня')
+    expect(senseOf('Купить сыну зимнюю куртку', ctx).when[0].label).toBe('До выходных')
+    expect(senseOf('Поменять резину на машине', ctx).roles).toEqual(['driver'])
+  })
+  it('ответ модели меняет масштаб и роли, мусор отбрасывается', () => {
+    const base = senseOf('Сделать прибор для мамы', ctx)
+    const m = mergeSense(base, { scale: 'project', days: 400, roles: ['engineer', 'nonsense'], note: 'Проект на год' }, ctx, 'Сделать прибор для мамы')
+    expect(m.scale).toBe('project')
+    expect(m.roles).toEqual(['engineer'])
+    expect(m.note).toBe('Проект на год')
+    expect(mergeSense(base, null, ctx, 'x')).toBe(base)
+  })
+})

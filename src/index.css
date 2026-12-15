@@ -956,6 +956,19 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .days-pick { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--card, #fff); border: 1px solid var(--line, #e6e6ea); }
 .days-pick label { font-weight: 600; }
 .days-pick input[type=range] { accent-color: var(--accent); height: 28px; }
+
+/* «Понял так»: срок и люди под дело, по строкам с подписью, а не облаком */
+.sense { display: flex; flex-direction: column; gap: 8px; padding: 0 6px; }
+.sense .srow { display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.sense .srow::-webkit-scrollbar { display: none; }
+.sense .srow.wrap { flex-wrap: wrap; overflow: visible; }
+.sense .srow .pill { flex: 0 0 auto; }
+.sense .srow .pill small { color: var(--text2); font-weight: 400; }
+.sense .slbl { flex: 0 0 auto; min-width: 40px; font-size: 13px; color: var(--text2); }
+.sense .split-link { align-self: flex-start; font-weight: 600; padding: 4px 0; }
+.heard .sense-note { display: block; margin-top: 2px; color: var(--accent-h, #3B30D0); }
+.heard .sense-think { color: var(--text2); }
+.bar .under .heard { white-space: normal; flex: 1 1 auto; }
 .compose .rec-done { min-height: 40px; padding: 8px 22px; }
 /* Строка ввода в листе нового дела: общий .line (линия дел) не должен её ломать */
 .bar .line { flex-direction: row; position: static; }
