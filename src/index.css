@@ -1048,3 +1048,6 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .chat-msg.cm-me { align-items: flex-end; text-align: right; }
 .chat-msg .bub { max-width: 86%; width: fit-content; text-align: left; margin: 0; writing-mode: horizontal-tb; }
 .bub.wait { opacity: .72; outline: 1.5px dashed #9B3CFF; outline-offset: 2px; }
+.addp { display: flex; gap: 10px; align-items: stretch; width: 100%; }
+.addp .ik-open { flex: 1 1 auto; justify-content: center; }
+.addp-mic { flex: 0 0 auto; width: 56px; border: 0; border-radius: 16px; background: var(--grad-you); color: #FFF; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 8px 20px -8px rgba(155, 60, 255, .6); }
