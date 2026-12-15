@@ -10,10 +10,10 @@ import { MEMO_KINDS } from './ai/life'
 import { checkResult, parsePhrase, parseReply, type ParseResult } from './ai/parser'
 import { GROUP_COLORS, membersOf } from './core/groups'
 import { addMonths, type Plan } from './ai/planner'
-import { roleLabel as roleName } from './ai/roles'
+import { isChild, roleLabel as roleName } from './ai/roles'
 import { handoff, isPending } from './core/channels'
 import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
-import { canMessage, isOverdue, levelWith } from './core/metrics'
+import { canMessage, inQuietHours, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
 import { allows, planNow, WHY } from './core/plan'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
@@ -158,6 +158,8 @@ interface Actions {
   connectBot(token: string): Promise<string | null>
   disconnectBot(): void
   /** Забирает у бота новые сообщения: приглашения и ответы исполнителей. */
+  /** Ссылка, по которой владелец подключает к боту себя: всё, что он туда пишет или пересылает, становится делом. */
+  ownerBotLink(): string | null
   pollBot(): Promise<void>
   resetDemo(): void
   clearAll(): void
@@ -234,6 +236,26 @@ export const useStore = create<State>((set, get) => {
     if (!p || !canMessage(p)) return null
     const m = push({ personId, from: 'assistant', text, taskId, state: 'sent' })
     return deliver(m) ? { ...m, sending: true } : m
+  }
+
+  /** Напоминание из лестницы: помечаем ступень, по ней ассистент выбирает следующее. */
+  const postNudge = (personId: string, text: string, taskId: string, step: 1 | 2 | 3): Message | null => {
+    const p = person(personId)
+    if (!p || !canMessage(p)) return null
+    const m = push({ personId, from: 'assistant', text, taskId, state: 'sent', nudge: step })
+    return deliver(m) ? { ...m, sending: true } : m
+  }
+
+  /** Ребёнок сделал несколько дел за неделю: тихо подсказать родителю похвалить его лично. Не чаще раза в неделю. */
+  const praiseKid = (personId?: string) => {
+    const p = person(personId)
+    if (!p || !isChild(p)) return
+    const week = Date.now() - 7 * 864e5
+    if (p.praisedAt && new Date(p.praisedAt).getTime() > week) return
+    const done = get().tasks.filter((x) => x.assigneeId === p.id && x.status === 'done' && x.doneAt && new Date(x.doneAt).getTime() > week)
+    if (done.length < 3) return
+    get().updatePerson(p.id, { praisedAt: iso() })
+    set((st) => ({ notices: [{ id: uid(), at: iso(), spaceId: p.spaceId, personId: p.id, text: say.praiseHint(p, done.map((x) => x.title)) }, ...st.notices] }))
   }
 
   /** Что известно о разговоре с человеком: давно ли писали и писали ли уже по этому проекту. */
@@ -470,6 +492,7 @@ export const useStore = create<State>((set, get) => {
         if (accept) {
           get().setStatus(taskId, 'done', 'Результат принят')
           offer('Принято, дело закрыто. Ответ исполнителю готов', pid ? post(pid, say.accepted(t, person(pid)), taskId) : null)
+          praiseKid(pid)
         } else {
           patchTask(taskId, { status: 'doing', decision: undefined }, note?.trim() ? `Возвращено с замечанием: ${note.trim()}` : 'Возвращено на доработку')
           offer('Вернул на доработку. Сообщение исполнителю готово', pid ? post(pid, say.returned(t, note ?? '', person(pid)), taskId) : null)
@@ -705,7 +728,11 @@ export const useStore = create<State>((set, get) => {
         patchTask(t.id, { status: 'review', decision: { kind: 'accept', text: `${first} сообщает, что готово. Принять результат?`, note: checkResult(t.criterion, body) } }, quote)
       } else if (intent.type === 'reschedule') {
         asReschedule(intent.due)
+      } else if (intent.type === 'decline') {
+        patchTask(t.id, { decision: { kind: 'question', text: `${first} не сможет: «${body}». Передать дело другому или сделать самим?` } }, quote)
       } else if (intent.type === 'promise') {
+        // Обещание его же словами: напоминание потом процитирует его
+        patchTask(t.id, { promise: { text: body, at: iso(), due: intent.due?.toISOString() } })
         if (intent.due && t.due && intent.due.getTime() > new Date(t.due).getTime() && !(intent.due.getHours() === 0 && fmtDue(intent.due.toISOString()) === fmtDue(t.due))) asReschedule(intent.due)
         else patchTask(t.id, { status: t.status === 'todo' ? 'doing' : t.status }, quote)
       } else if (intent.type === 'doing' || intent.type === 'yes') {
@@ -725,21 +752,34 @@ export const useStore = create<State>((set, get) => {
         set((st) => ({ messages: st.messages.map((m) => (m.state === 'scheduled' && m.sendAt && new Date(m.sendAt) <= now ? { ...m, state: 'sent' as const, at: now.toISOString(), sendAt: undefined } : m)) }))
       if (!s.settings.onboarded) return
       announceReady(24 * 3600e3)
+      // Лестница напоминаний: не чаще раза в сутки, не в тихие часы, не больше трёх подряд без ответа
+      if (inQuietHours(now, s.settings)) return
       for (const t of get().tasks) {
-        if (!t.assigneeId || !t.due || t.decision || t.status === 'done' || t.status === 'review' || t.announced === false) continue
+        if (!t.assigneeId || t.decision || t.status === 'done' || t.status === 'review' || t.announced === false) continue
         const p = person(t.assigneeId)
         if (!p || !canMessage(p) || levelWith(p, s.settings) < 1) continue
         const about = get().messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled')
         const last = about[about.length - 1]
-        // Не чаще раза в сутки, и не раньше, чем владелец отправит предыдущее сообщение по этому делу
+        // Не раньше, чем владелец отправит предыдущее сообщение по этому делу
         if (last && (now.getTime() - new Date(last.at).getTime() < 20 * 3600e3 || about.some((m) => isPending(m, now)))) continue
-        if (isOverdue(t, now)) {
-          const m = post(p.id, say.overduePing(p, t, ctxOf(p, t, now)), t.id)
-          log(t.spaceId, `${did(m)} вопрос про просроченное «${t.title}»: ${p.name}.`, m?.id)
-        } else if (t.status === 'todo' && new Date(t.due).getTime() - now.getTime() < 24 * 3600e3) {
-          const m = post(p.id, say.remind(p, t, ctxOf(p, t, now)), t.id)
-          log(t.spaceId, `${did(m)} напоминание про «${t.title}»: ${p.name}.`, m?.id)
+        // Ступень считаем с последнего ответа человека: ответил — лестница начинается заново
+        const lastReply = about.reduce((a, m) => (m.from === 'them' ? Math.max(a, new Date(m.at).getTime()) : a), 0)
+        const steps = about.filter((m) => m.nudge && new Date(m.at).getTime() > lastReply).length
+        const promised = t.promise?.due && new Date(t.promise.due).getTime() > lastReply - 1 ? new Date(t.promise.due) : undefined
+        // Когда пора: срок ближе суток, или наступил день, который человек сам назвал
+        const dueSoon = !!t.due && new Date(t.due).getTime() - now.getTime() < 24 * 3600e3
+        const promiseDay = !!promised && promised.getTime() - now.getTime() < 12 * 3600e3
+        if (!steps && !dueSoon && !promiseDay) continue
+        if (steps >= 3) {
+          if (t.history.some((h) => h.text === 'Три напоминания без ответа' && new Date(h.at).getTime() > lastReply)) continue
+          // Четвёртого напоминания нет: дальше говорит владелец
+          patchTask(t.id, { decision: { kind: 'question', text: say.talkInPerson(p, t) } }, 'Три напоминания без ответа')
+          continue
         }
+        if (steps === 0 && t.status === 'doing' && !promiseDay && !isOverdue(t, now)) continue
+        const step = (steps + 1) as 1 | 2 | 3
+        const m = postNudge(p.id, say.nudge(p, t, step, ctxOf(p, t, now)), t.id, step)
+        log(t.spaceId, `${did(m)} напоминание ${step} из 3 про «${t.title}»: ${p.name}.`, m?.id)
       }
     },
 
@@ -814,7 +854,7 @@ export const useStore = create<State>((set, get) => {
         const help = helpFor(r.title)
         const t = a.addTask({
           title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, withIds: r.withIds.length ? r.withIds : undefined,
-          priority: r.priority, recur: r.recur, spaceId: r.spaceId, source: 'ai', announced: r.assigneeId ? true : undefined, place: r.place,
+          priority: r.priority, recur: r.recur, spaceId: r.spaceId, source: 'ai', announced: r.assigneeId ? true : undefined, place: r.place, why: r.why,
           history: [{ at: iso(), text: `Из фразы: «${raw}»` }],
           ...(help ? { prepared: help.prepared, checklist: help.checklist?.map((text) => ({ id: uid(), text, done: false })) } : {}),
         })
@@ -1011,8 +1051,15 @@ export const useStore = create<State>((set, get) => {
       }
     },
     disconnectBot: () => {
-      set((s) => ({ settings: { ...s.settings, tgToken: undefined, tgBot: undefined, tgOffset: undefined }, people: s.people.map((p) => ({ ...p, tgChat: undefined })) }))
+      set((s) => ({ settings: { ...s.settings, tgToken: undefined, tgBot: undefined, tgOffset: undefined, tgOwnerChat: undefined, tgOwnerKey: undefined }, people: s.people.map((p) => ({ ...p, tgChat: undefined })) }))
       get().say('Бот отключён. Сообщения снова готовлю для отправки вручную')
+    },
+    ownerBotLink: () => {
+      const st = get().settings
+      if (!st.tgBot) return null
+      const key = st.tgOwnerKey ?? uid().replace(/-/g, '').slice(0, 16)
+      if (!st.tgOwnerKey) get().setSettings({ tgOwnerKey: key })
+      return `https://t.me/${st.tgBot}?start=own_${key}`
     },
     pollBot: async () => {
       const token = get().settings.tgToken
@@ -1027,6 +1074,29 @@ export const useStore = create<State>((set, get) => {
           const chat = msg.chat.id
           const start = text.match(/^\/start(?:\s+(\S+))?/)
           const owner = firstName(get().settings.userName)
+          const plain = (t: string) => tg(token, 'sendMessage', { chat_id: chat, text: t, reply_markup: JSON.stringify({ remove_keyboard: true }) }).catch(() => {})
+          const key = get().settings.tgOwnerKey
+          if (start && key && start[1] === `own_${key}`) {
+            get().setSettings({ tgOwnerChat: chat })
+            plain('Готово, это ваш чат с ассистентом. Пишите сюда дела или пересылайте сообщения из других чатов: «Принести поделку к 20-му» станет делом со сроком.')
+            get().say('Ваш Telegram подключён: пересылайте боту сообщения, и они станут делами')
+            continue
+          }
+          if (chat === get().settings.tgOwnerChat && !start) {
+            // Владелец пишет или пересылает своему боту: разбираем как фразу из строки ввода
+            const a = get()
+            const r = parsePhrase(text, { people: a.people, spaces: a.spaces, spaceId: a.ui.spaceId })
+            if (r.kind === 'task') {
+              a.apply(r, text)
+              const t = get().tasks[0]
+              const who = person(t?.assigneeId)
+              plain(t ? `Записал: «${t.title}»${t.due ? `, ${fmtDue(t.due, t.hasTime)}` : ''}${who ? `. Поручил: ${firstName(who.name)}` : ''}` : 'Записал')
+            } else {
+              set((st) => ({ inbox: [{ id: uid(), at: iso(), spaceId: a.ui.spaceId, source: 'telegram', from: 'Вы', text }, ...st.inbox] }))
+              plain('Положил во «Входящие»: разберём в приложении')
+            }
+            continue
+          }
           if (start) {
             const p = get().people.find((x) => x.id === start[1])
             if (!p) {
