@@ -107,17 +107,21 @@ export function Check({ on, ai, onClick, label }: { on: boolean; ai?: boolean; o
 /** Панель справа (на телефоне — снизу) для дела, человека или записи. */
 export function Sheet({ title, onClose, children, actions }: { title?: string; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  // onClose приходит новой функцией при каждой отрисовке. Эффект не должен перезапускаться от этого:
+  // иначе фокус после каждой буквы уходил на сам лист и клавиатура телефона закрывалась.
+  const close = useRef(onClose)
+  close.current = onClose
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
     document.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    ref.current?.focus()
+    ref.current?.focus({ preventScroll: true })
     return () => {
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
     }
-  }, [onClose])
+  }, [])
   return (
     <>
       <div className="scrim" onClick={onClose} />

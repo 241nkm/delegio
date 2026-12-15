@@ -1,0 +1,81 @@
+// Проверка на экране телефона (iPhone 13 и Pixel 7): ввод в полях не теряет фокус, перенос срока,
+// сообщение исполнителю, новое дело через большую кнопку, свайп «готово».
+// Запуск: npm run build && npx vite preview --port 4173 & node e2e/mobile.mjs
+import { createRequire } from 'node:module'
+
+// Playwright берётся из установленного в системе (в проект не добавлен, чтобы не утяжелять сборку)
+const { chromium, devices } = createRequire(import.meta.url)('playwright')
+
+const URL = process.env.URL ?? 'http://localhost:4173/'
+const fails = []
+const check = (ok, what) => { console.log(`${ok ? '✓' : '✗'} ${what}`); if (!ok) fails.push(what) }
+
+async function typeKeepsFocus(p, selector, text, what) {
+  await p.click(selector)
+  let lost = 0
+  for (const ch of text) {
+    await p.keyboard.type(ch)
+    await p.waitForTimeout(30)
+    if (!(await p.evaluate((sel) => document.activeElement === document.querySelector(sel), selector))) lost++
+  }
+  check(lost === 0, `${what}: фокус не уходит после каждой буквы (потерь: ${lost})`)
+  check((await p.inputValue(selector)) === text, `${what}: введено целиком`)
+}
+
+for (const name of ['iPhone 13', 'Pixel 7']) {
+  console.log(`\n${name}`)
+  const b = await chromium.launch()
+  const ctx = await b.newContext({ ...devices[name], locale: 'ru-RU' })
+  await ctx.addInitScript(() => { delete window.webkitSpeechRecognition; delete window.SpeechRecognition; window.open = () => null })
+  const p = await ctx.newPage()
+  const errors = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto(URL)
+  await p.click('text=Сначала посмотреть на примере')
+
+  // Своё дело: заметка, шаг, перенос срока
+  await p.locator('.rrow', { hasText: 'Подписать договор' }).click()
+  await p.click('text=Подробнее: шаги, критерий, история')
+  await typeKeepsFocus(p, '#t-notes', 'Позвонить юристу 2025', 'Заметка')
+  await typeKeepsFocus(p, 'input[aria-label="Новый шаг"]', 'Скан 12 страниц', 'Новый шаг')
+  await p.locator('.fix button', { hasText: 'На завтра' }).click()
+  const toast = await p.locator('.toast').innerText()
+  check(/кольцо получит знак/.test(toast), `После переноса понятно, что будет: «${toast.trim()}»`)
+  await p.goBack()
+
+  // Дело у исполнителя: написать ему
+  await p.click('.nv >> nth=0')
+  await p.locator('.rrow', { hasText: 'Отчёт за ноябрь' }).click()
+  await typeKeepsFocus(p, '#t-msg', 'Как успехи? 2 вопроса', 'Сообщение исполнителю')
+  await p.click('form:has(#t-msg) button[type=submit]')
+  const sent = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).messages.some((m) => m.text === 'Как успехи? 2 вопроса'))
+  check(sent, 'Сообщение исполнителю записано и привязано к делу')
+  await p.goBack()
+
+  // Новое дело большой кнопкой
+  await p.click('.big-mic')
+  await typeKeepsFocus(p, '#cmd', 'Маша, английский к пятнице', 'Новое дело')
+  check(await p.locator('.compose .send').isVisible(), 'Видно, как ассистент понял фразу, и кнопку подтверждения')
+  await p.click('.compose .send')
+  check(await p.locator('.rrow', { hasText: 'английский' }).count() > 0, 'Новое дело появилось в списке')
+
+  // Свайп вправо — готово
+  const row = p.locator('.rrow', { hasText: 'английский' }).first()
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  await p.waitForTimeout(200)
+  const box = await row.boundingBox()
+  await p.mouse.move(box.x + 30, box.y + box.height / 2)
+  await p.mouse.down()
+  await p.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 3 })
+  await p.mouse.move(box.x + 200, box.y + box.height / 2, { steps: 6 })
+  await p.mouse.up()
+  await p.waitForTimeout(300)
+  const swiped = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).tasks.find((t) => /английский/i.test(t.title))?.status)
+  check(swiped === 'done', `Свайп вправо отмечает дело готовым (статус: ${swiped})`)
+
+  check(errors.length === 0, `Без ошибок на странице ${errors.join('; ')}`)
+  await b.close()
+}
+
+console.log(fails.length ? `\nНе прошло: ${fails.length}` : '\nВсё прошло')
+process.exit(fails.length ? 1 : 0)

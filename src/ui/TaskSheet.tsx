@@ -48,6 +48,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const tasks = useStore((s) => s.tasks)
   const messages = useStore((s) => s.messages)
   const botOn = useStore((s) => !!s.settings.tgToken)
+  const notifyOn = useStore((s) => !!s.settings.notify)
   const goal = useStore((s) => s.goals.find((g) => g.id === t.goalId))
   const a = useStore.getState
   const person = people.find((p) => p.id === t.assigneeId)
@@ -56,6 +57,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const [draft, setDraft] = useState(t.decision?.kind === 'draft' ? t.decision.draft : '')
   const [item, setItem] = useState('')
   const [reply, setReply] = useState('')
+  const [msg, setMsg] = useState('')
   const [allHistory, setAllHistory] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [full, setFull] = useState(false)
@@ -179,6 +181,9 @@ export function TaskSheet({ task: t }: { task: Task }) {
               <input id="t-time" className="inp" type="time" value={toTimeInput(t.due, t.hasTime)} disabled={!t.due} onChange={(e) => setDue(toDateInput(t.due), e.target.value)} />
             </div>
           </div>
+          {!person && t.due && !done && (
+            <span className="tiny muted" style={{ marginTop: -8 }}>Напомню {t.hasTime ? 'за 15 минут до времени' : 'в день срока'}: кольцо получит знак «ваш ход»{notifyOn ? ' и придёт оповещение на телефон' : '. Оповещения сейчас выключены, их можно включить на главном экране или в настройках'}.</span>
+          )}
           <div className="field">
             <span className="label">Кто делает</span>
             <div className="row">
@@ -215,6 +220,17 @@ export function TaskSheet({ task: t }: { task: Task }) {
               <button className="btn line" type="submit" disabled={!item.trim()}>Добавить</button>
             </form>
           )}
+        </div>
+      )}
+
+      {person && !done && (
+        <div className="field">
+          <label htmlFor="t-msg">Написать {firstName(person.name)}</label>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); a().tell(t.id, msg); setMsg('') }}>
+            <input id="t-msg" className="inp grow" style={{ flex: '1 1 180px' }} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Например: «как успехи?»" enterKeyHint="send" />
+            <button className="btn dark" type="submit" disabled={!msg.trim()}>Отправить</button>
+          </form>
+          <span className="tiny muted">{person.tgChat && botOn ? 'Уйдёт через вашего Telegram-бота, ответ вернётся сюда.' : `Откроется ${channelName(person.channel)} с этим текстом, останется нажать «Отправить».`}</span>
         </div>
       )}
 
