@@ -90,6 +90,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const [answer, setAnswer] = useState<string | null>(null)
   const [assist, setAssist] = useState(true)
   const [think, setThink] = useState<{ title: string; b: BrainSense | null } | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
+  useEffect(() => { setChosen(null) }, [think])
   const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
@@ -227,6 +229,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     return () => { live = false; window.clearTimeout(id) }
   }, [title, listening, brainOn])
   const thinking = brainOn && !!title && think?.title !== title
+  // Пока ИИ думает, «Срок» и «Кто» не показываем: он сам решит, нужны ли они
   const project = sense?.scale === 'project' || bare?.kind === 'plan'
   const split = () => {
     const s = useStore.getState()
@@ -264,10 +267,12 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     for (const r of all) s.apply(r, raw)
     const first = all[0]
     // Уточнение уходит в заметку дела, а то, что ассистент обещал сделать, он начинает сразу
-    if (first.kind === 'task' && (answer || sense?.help || (assist && sense?.assist && brainOn))) {
+    if (first.kind === 'task' && (answer || sense?.help || sense?.icon || (assist && sense?.assist && brainOn))) {
       const made = useStore.getState().tasks.find((t) => !before.has(t.id))
       if (made) {
         if (answer && sense?.ask) s.updateTask(made.id, { notes: [made.notes, `${sense.ask.text.replace(/\?$/, '')}: ${answer}`].filter(Boolean).join('\n') })
+        if (sense?.icon && !made.icon) s.updateTask(made.id, { icon: sense.icon })
+        if (chosen) s.updateTask(made.id, { notes: [useStore.getState().tasks.find((t) => t.id === made.id)?.notes, `Выбрал: ${chosen}`].filter(Boolean).join('\n') })
         if (sense?.help) s.updateTask(made.id, { prepared: { kind: 'list', title: sense.help.title, items: sense.help.items, note: 'Подобрал ассистент по своим знаниям. Рейтинги и наличие проверьте перед выбором.' } }, 'Ассистент подобрал варианты')
         if (assist && sense?.assist && brainOn) void doBase(made.id)
       }
@@ -286,6 +291,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     setWho(null)
     setPicking(null)
     setAnswer(null)
+    setChosen(null)
     setAssist(true)
     onClose()
   }
@@ -398,11 +404,16 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
           {sense?.help && (
             <div className="shelp" aria-label={sense.help.title}>
               <b>{sense.help.title}</b>
-              <ol>{sense.help.items.map((x) => <li key={x}>{x}</li>)}</ol>
-              <span className="tiny muted">Сохраню в деле. Рейтинги проверьте перед выбором</span>
+              {/* Варианты выбираются нажатием; после выбора ассистент задаёт следующий вопрос */}
+              <div className="hopts" role="radiogroup" aria-label={sense.help.title}>
+                {sense.help.items.map((x) => (
+                  <button key={x} role="radio" aria-checked={chosen === x} className={`hopt ${chosen === x ? 'on' : ''}`} onClick={() => setChosen(chosen === x ? null : x)}>{x}</button>
+                ))}
+              </div>
+              <span className="tiny muted">{chosen ? 'Запомню выбор в деле' : 'Нажмите, что нравится. Факты и цены проверьте перед решением'}</span>
             </div>
           )}
-          {sense?.ask && (
+          {sense?.ask && (!sense.help || chosen) && (
             <div className="srow">
               <span className="slbl ask">{sense.ask.text}</span>
               {sense.ask.choices.map((c) => (
@@ -416,7 +427,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               <span className="tiny muted">{assist ? 'сделаю сразу после записи' : 'нажмите, если нужно'}</span>
             </div>
           )}
-          {!bare.due && !bare.recur && !bare.place && sense?.deadline && (
+          {!bare.due && !bare.recur && !bare.place && sense?.deadline && !thinking && (
             <div className="srow">
               <span className="slbl">Срок</span>
               {sense.when.map((w) => (
@@ -433,7 +444,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               <span className="slbl" style={{ minWidth: 92, textAlign: 'right' }}>{when === null ? 'выберите' : when === 0 ? 'сегодня' : fmtDate(addDays(new Date(), when).toISOString())}</span>
             </div>
           )}
-          {!bare.assigneeId && !bare.self && people.length > 0 && sense?.delegate !== false && (
+          {!bare.assigneeId && !bare.self && people.length > 0 && sense?.delegate !== false && !thinking && (
             <div className="srow">
               <span className="slbl">Кто</span>
               {(sense?.fit ?? []).map((c) => (

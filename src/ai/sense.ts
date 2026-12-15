@@ -8,6 +8,9 @@ import { detectPlan } from './plans'
 import { candidates, roleOfText, ROLE_KEYS, type Candidate } from './roles'
 import type { Person, Task } from '../types'
 
+/** Значки для кольца дела: модель выбирает по смыслу. Те же ключи, что у картинок в кольцах. */
+export const ICON_KEYS = ['work', 'home', 'doc', 'cart', 'book', 'car', 'money', 'phone', 'food', 'task', 'health', 'trip', 'gift', 'slides', 'store', 'flag', 'people', 'date', 'film', 'paint', 'sport', 'study', 'factory', 'tech', 'music']
+
 export type Scale = 'quick' | 'task' | 'project'
 
 export interface When { label: string; days: number }
@@ -32,6 +35,8 @@ export interface Sense {
   ask?: { text: string; choices: string[] }
   /** Что ассистент может сделать сразу после записи: «Подобрать 5 книг». */
   assist?: string
+  /** Значок кольца по смыслу, ключ из ICON_KEYS. Только от модели. */
+  icon?: string
   /** Помощь прямо сейчас, ещё до записи: 3–5 фильмов с рейтингом, книги, идеи. Только от модели. */
   help?: { title: string; items: string[] }
 }
@@ -90,7 +95,7 @@ export function senseOf(title: string, ctx: { people: Person[]; tasks: Task[]; s
 }
 
 /** Ответ модели поверх правил: масштаб, срок, роли и одна фраза. */
-export interface BrainSense { scale?: Scale; days?: number; roles?: string[]; note?: string; delegate?: boolean; deadline?: boolean; ask?: { text?: string; choices?: unknown[] }; assist?: string; help?: { title?: string; items?: unknown[] } }
+export interface BrainSense { scale?: Scale; days?: number; roles?: string[]; note?: string; delegate?: boolean; deadline?: boolean; ask?: { text?: string; choices?: unknown[] }; assist?: string; icon?: string; help?: { title?: string; items?: unknown[] } }
 
 export const SENSE_SCHEMA = {
   type: 'object',
@@ -103,6 +108,7 @@ export const SENSE_SCHEMA = {
     deadline: { type: 'boolean' },
     ask: { type: 'object', properties: { text: { type: 'string' }, choices: { type: 'array', items: { type: 'string' } } } },
     assist: { type: 'string' },
+    icon: { type: 'string', enum: ICON_KEYS },
     help: { type: 'object', properties: { title: { type: 'string' }, items: { type: 'array', items: { type: 'string' } } } },
   },
   required: ['scale', 'days', 'note', 'delegate', 'deadline'],
@@ -113,10 +119,11 @@ export const SENSE_SYSTEM = `Ты — личный ассистент. Чело�
 - days: реалистичный срок в днях для такого дела.
 - roles: какие специалисты понадобятся (0–3), только из списка.
 - note: одна короткая фраза, что ты понял и что предлагаешь (до 120 знаков), без воды. Например: «Проект на 1–2 года: прототип, испытания, регистрация медизделия. Разложу на этапы.»
-- delegate: false, если дело личное и его не поручают (почитать книгу, тренировка, к врачу); true, если можно поручить.
-- deadline: false, если срок не важен (почитать, хобби); true, если нужен.
-- ask: один самый полезный уточняющий вопрос под это дело с 2–3 короткими вариантами (книга: бумажная, электронная, аудио). Не про срок и не про исполнителя. Если уточнять нечего, не заполняй.
-- help: если можешь помочь по сути прямо сейчас своими знаниями — дай это сразу. title: 2–5 слов («Фильмы ужасов с рейтингом 8+»), items: 3–5 конкретных пунктов, каждый одна строка: название, год или автор, рейтинг, почему стоит, где найти («Нечто (1982) — IMDb 8.2, классика Карпентера, Кинопоиск»). Фильм, сериал, книга, рецепт, подарок, идеи, куда сходить — заполняй обязательно. Учитывай условия из дела (жанр, рейтинг, бюджет). Не выдумывай: только то, в чём уверен. Если помочь сразу нечем (позвонить, оплатить), не заполняй.
+- delegate: true, только если это дело правда отдают другому человеку — сотруднику или домашнему (отчёт, звонок клиенту, забрать ребёнка, купить продукты). Личное, хотелки и мечты (почитать, посмотреть фильм, покрасить свою машину в красивый цвет, тренировка, к врачу) — false. Сомневаешься — false.
+- deadline: true, только если у дела есть настоящий срок (документы, оплата, встреча, подарок к празднику). Хотелки, хобби и «когда-нибудь» — false.
+- icon: значок дела одним словом из списка: ${ICON_KEYS.join(', ')}.
+- ask: один самый полезный следующий вопрос под это дело с 2–4 короткими вариантами (если есть help — вопрос, который логично задать после выбора варианта: «Покрасить: глянец, матовый, перламутр, хамелеон?») (книга: бумажная, электронная, аудио). Не про срок и не про исполнителя. Если уточнять нечего, не заполняй.
+- help: если можешь помочь по сути прямо сейчас своими знаниями — дай это сразу. title: 2–5 слов («Фильмы ужасов с рейтингом 8+»), items: 3–5 конкретных пунктов, каждый одна строка: название, год или автор, рейтинг, почему стоит, где найти («Нечто (1982) — IMDb 8.2, классика Карпентера, Кинопоиск»). Фильм, сериал, книга, рецепт, подарок, идеи, куда сходить — заполняй обязательно. Учитывай условия из дела (жанр, рейтинг, бюджет). Не выдумывай: только то, в чём уверен. Человек выберет один вариант нажатием, поэтому каждый пункт — самостоятельный вариант до 90 знаков. Если помочь сразу нечем (позвонить, оплатить), не заполняй.
 - assist: что ты можешь сделать сам после записи, 2–4 слова с глаголом («Сделать конспект», «Составить план»), или пусто. Не повторяй то, что уже дал в help.
 Пиши по-русски.`
 
@@ -140,15 +147,16 @@ export function mergeSense(base: Sense, b: BrainSense | null, ctx: { people: Per
       : scale === 'quick' ? [{ label: 'Сегодня', days: 0 }, { label: 'Завтра', days: 1 }]
       : [{ label: days <= 1 ? 'Завтра' : `За ${days} дн.`, days: Math.max(1, days) }, { label: 'За неделю', days: 7 }]
   }
-  const choices = (b.ask?.choices ?? []).filter((x): x is string => typeof x === 'string' && CYR.test(x)).map((x) => x.trim().slice(0, 24)).slice(0, 3)
+  const choices = (b.ask?.choices ?? []).filter((x): x is string => typeof x === 'string' && CYR.test(x)).map((x) => x.trim().slice(0, 24)).slice(0, 4)
   const askText = typeof b.ask?.text === 'string' && CYR.test(b.ask.text) ? b.ask.text.trim().slice(0, 60) : ''
   const ask = askText && choices.length >= 2 ? { text: askText, choices } : base.ask
   const items = (b.help?.items ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 2).map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 180)).slice(0, 6)
   const helpTitle = typeof b.help?.title === 'string' && CYR.test(b.help.title) ? b.help.title.trim().slice(0, 60) : 'Подобрал'
   const help = items.length >= 2 ? { title: helpTitle, items } : undefined
   const assist = typeof b.assist === 'string' && CYR.test(b.assist) && b.assist.length <= 32 ? b.assist.trim() : base.assist
-  // Модель может сказать «не поручать» или «без срока»; правила, которые это уже знают, не перебиваем в обратную сторону
-  const delegate = base.delegate && b.delegate !== false
-  const deadline = base.deadline && b.deadline !== false
-  return { ...base, scale, roles: allRoles, fit: delegate ? fit : [], note, when, ask, assist: help && /подобрать|найти/i.test(assist ?? '') ? undefined : assist, help, delegate, deadline }
+  // Решает модель: она понимает дело целиком. Правила только запрещают (личное не поручают, хобби без срока)
+  const delegate = base.delegate && (typeof b.delegate === 'boolean' ? b.delegate : true)
+  const deadline = base.deadline && (typeof b.deadline === 'boolean' ? b.deadline : true)
+  const icon = typeof b.icon === 'string' && ICON_KEYS.includes(b.icon) ? b.icon : undefined
+  return { ...base, scale, roles: allRoles, fit: delegate ? fit : [], note, when, ask, assist: help && /подобрать|найти/i.test(assist ?? '') ? undefined : assist, help, icon, delegate, deadline }
 }
