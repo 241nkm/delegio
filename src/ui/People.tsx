@@ -13,8 +13,8 @@ import { dayDiff, firstName, fmtDue, fmtTime, initials } from '../lib/format'
 import { channelName, messageState, useStore } from '../store'
 import type { Autonomy, Channel, Person, Task } from '../types'
 import { GroupStrip } from './Groups'
-import { PersonIntake } from './PersonIntake'
-import { Camera, Mic } from 'lucide-react'
+import { AddPerson } from './PersonIntake'
+import { Camera } from 'lucide-react'
 import { PhotoPick } from './Media'
 import { faceBg } from './Story'
 import { RoleWheel } from './PersonIntake'
@@ -100,7 +100,6 @@ export function People() {
     [people, tasks, now],
   )
   const me = useMemo(() => pulseOf(null, tasks, now), [tasks, now])
-  const [intake, setIntake] = useState(false)
   const toggle = (id: string) => useStore.setState((s) => ({ ui: { ...s.ui, focusPersonId: s.ui.focusPersonId === id ? null : id } }))
 
   return (
@@ -122,10 +121,8 @@ export function People() {
             } catch { a().say('Контакты недоступны. Добавьте человека вручную') }
           }}>Из контактов телефона</button>
         )}
-        <button className="btn big ik-open" onClick={() => setIntake(true)}><Mic size={20} /> Рассказать о человеке</button>
-        <button className="link muted" onClick={() => { if (!a().roomForPerson()) return; const p = a().addPerson({ name: 'Новый человек' }); a().openPerson(p.id) }}>Заполнить вручную</button>
+        <AddPerson />
       </div>
-      {intake && <PersonIntake onClose={() => setIntake(false)} />}
     </section>
   )
 }

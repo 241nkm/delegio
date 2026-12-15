@@ -1,7 +1,7 @@
 // «Расскажите о человеке»: голосом или текстом, как угодно. Ассистент сам раскладывает по полям
 // (ai/person.ts), показывает, как понял, и кнопками спрашивает только то, чего не хватает.
 
-import { Camera, Mic, Plus, Square } from 'lucide-react'
+import { Camera, Mic, Plus, Square, UserPlus } from 'lucide-react'
 import { PhotoPick } from './Media'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -15,7 +15,7 @@ import { Sheet } from './kit'
 const CHANNELS: [Channel, string][] = [['telegram', 'Telegram'], ['whatsapp', 'WhatsApp'], ['email', 'Почта']]
 const EXAMPLE = 'Например: «Ахмет, мой менеджер по продажам, сильный в переговорах, WhatsApp +90 555 123 45 67, на вы»'
 
-export function PersonIntake({ onClose }: { onClose: () => void }) {
+export function PersonIntake({ onClose, voice }: { onClose: () => void; voice?: boolean }) {
   const s = useStore()
   const [text, setText] = useState('')
   const [listening, setListening] = useState(false)
@@ -54,6 +54,9 @@ export function PersonIntake({ onClose }: { onClose: () => void }) {
     r.start()
     setListening(true)
   }
+  // Открыли кнопкой микрофона — сразу слушаем
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (voice) mic() }, [])
 
   const role = fix.role ?? read.role ?? ''
   /** Сохранить человека; then — что сделать после (поручить дело). Закрытие с именем тоже сохраняет. */
@@ -111,7 +114,7 @@ export function PersonIntake({ onClose }: { onClose: () => void }) {
         {!text && <p className="fhint">{EXAMPLE}</p>}
         {listening && <p className="fhint">Слушаю. Говорите сколько угодно, потом нажмите на квадрат.</p>}
 
-        {text.trim().length > 1 && (
+        {(text.trim().length > 1 || name.trim().length > 0) && (
           <>
             <h3 className="slabel">Понял так</h3>
             <div className="ik-card">
@@ -186,5 +189,19 @@ export function RoleWheel({ id, value, onChange }: { id?: string; value: string;
       {ROLE_WHEEL.map(([g, xs]) => <optgroup key={g} label={g}>{xs.map((x) => <option key={x} value={x}>{x[0].toUpperCase() + x.slice(1)}</option>)}</optgroup>)}
       <option value="__own">Другое — написать…</option>
     </select>
+  )
+}
+
+/** «Добавить человека» и рядом микрофон: рассказать голосом. */
+export function AddPerson() {
+  const [open, setOpen] = useState<null | 'type' | 'voice'>(null)
+  return (
+    <>
+      <div className="addp">
+        <button className="btn big ik-open" onClick={() => setOpen('type')}><UserPlus size={20} /> Добавить человека</button>
+        <button className="addp-mic" onClick={() => setOpen('voice')} aria-label="Добавить человека голосом"><Mic size={22} /></button>
+      </div>
+      {open && <PersonIntake voice={open === 'voice'} onClose={() => setOpen(null)} />}
+    </>
   )
 }
