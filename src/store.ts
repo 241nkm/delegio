@@ -389,7 +389,7 @@ export const useStore = create<State>((set, get) => {
         return
       }
       // Дело проекта остаётся в пространстве проекта, отдельное дело переезжает к человеку
-      patchTask(taskId, { assigneeId: p.id, spaceId: t.goalId ? t.spaceId : p.spaceId, decision: undefined, announced: true, by: undefined, status: t.status === 'review' ? 'todo' : t.status }, `Исполнитель: ${p.name}`)
+      patchTask(taskId, { assigneeId: p.id, spaceId: t.goalId ? t.spaceId : p.spaceId, decision: undefined, announced: true, by: undefined, status: t.status === 'done' && t.by !== 'assistant' ? 'done' : 'todo', doneAt: t.status === 'done' && t.by !== 'assistant' ? t.doneAt : undefined }, `Исполнитель: ${p.name}`)
       const fresh = task(taskId)!
       if (levelWith(p, get().settings) >= 1) {
         const m = sendAssignment(taskId)

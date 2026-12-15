@@ -5,6 +5,7 @@
 import { dayDiff, firstName, fmtDue, plural } from '../lib/format'
 import type { Data, Goal, Memo, Task } from '../types'
 import { isPending } from './channels'
+import { stageOf } from './delegation'
 import { memoAlert, memoTitle } from './feed'
 import { isOverdue, riskOf } from './metrics'
 import { notSent } from './pulse'
@@ -83,7 +84,8 @@ export function taskRing(t: Task, d: Pick<Data, 'people' | 'messages' | 'tasks'>
 
   const who = t.by === 'assistant' ? 'Ассистент' : p ? p.name : 'Вы'
   const when = t.status === 'done' ? 'готово' : t.due ? fmtDue(t.due, t.hasTime, now) : 'без срока'
-  return { id: 'task:' + t.id, kind: 'task', title: t.title, pct, flag, why, sub: `${who} · ${when}`, taskId: t.id, due: t.due, mine: !p }
+  const stage = p && t.status !== 'done' ? stageOf(t, d, now) : null
+  return { id: 'task:' + t.id, kind: 'task', title: t.title, pct, flag, why, sub: `${who}${stage ? ` · ${stage.short}` : ''} · ${when}`, taskId: t.id, due: t.due, mine: !p }
 }
 
 /** Проект: доля закрытых шагов; знак берётся от самого срочного шага. */

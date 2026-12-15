@@ -461,3 +461,19 @@ body { background: #F6F6F8; }
   .pop button { padding: 12px 12px; font-size: 16px; }
   .owner-wrap { width: auto; min-width: 96px; max-width: 132px; }
 }
+
+/* Поручения: галочки как в мессенджерах */
+.check.st-wait, .check.st-draft { border-style: dashed; border-color: #B9BBC6; }
+.check.st-sent { border-color: #C9CBD3; color: #8A8D99; }
+.check.st-taken { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.check.st-review { border-color: var(--accent); background: var(--accent); color: #FFF; }
+.check.st-done { background: var(--ok); border-color: var(--ok); color: #FFF; }
+.stage-track { display: flex; gap: 3px; justify-content: space-between; }
+.stage-track .st { flex: 0 1 auto; white-space: nowrap; display: flex; flex-direction: row; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); padding: 3px 7px 3px 3px; border-radius: 999px; background: var(--soft); }
+.stage-track .st i { flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%; border: 1.5px dashed #B9BBC6; display: inline-flex; align-items: center; justify-content: center; font-style: normal; }
+.stage-track .st.on { color: var(--ink); }
+.stage-track .st.on i { border: 0; background: #8A8D99; color: #FFF; }
+.stage-track .st.now { font-weight: 600; background: var(--accent-soft); }
+.stage-track .st.now i { background: var(--accent); }
+.stage-track .st.on:last-child { background: var(--ok-soft); }
+.stage-track .st.on:last-child i { background: var(--ok); }

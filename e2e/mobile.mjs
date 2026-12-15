@@ -51,6 +51,18 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await p.click('form:has(#t-msg) button[type=submit]')
   const sent = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).messages.some((m) => m.text === 'Как успехи? 2 вопроса'))
   check(sent, 'Сообщение исполнителю записано и привязано к делу')
+  check(await p.locator('.stage-track').isVisible(), 'В поручении видно, где мяч: Отправлено → В работе → Сдано → Принято')
+  const told = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).tasks.find((t) => t.title.includes('Отчёт за ноябрь'))?.status)
+  check(told !== 'done', `Сообщение исполнителю не делает дело готовым (статус: ${told})`)
+  const said = p.locator('.stage-box button', { hasText: 'Говорит: готово' })
+  if (told === 'review' || await said.count()) {
+    if (told !== 'review') await said.click()
+    check(await p.locator('button', { hasText: 'Принять' }).first().isVisible(), 'После «готово» от исполнителя дело ждёт вашей приёмки')
+    await p.screenshot({ path: `/tmp/shots3/${name.replace(/ /g, '')}-review.png` })
+    await p.locator('button', { hasText: /^Принять$/ }).click()
+    const acc = await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).tasks.find((t) => t.title.includes('Отчёт за ноябрь'))?.status)
+    check(acc === 'done', `Зелёная галочка только после приёмки (статус: ${acc})`)
+  } else check(false, 'Есть кнопка «Говорит: готово»')
   await p.goBack()
 
   // Новое дело большой кнопкой

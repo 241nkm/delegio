@@ -10,7 +10,8 @@ import { boosts, projectStats, tasksOfGoal, type Boost } from '../core/projects'
 import { dayDiff, firstName, fmtDue, fmtRange, fmtShort, plural } from '../lib/format'
 import { useStore } from '../store'
 import type { Goal, Person, Task } from '../types'
-import { Bar3, Check, Legend, OwnerLabel, useNow, type OwnerOption } from './kit'
+import { Bar3, Check, Legend, OwnerLabel, StageMark, useNow, type OwnerOption } from './kit'
+import { stageOf } from '../core/delegation'
 
 const barLabel = (st: ReturnType<typeof projectStats>) =>
   `Готово ${st.done} из ${st.total}: ассистент ${st.aiDone}, вы ${st.meDone}, команда ${st.teamDone}`
@@ -65,6 +66,13 @@ export function Projects() {
   )
 }
 
+/** Строка под шагом-поручением: где мяч. */
+const STAGE_LINE: Partial<Record<string, string>> = {
+  draft: 'Ещё не отправлено: мяч у вас',
+  sent: 'Отправлено, ждём ответа',
+  taken: 'В работе у исполнителя',
+}
+
 function stateOf(t: Task, people: Person[], now: Date): { text: string; cls?: string } {
   if (t.status === 'done') return { text: t.by === 'assistant' ? 'Готово: подготовил ассистент, откройте материал' : 'Готово', cls: t.by === 'assistant' ? undefined : 'ok' }
   const d = t.decision
@@ -89,6 +97,7 @@ export function Project({ goal }: { goal: Goal }) {
   const now = useNow()
   const tasks = useStore((s) => s.tasks)
   const people = useStore((s) => s.people)
+  const messages = useStore((s) => s.messages)
   const a = useStore.getState
   const list = useMemo(() => tasksOfGoal(goal.id, tasks), [goal.id, tasks])
   const st = useMemo(() => projectStats(goal, tasks, now), [goal, tasks, now])
@@ -224,12 +233,15 @@ export function Project({ goal }: { goal: Goal }) {
                   const person = people.find((x) => x.id === t.assigneeId)
                   const kind = t.by === 'assistant' ? 'ai' : person ? 'them' : 'me'
                   const text = kind === 'ai' ? 'Сделал я' : person ? `→ ${firstName(person.name)}` : 'Вы'
-                  const state = stateOf(t, people, now)
+                  const stage = person ? stageOf(t, { people, messages }, now) : null
+                  const state = stage && !t.decision && !isOverdue(t, now) && STAGE_LINE[stage.stage] ? { text: STAGE_LINE[stage.stage]!, cls: stage.ball === 'you' ? 'mid' : undefined } : stateOf(t, people, now)
                   const o = t.status === 'done' ? undefined : optionsOf(t)
                   return (
                     <div className="step" key={t.id}>
-                      <Check on={t.status === 'done'} ai={t.by === 'assistant'} label={t.status === 'done' ? `Вернуть в работу: ${t.title}` : `Готово: ${t.title}`}
-                        onClick={t.by === 'assistant' ? undefined : () => a().setStatus(t.id, t.status === 'done' ? 'todo' : 'done')} />
+                      {stage ? <StageMark info={stage} label={t.title} onClick={() => a().openTask(t.id)} /> : (
+                        <Check on={t.status === 'done'} ai={t.by === 'assistant'} label={t.status === 'done' ? `Вернуть в работу: ${t.title}` : `Готово: ${t.title}`}
+                          onClick={t.by === 'assistant' ? undefined : () => a().setStatus(t.id, t.status === 'done' ? 'todo' : 'done')} />
+                      )}
                       <OwnerLabel kind={kind} text={text} options={o?.list} groups={o?.groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} onAdd={(n) => { const p = a().addPerson({ name: n }); a().setAssignee(t.id, p.id) }} />
                       <button className="mid" onClick={() => a().openTask(t.id)}>
                         <div className={`ttl ${t.status === 'done' && t.by !== 'assistant' ? 'strike' : ''}`}>{t.title}</div>
