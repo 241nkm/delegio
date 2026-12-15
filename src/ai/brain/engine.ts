@@ -33,6 +33,8 @@ export interface BrainState {
   /** Модель занята ответом. */
   busy: boolean
   error?: string
+  /** Модель, на которой приложение вылетело при загрузке: предлагаем выбрать меньше. */
+  crashed?: ModelKey
 }
 
 const KEY = 'delegio:brain'
@@ -189,6 +191,27 @@ export function enable(p: Partial<BrainPrefs> = {}): Promise<boolean> {
   return start()
 }
 
+// Защита от вылета: большая модель может не поместиться в память телефона, и браузер закрывает
+// страницу прямо во время загрузки. Перед загрузкой ставим метку, после успеха или ошибки снимаем.
+// Если при следующем запуске метка осталась, значит прошлый раз приложение вылетело: сами не грузим.
+const LOADING = 'delegio:brain:loading'
+const mark = (model: string) => { try { localStorage.setItem(LOADING, JSON.stringify({ model, at: Date.now() })) } catch { /* ничего */ } }
+const unmark = () => { try { localStorage.removeItem(LOADING) } catch { /* ничего */ } }
+function crashedOn(): string | null {
+  try { return (JSON.parse(localStorage.getItem(LOADING) ?? 'null') as { model?: string } | null)?.model ?? null } catch { return null }
+}
+
+/** Телефон или планшет: iPad в режиме компьютера тоже. */
+export function isPhone(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } }
+  return nav.userAgentData?.mobile ?? (/Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1))
+}
+/** Модели, которые не помещаются в память телефона. */
+export const TOO_BIG_FOR_PHONE: ModelKey[] = ['max', 'pro']
+
+export const CRASH_TEXT = 'Прошлый раз приложение закрылось, пока загружалась модель: похоже, ей не хватило памяти. Я не стал загружать её снова. Выберите модель меньше или удалите эту, чтобы освободить место.'
+
 function start(): Promise<boolean> {
   if (starting) return starting
   starting = (async () => {
@@ -202,11 +225,14 @@ function start(): Promise<boolean> {
         runner = await startChrome(BASE_SYSTEM)
       } else {
         if (!device.webgpu) throw new Error(device.why ?? 'Нет WebGPU.')
+        mark(prefs.model)
         runner = await startWebLLM(prefs.model, device.f16)
       }
-      set({ status: 'ready', progress: 1, text: '' })
+      unmark()
+      set({ status: 'ready', progress: 1, text: '', crashed: undefined })
       return true
     } catch (e) {
+      unmark()
       runner = null
       set({ status: 'error', error: humanError(e) })
       return false
@@ -229,7 +255,8 @@ function humanError(e: unknown): string {
 export async function disable(remove = false) {
   const prefs = { ...useBrain.getState().prefs, on: false }
   savePrefs(prefs)
-  set({ prefs, status: 'off', progress: 0, text: '' })
+  unmark()
+  set({ prefs, status: 'off', progress: 0, text: '', crashed: undefined, error: undefined })
   if (runner) { await runner.unload().catch(() => {}); runner = null }
   if (remove && prefs.backend === 'webllm') {
     const w = await lib()
@@ -239,6 +266,14 @@ export async function disable(remove = false) {
 }
 
 /** Стереть файлы модели, которая больше не нужна (после перехода на другую). */
+/** После вылета: стереть большую модель и включить поменьше. */
+export async function downsize(to: ModelKey) {
+  const old = useBrain.getState().prefs.model
+  set({ crashed: undefined, error: undefined })
+  await removeModel(old).catch(() => {})
+  return enable({ model: to, backend: 'webllm' })
+}
+
 export async function removeModel(key: ModelKey) {
   const w = await lib()
   const m = modelByKey(key)
@@ -247,7 +282,24 @@ export async function removeModel(key: ModelKey) {
 
 /** При запуске приложения: если модель была включена, поднять её из кэша, не мешая первому экрану. */
 export function boot() {
-  if (!useBrain.getState().prefs.on) return
+  // Безопасный режим: ?safe=1 в адресе выключает модель на устройстве, дела не трогаем
+  if (typeof location !== 'undefined' && /[?&]safe=1\b/.test(location.search)) {
+    const off = { ...useBrain.getState().prefs, on: false }
+    savePrefs(off)
+    unmark()
+    set({ prefs: off, status: 'error', error: CRASH_TEXT, crashed: useBrain.getState().prefs.model })
+    return
+  }
+  const { prefs } = useBrain.getState()
+  if (!prefs.on) { unmark(); return }
+  // Прошлая загрузка оборвалась (приложение вылетело) или на телефоне включена слишком большая модель:
+  // не грузим сами, иначе вылет повторится при каждом запуске
+  const crashed = prefs.backend === 'webllm' ? crashedOn() ?? (isPhone() && TOO_BIG_FOR_PHONE.includes(prefs.model) ? prefs.model : null) : null
+  if (crashed) {
+    unmark()
+    set({ status: 'error', error: CRASH_TEXT, crashed: prefs.model })
+    return
+  }
   const go = () => { void start() }
   const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: object) => void }).requestIdleCallback
   if (idle) idle(go, { timeout: 4000 })

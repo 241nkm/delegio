@@ -2,7 +2,7 @@
 // Показывает, потянет ли устройство, сколько скачивать, ход загрузки и как выключить.
 
 import { useEffect } from 'react'
-import { checkDevice, disable, enable, removeModel, setWeb, useBrain, type Backend } from '../ai/brain/engine'
+import { checkDevice, disable, downsize, enable, isPhone, removeModel, setWeb, TOO_BIG_FOR_PHONE, useBrain, type Backend } from '../ai/brain/engine'
 import { fmtGb, MODELS, modelByKey, type ModelKey } from '../ai/brain/models'
 
 export function BrainCard() {
@@ -13,6 +13,12 @@ export function BrainCard() {
   const choose = (model: ModelKey, backend: Backend = 'webllm') => useBrain.setState({ prefs: { ...b.prefs, model, backend } })
   const on = b.prefs.on
   const builtin = d?.builtin && d.builtin !== 'no'
+  // На телефоне «Максимум» и «Профи» не помещаются в память: браузер закрывает приложение
+  const phone = d?.mobile || isPhone()
+  const tooBig = (k: ModelKey) => phone && TOO_BIG_FOR_PHONE.includes(k)
+  const smaller: ModelKey = d?.recommend && !tooBig(d.recommend) ? d.recommend : 'lite'
+  // Выбранная раньше модель на телефоне слишком большая: в выборе сразу стоит подходящая
+  useEffect(() => { if (!b.crashed && b.status !== 'ready' && b.status !== 'loading' && tooBig(b.prefs.model)) choose(smaller) }, [b.crashed, b.status, b.prefs.model, smaller]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="card pad stack" style={{ gap: 12 }} aria-label="Умный помощник">
@@ -28,7 +34,18 @@ export function BrainCard() {
         <div className="note">{d.why} Без умного помощника всё работает как раньше, по правилам.</div>
       )}
 
-      {d && (d.webgpu || builtin) && b.status !== 'ready' && b.status !== 'loading' && (
+      {b.crashed && (
+        <div className="stack" style={{ gap: 10 }}>
+          <div className="note warn">{b.error}</div>
+          <div className="row">
+            <button className="btn accent" onClick={() => void downsize(smaller)}>Выбрать модель меньше: {modelByKey(smaller).label} · {fmtGb(modelByKey(smaller).sizeGb)}</button>
+            <button className="btn line" onClick={() => void disable(true)}>Удалить модель и освободить место</button>
+          </div>
+          <span className="tiny muted">Большая модель удалится с устройства, освободится {fmtGb(modelByKey(b.crashed).sizeGb)}.</span>
+        </div>
+      )}
+
+      {d && (d.webgpu || builtin) && b.status !== 'ready' && b.status !== 'loading' && !b.crashed && (
         <>
           <div className="field">
             <span className="label">Модель</span>
@@ -36,7 +53,7 @@ export function BrainCard() {
               {builtin && (
                 <button className={b.prefs.backend === 'chrome' ? 'on' : ''} onClick={() => choose(b.prefs.model, 'chrome')}>Встроенная в браузер</button>
               )}
-              {d.webgpu && MODELS.map((x) => (
+              {d.webgpu && MODELS.filter((x) => !tooBig(x.key)).map((x) => (
                 <button key={x.key} className={b.prefs.backend === 'webllm' && b.prefs.model === x.key ? 'on' : ''} onClick={() => choose(x.key)}>
                   {x.label} · {fmtGb(x.sizeGb)}{d.recommend === x.key ? ' ★' : ''}
                 </button>
@@ -72,13 +89,13 @@ export function BrainCard() {
             <div className="field">
               <span className="label">Сменить модель</span>
               <div className="seg" role="group" aria-label="Сменить модель">
-                {MODELS.map((x) => (
+                {MODELS.filter((x) => !tooBig(x.key)).map((x) => (
                   <button key={x.key} className={b.prefs.model === x.key ? 'on' : ''} onClick={() => { const old = b.prefs.model; if (x.key !== old) void enable({ model: x.key }).then((ok) => { if (ok) void removeModel(old) }) }}>
                     {x.label} · {fmtGb(x.sizeGb)}
                   </button>
                 ))}
               </div>
-              <span className="small muted">Чем больше модель, тем умнее и тем дольше думает.{d.mobile ? ' На телефоне «Максимум» и «Профи» могут не поместиться в память: если страница перезагрузится, вернитесь к лёгкой или умной.' : ''}</span>
+              <span className="small muted">Чем больше модель, тем умнее и тем дольше думает.{phone ? ' «Максимум» и «Профи» на телефоне не помещаются в память, поэтому их здесь нет. Для больших целей подключите облачный ИИ ниже.' : ''}</span>
             </div>
           )}
           <label className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10 }}>
@@ -87,7 +104,7 @@ export function BrainCard() {
           </label>
           <div className="row">
             <button className="btn line" onClick={() => void disable()}>Выключить</button>
-            {b.prefs.backend === 'webllm' && <button className="btn line" onClick={() => void disable(true)}>Удалить с устройства</button>}
+            {b.prefs.backend === 'webllm' && <button className="btn line" onClick={() => void disable(true)}>Удалить модель и освободить {fmtGb(m.sizeGb)}</button>}
           </div>
         </>
       )}
