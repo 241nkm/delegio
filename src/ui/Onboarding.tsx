@@ -13,8 +13,8 @@ export function Onboarding() {
   return (
     <main className="onb in">
       <div className="brand"><i />Delegio</div>
-      <h1>Ассистент, который делает</h1>
-      <p className="lead" style={{ marginTop: 0 }}>Скажите цель одной фразой. Я разложу её на шаги, часть возьму на себя, предложу, кому поручить остальное, и буду следить за сроками.</p>
+      <h1>Все дела в кольцах</h1>
+      <p className="lead" style={{ marginTop: 0 }}>Напишите или скажите дело одной строкой: что, кому и когда. У каждого дела своё кольцо. Пока всё идёт хорошо, оно просто заполняется. Если дело застряло или нужен ваш ход, в кольце появится знак: нажмите и решите.</p>
       <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); start(true) }}>
         <div className="field">
           <label htmlFor="onb-name">Как к вам обращаться?</label>
@@ -25,7 +25,7 @@ export function Onboarding() {
           <button className="btn line big" type="button" onClick={() => start(false)}>Начать с чистого листа</button>
         </div>
       </form>
-      <p className="small muted">Пример показывает небольшую компанию и семью: дела, поручения, динамику людей и сроки. Записи хранятся в этом браузере на вашем устройстве.</p>
+      <p className="small muted">Пример показывает небольшую компанию и семью. Записи хранятся в этом браузере на вашем устройстве, внешний ИИ не используется.</p>
     </main>
   )
 }
