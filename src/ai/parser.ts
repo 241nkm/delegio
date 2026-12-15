@@ -30,6 +30,8 @@ export type ParseResult =
       self?: boolean
       /** «Когда приду домой»: напомнить у места. */
       place?: PlaceKey
+      /** «…потому что в понедельник контрольная»: причина, которую владелец назвал сам. */
+      why?: string
       spaceId: string
     }
   | { kind: 'expense' | 'income'; amount: number; category: string; note: string; spaceId: string }
@@ -373,8 +375,15 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
     }
   }
   text = text.replace(/^\s*,?\s*(чтобы|что\s+нужно|что\s+надо|что)\s+/i, ' ')
-
   const d = parseDate(text, now)
+  // Причина уходит исполнителю отдельной фразой, а не в название дела. «Чтобы» не трогаем:
+  // «позвонить, чтобы записаться к врачу» — это само дело, а не причина.
+  let why: string | undefined
+  const because = d.rest.match(/\s*[,—-]?\s*(?:потому\s+что|так\s+как|т\.\s?к\.|ведь)\s+(.+)$/i)
+  if (because && because.index! > 0) {
+    why = cleanTitle(because[1]).replace(/^./, (c) => c.toLowerCase()) || undefined
+    d.rest = d.rest.slice(0, because.index)
+  }
   const withIds = hits.filter((h) => h.person.id !== assignee?.id).map((h) => h.person.id)
   // Повтор без даты: первое напоминание — ближайшее время сегодня или завтра
   let times = daily?.times
@@ -399,6 +408,7 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
     times,
     self: selfReminder || undefined,
     place: at?.place,
+    why,
     assigneeId: assignee?.id,
     withIds,
     priority,
@@ -417,6 +427,8 @@ export type ReplyIntent =
   | { type: 'doing' }
   | { type: 'reschedule'; due?: Date }
   | { type: 'promise'; due?: Date }
+  /** «Не смогу», «отдайте кому-нибудь»: человек отказывается, решать владельцу. */
+  | { type: 'decline' }
   | { type: 'question' }
   | { type: 'unknown' }
 
@@ -434,6 +446,8 @@ export function parseReply(text: string, now = new Date()): ReplyIntent {
     d.setHours(18, 0, 0, 0)
     return { type: 'reschedule', due: parseDate(text, now).date ?? d }
   }
+  // Отказ без нового срока: «не смогу», «не возьмусь», «отдайте кому-нибудь»
+  if ((/не\s+(смогу|возьмусь|буду)(?![а-яё])|отда(й|йте)\s+(кому|другому)|откажусь/i.test(t)) && !/можно|до\s|к\s|на\s|в\s|завтра|послезавтра|понедельник|вторник|сред|четверг|пятниц|суббот|воскрес/i.test(t)) return { type: 'decline' }
   if (/(не\s+успе|перенес|перенест|можно\s+(до|к|на|в|во)\s|задерж|не\s+получ|не\s+смогу|опозда)/i.test(t)) return { type: 'reschedule', due: parseDate(text, now).date }
   if (/(ещё|еще)?\s*не\s+(готов|сделал|выполн|закончил|отправил)/i.test(t)) return { type: 'doing' }
   if (W('готово|готов|готова|сделал|сделала|сделали|сделано|выполнил|выполнила|выполнено|закончил|закончила|отправил|отправила|done').test(t)) return { type: 'done' }
