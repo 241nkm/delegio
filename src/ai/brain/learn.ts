@@ -7,7 +7,7 @@
 import { create } from 'zustand'
 import { useStore } from '../../store'
 import { uid } from '../../lib/format'
-import { candidates, LEARN_DEFAULT, minutesOf, nextCandidate, type Article, type Candidate, type LearnPrefs, type Sent } from '../../core/learn'
+import { askedFor, candidates, LEARN_DEFAULT, minutesOf, nextCandidate, type Article, type Candidate, type LearnPrefs, type Sent } from '../../core/learn'
 import { askJson, brainReady } from './engine'
 import { cloudReady, providerOf, useCloud } from './cloud'
 import { useWork } from './enhance'
@@ -16,7 +16,7 @@ import { commonsPhoto, science, sourcesBlock, wiki, wikiPage, type Source } from
 const KEY = 'delegio:learn'
 /** Версия отбора статей: старые статьи прежнего отбора не показываем. */
 const VERSION = 2
-const KEEP = 60
+const KEEP = 120
 const SENT_KEEP = 200
 
 interface Saved { list: Article[]; sent: Sent[]; prefs: LearnPrefs; v?: number }
@@ -130,10 +130,20 @@ async function photoFor(file?: string): Promise<Article['image']> {
 }
 
 /** Как дело выглядит для статьи: тема без личного и кто делает. Имён и сумм тут нет. */
-function brief(c: Candidate): string {
+function brief(c: Candidate, asked: string[] = []): string {
   const lines = [`Дело: ${c.topic}`]
   lines.push(c.goalId ? 'Это проект из нескольких шагов.' : c.theirs ? 'Делает сотрудник или близкий человек, читатель ставит задачу и принимает результат.' : 'Читатель делает сам.')
+  if (asked.length) lines.push(`Статьи на эти вопросы уже были: ${asked.map((q) => `«${q}»`).join('; ')}. Возьми другой важный вопрос по этому делу, не похожий на них. Другого стоящего вопроса нет — worth=false.`)
   return lines.join('\n')
+}
+
+const same = (a: string, b: string) => {
+  const w = (x: string) => new Set(x.toLowerCase().replace(/[^а-яёa-z0-9 ]/g, ' ').split(/\s+/).filter((t) => t.length > 3).map((t) => t.slice(0, 4)))
+  const x = w(a), y = w(b)
+  if (!x.size || !y.size) return a.trim().toLowerCase() === b.trim().toLowerCase()
+  let n = 0
+  for (const t of x) if (y.has(t)) n++
+  return n / Math.min(x.size, y.size) >= 0.7
 }
 
 /**
@@ -141,14 +151,15 @@ function brief(c: Candidate): string {
  * Лучше ничего не показать, чем мусор: без ИИ статей нет, ИИ сначала решает, нужна ли статья,
  * потом отбрасывает источники не по делу, а готовую статью оценивает сам и слабую не показывает.
  */
-export async function makeArticle(c: Candidate): Promise<Article | null> {
+export async function makeArticle(c: Candidate, asked: string[] = []): Promise<Article | null> {
   if (!brainReady()) return null
   const where = aiWhere()
   // 1. Нужна ли статья и какой главный вопрос
   if (where) logSent(c.topic, where)
-  const plan = await askJson<Plan>(PLAN_SYSTEM, brief(c), P_SCHEMA, { maxTokens: 260, heavy: true, background: true }).catch(() => null)
+  const plan = await askJson<Plan>(PLAN_SYSTEM, brief(c, asked), P_SCHEMA, { maxTokens: 260, heavy: true, background: true }).catch(() => null)
   if (!plan || plan.worth !== true || typeof plan.question !== 'string' || plan.question.trim().length < 8) return null
   const question = plan.question.trim().slice(0, 200)
+  if (asked.some((q) => same(q, question))) return null
   const ru = (Array.isArray(plan.ru) ? plan.ru : []).filter((x) => typeof x === 'string' && x.trim().length > 2).map((x) => x.trim().slice(0, 60)).slice(0, 3)
   const en = typeof plan.en === 'string' ? plan.en.trim().slice(0, 80) : ''
   // 2. Источники: статьи Википедии по названиям и научные работы
@@ -188,26 +199,47 @@ export async function makeArticle(c: Candidate): Promise<Article | null> {
 
 let running = false
 
-/** Если сегодня ещё можно, найти статью для следующего дела. Одна за раз и не во время работы ассистента. */
-export async function learnTick(now = new Date()): Promise<boolean> {
+/** Как прошла попытка: новая статья, ничего достойного, искать больше не по чему, уже ищется или нельзя. */
+export type TickResult = 'made' | 'none' | 'done' | 'busy' | 'off'
+
+async function tick(now: Date, more: boolean): Promise<TickResult> {
   const st = useLearn.getState()
-  if (running || !st.prefs.on || useWork.getState().taskId) return false
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false
-  const c = nextCandidate(candidates(useStore.getState(), st.prefs, now), st.list, st.prefs, now)
-  if (!c) return false
+  if (!st.prefs.on || !brainReady()) return 'off'
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'off'
+  if (running || useWork.getState().taskId) return 'busy'
+  const c = nextCandidate(candidates(useStore.getState(), st.prefs, now), st.list, st.prefs, now, more)
+  if (!c) return 'done'
   running = true
   useLearn.setState({ busy: c.key })
   try {
-    const a = await makeArticle(c)
+    const a = await makeArticle(c, askedFor(st.list, c.key))
     // Не нашлось: запомним пустую попытку, чтобы не спрашивать снова и снова
     const item: Article = a ?? { id: uid(), key: c.key, at: new Date().toISOString(), topic: c.topic, title: '', lead: '', paras: [], forTask: [], minutes: 0, sources: [], by: 'wiki', empty: true }
     useLearn.setState((s) => ({ list: [...s.list, item] }))
-    return !!a
+    return a ? 'made' : 'none'
   } finally {
     running = false
     useLearn.setState({ busy: null })
     save()
   }
+}
+
+/** Фоном: если сегодня ещё можно, найти статью для следующего дела. Одна за раз и не во время работы ассистента. */
+export async function learnTick(now = new Date()): Promise<boolean> {
+  return (await tick(now, false)) === 'made'
+}
+
+/**
+ * Человек долистал до конца или потянул вниз: найти ещё статью сейчас, без дневного лимита.
+ * Пробует несколько дел подряд, пока одна статья не пройдёт отбор. Мусор так же не показывается.
+ */
+export async function learnMore(tries = 3): Promise<TickResult> {
+  let r: TickResult = 'none'
+  for (let i = 0; i < tries; i++) {
+    r = await tick(new Date(), true)
+    if (r !== 'none') return r
+  }
+  return r
 }
 
 /** «В дело»: пункты статьи добавляются в дело (или в первый открытый шаг проекта). */

@@ -6,7 +6,7 @@
 // Карточки в том же виде, что и карточки дел (.dcard): белые, кольцо-шкала слева, без больших картинок-заливок.
 
 import { BookOpen, Check, ChevronRight, Heart, Lock, Minus, Pencil, Plus, RefreshCw, Send, Sparkles, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LineItem } from '../core/line'
 import { buildRings, type RingInfo } from '../core/rings'
 import { PER_DAY_MAX, shownArticles, type Article } from '../core/learn'
@@ -15,7 +15,7 @@ import { firstName } from '../lib/format'
 import { useStore } from '../store'
 import { doBase, useWork } from '../ai/brain/enhance'
 import { brainReady, useSmart } from '../ai/brain/engine'
-import { addToTask, learnTick, patchArticle, setLearnPrefs, useLearn } from '../ai/brain/learn'
+import { addToTask, learnMore, learnTick, patchArticle, setLearnPrefs, useLearn, type TickResult } from '../ai/brain/learn'
 import { StoryRing } from './Story'
 import { Sheet, useNow } from './kit'
 
@@ -191,6 +191,14 @@ export function LearnFeed({ s }: { s: S }) {
   const smart = useSmart()
   const [reading, setReading] = useState<Article | null>(null)
   const [privacy, setPrivacy] = useState(false)
+  // Догрузка: 'done' — по всем делам всё прочитано, пока дела не изменятся или человек не потянет вниз
+  // Дела поменялись — снова есть что искать
+  const sig = `${s.tasks.length}:${s.goals.length}`
+  const [got, setGot] = useState<{ r: TickResult; sig: string } | null>(null)
+  const more = got?.sig === sig ? got.r : null
+  const loading = useRef(false)
+  const end = useRef<HTMLDivElement>(null)
+  const pull = usePull(() => loadMore(true))
   useEffect(() => {
     if (!learn.prefs.on) return
     const go = () => { void learnTick() }
@@ -198,18 +206,102 @@ export function LearnFeed({ s }: { s: S }) {
     const every = setInterval(go, 90_000)
     return () => { clearTimeout(first); clearInterval(every) }
   }, [learn.prefs.on, smart])
-  const shown = useMemo(() => shownArticles(learn.list, s, learn.prefs.perDay), [learn.list, s.tasks, s.goals, learn.prefs.perDay]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function loadMore(fresh = false) {
+    if (loading.current) return
+    loading.current = true
+    const before = useLearn.getState().list.filter((a) => !a.empty).length
+    const r = await learnMore()
+    loading.current = false
+    setGot({ r, sig })
+    if (fresh) {
+      const list = useLearn.getState().list
+      const made = list.filter((a) => !a.empty).length > before ? list[list.length - 1] : null
+      s.say(made ? `Новая статья: «${made.title}»` : r === 'done' || r === 'none' ? 'Новых статей пока нет: по делам всё есть' : r === 'off' ? 'Статьи ищутся, когда подключён ИИ и есть интернет' : 'Уже ищу статью…')
+    }
+  }
+
+  // Долистал до конца — подгружаем следующую статью. Только по прокрутке человека, чтобы не тратить ИИ впустую.
+  useEffect(() => {
+    if (!learn.prefs.on || more === 'done' || more === 'off') return
+    let t = 0
+    const onScroll = () => {
+      if (t) return
+      t = window.setTimeout(() => {
+        t = 0
+        const el = end.current
+        if (el && !useLearn.getState().busy && el.getBoundingClientRect().top < window.innerHeight + 500) void loadMore()
+      }, 200)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => { window.removeEventListener('scroll', onScroll); clearTimeout(t) }
+  }, [learn.prefs.on, more]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const shown = useMemo(() => shownArticles(learn.list, s), [learn.list, s.tasks, s.goals]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!learn.prefs.on) return null
+  const ready = brainReady()
   return (
     <>
-      {shown.map((a) => <LearnPost key={a.id} a={a} s={s} onRead={() => { setReading(a); patchArticle(a.id, { read: true }) }} onPrivacy={() => setPrivacy(true)} />)}
-      {learn.busy && !shown.length && (
-        <div className="lpost-wait"><BookOpen size={16} /> Ищу полезное по вашим делам…</div>
+      {pull > 0 && (
+        <div className="pull" style={{ opacity: Math.min(1, pull / PULL_AT), transform: `translate(-50%, ${Math.round(pull / 3)}px)` }} aria-hidden="true">
+          <RefreshCw size={18} className={pull >= PULL_AT ? 'on' : ''} style={{ transform: `rotate(${pull * 4}deg)` }} />
+          <span>{pull >= PULL_AT ? 'Отпустите — найду новую статью' : 'Потяните, чтобы обновить статьи'}</span>
+        </div>
       )}
+      {shown.map((a) => <LearnPost key={a.id} a={a} s={s} onRead={() => { setReading(a); patchArticle(a.id, { read: true }) }} onPrivacy={() => setPrivacy(true)} />)}
+      <div ref={end} className="lp-end">
+        {learn.busy ? (
+          <div className="lpost-wait"><span className="spin" /> {shown.length ? 'Ищу ещё по вашим делам…' : 'Ищу полезное по вашим делам…'}</div>
+        ) : !ready ? null : more === 'done' ? (
+          <div className="lp-done"><Check size={16} /> Вы в курсе по всем делам. Новые статьи появятся с новыми делами</div>
+        ) : (
+          <button className="lp-more" onClick={() => void loadMore()}><BookOpen size={16} /> Ещё статьи по делам</button>
+        )}
+      </div>
       {reading && <Reader a={learn.list.find((x) => x.id === reading.id) ?? reading} s={s} onClose={() => setReading(null)} onNext={(n) => setReading(n)} next={shown.find((x) => x.id !== reading.id && !x.read)} />}
       {privacy && <SentSheet onClose={() => setPrivacy(false)} />}
     </>
   )
+}
+
+const PULL_AT = 64
+
+/** Потянуть вниз в самом верху страницы — обновить. Возвращает, на сколько сейчас потянули. */
+function usePull(onPull: () => void): number {
+  const [d, setD] = useState(0)
+  const cb = useRef(onPull)
+  useEffect(() => { cb.current = onPull })
+  useEffect(() => {
+    let y0: number | null = null
+    let cur = 0
+    const start = (e: TouchEvent) => {
+      const t = e.target as HTMLElement | null
+      y0 = window.scrollY <= 0 && !t?.closest('.sheet, .strip, input, textarea') ? e.touches[0].clientY : null
+    }
+    const move = (e: TouchEvent) => {
+      if (y0 === null) return
+      const dy = e.touches[0].clientY - y0
+      if (dy <= 0 || window.scrollY > 0) { if (cur) { cur = 0; setD(0) } return }
+      cur = Math.min(96, dy / 2)
+      setD(cur)
+    }
+    const stop = () => {
+      if (y0 !== null && cur >= PULL_AT) cb.current()
+      y0 = null
+      if (cur) { cur = 0; setD(0) }
+    }
+    window.addEventListener('touchstart', start, { passive: true })
+    window.addEventListener('touchmove', move, { passive: true })
+    window.addEventListener('touchend', stop)
+    window.addEventListener('touchcancel', stop)
+    return () => {
+      window.removeEventListener('touchstart', start)
+      window.removeEventListener('touchmove', move)
+      window.removeEventListener('touchend', stop)
+      window.removeEventListener('touchcancel', stop)
+    }
+  }, [])
+  return d
 }
 
 /** К какому делу статья и чьё оно. */
@@ -318,7 +410,7 @@ function SentSheet({ onClose }: { onClose: () => void }) {
       <div className="sent-set">
         <label className="sent-row"><span>Статьи по моим делам</span><input type="checkbox" checked={learn.prefs.on} onChange={(e) => setLearnPrefs({ on: e.target.checked })} /></label>
         <label className="sent-row"><span>И по делам моих людей</span><input type="checkbox" checked={learn.prefs.people} onChange={(e) => setLearnPrefs({ people: e.target.checked })} /></label>
-        <div className="sent-row"><span>Новых статей в день</span>
+        <div className="sent-row"><span>Сами, без прокрутки, в день</span>
           <span className="stepper">
             <button className="icon-btn" aria-label="Меньше" onClick={() => setLearnPrefs({ perDay: Math.max(1, learn.prefs.perDay - 1) })}><Minus size={16} /></button>
             <b>{learn.prefs.perDay}</b>

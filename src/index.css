@@ -1220,3 +1220,11 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .sdel-ask { margin: 16px 0 4px; padding: 14px; border-radius: 16px; background: #FFF1F0; display: flex; flex-direction: column; gap: 10px; font-size: 14.5px; line-height: 1.35; color: #7A1F12; }
 .sdel-ask .btn.danger { background: #FF2D55; color: #FFF; border: 0; }
 .sfoot .btn { display: inline-flex; align-items: center; justify-content: center; }
+
+/* Лента знаний: догрузка у конца и «потянуть, чтобы обновить» */
+.lp-end { min-height: 1px; }
+.lp-end .spin { width: 16px; height: 16px; border-width: 2px; }
+.lp-more { margin: 12px 16px 0; width: calc(100% - 32px); padding: 12px 14px; border-radius: 16px; border: 1px dashed #D9D2F5; background: #FBFAFF; color: #5B21B6; font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: center; justify-content: center; }
+.lp-done { margin: 12px 16px 0; padding: 12px 14px; border-radius: 16px; background: #F1FBF4; color: #166534; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.pull { position: fixed; top: calc(env(safe-area-inset-top) + 64px); left: 50%; transform: translateX(-50%); z-index: 60; display: flex; gap: 8px; align-items: center; padding: 8px 14px; border-radius: 999px; background: #fff; box-shadow: 0 6px 20px rgba(20, 16, 40, .14); font-size: 13px; color: var(--muted); white-space: nowrap; pointer-events: none; }
+.pull svg.on { color: #7C3AED; }

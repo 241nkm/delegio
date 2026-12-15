@@ -357,8 +357,6 @@ export function Home() {
 
         {posts.map((p) => (p.kind === 'work' ? <WorkPost key={p.id} taskId={p.taskId} s={s} now={now} /> : <PostCard key={p.id} p={p} s={s} now={now} />))}
 
-        {!focus && <LearnFeed s={s} />}
-
         {extra.length > 0 && !focus && extra.map((c) => (
           <div className="card dec in" key={c.id}>
             <div className="txt">
@@ -377,6 +375,8 @@ export function Home() {
           </div>
         )}
         {st.total > 2 && <InstallCard />}
+
+        {!focus && <LearnFeed s={s} />}
 
         {empty ? (
           <div className="fend">
