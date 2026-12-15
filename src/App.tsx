@@ -1,7 +1,8 @@
-// Каркас приложения: шапка с четырьмя вкладками, экран, строка ассистента внизу.
-// Всё второстепенное (все дела, календарь, деньги, настройки) спрятано в меню под кружком владельца.
+// Каркас приложения под телефон: экран, внизу панель «Дела · большая кнопка · Люди».
+// Большая кнопка открывает лист нового дела и сразу слушает голос. Всё второстепенное — в меню под кружком владельца.
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Mic, Users } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { outboxOf } from './core/channels'
 import { freshFlags, notify } from './core/notify'
 import { buildRings } from './core/rings'
@@ -18,8 +19,8 @@ import { Project, Projects } from './ui/Projects'
 import { TaskSheet } from './ui/TaskSheet'
 import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
+import { RingsIcon } from './ui/Icons'
 
-const TABS: [Tab, string][] = [['today', 'Дела'], ['people', 'Люди']]
 // Всё остальное живёт в меню, чтобы на экране оставались только кольца
 const EXTRA: [Tab, string][] = [['projects', 'Проекты'], ['memory', 'Память о сроках']]
 
@@ -70,6 +71,21 @@ export default function App() {
   const data = useStore()
   const a = useStore.getState
   const [menu, setMenu] = useState(false)
+  const [compose, setCompose] = useState<null | 'voice' | 'text'>(null)
+  const closeCompose = useCallback(() => setCompose(null), [])
+  // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним
+  useEffect(() => { if (ui.prefill !== null) setCompose('text') }, [ui.prefill])
+  useEffect(() => {
+    // «/» на компьютере открывает новое дело
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return
+      e.preventDefault()
+      setCompose('text')
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   const menuRef = useRef<HTMLDivElement>(null)
 
   const rings = useMemo(() => buildRings(data, now), [data.tasks, data.people, data.memos, data.goals, data.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,15 +130,6 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <button className="brand" onClick={() => a().setTab('today')} aria-label="Delegio: на главный экран"><i />Delegio</button>
-        <nav className="tabs" aria-label="Разделы">
-          {TABS.map(([id, label]) => (
-            <button key={id} className={`tab ${ui.tab === id && !layer ? 'on' : ''}`} aria-current={ui.tab === id && !layer ? 'page' : undefined} onClick={() => a().setTab(id)}>
-              {label}
-              {id === 'today' && waiting > 0 && (ui.tab !== 'today' || !!layer) && <b aria-label={`Дел со знаком: ${waiting}`} />}
-            </button>
-          ))}
-        </nav>
         <div className="me-wrap" ref={menuRef}>
           <button className="me" onClick={() => setMenu((v) => !v)} aria-label="Меню: проекты, память о сроках, календарь, деньги, настройки" aria-expanded={menu}>{userName.trim() ? initials(userName) : 'Я'}</button>
           {menu && (
@@ -150,10 +157,24 @@ export default function App() {
           : <Memory />}
       </main>
 
-      {!ui.flow && <Bar />}
+      {!ui.flow && (
+        <nav className="nav" aria-label="Разделы">
+          <button className={`nv ${ui.tab === 'today' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'today' && !layer ? 'page' : undefined} onClick={() => { a().setTab('today') }}>
+            <RingsIcon />
+            Дела
+            {waiting > 0 && (ui.tab !== 'today' || !!layer) && <b aria-label={`Дел со знаком: ${waiting}`} />}
+          </button>
+          <button className="big-mic" onClick={() => setCompose('voice')} aria-label="Новое дело: сказать голосом или написать"><Mic size={28} strokeWidth={2.1} /></button>
+          <button className={`nv ${ui.tab === 'people' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'people' && !layer ? 'page' : undefined} onClick={() => { a().setTab('people') }}>
+            <Users size={24} strokeWidth={2.1} />
+            Люди
+          </button>
+        </nav>
+      )}
+      {compose && !ui.flow && <Bar voice={compose === 'voice'} onClose={closeCompose} />}
       {task ? <TaskSheet key={task.id} task={task} /> : person ? <PersonSheet key={person.id} person={person} /> : memo ? <MemoSheet key={memo.id} memo={memo} /> : null}
       {ui.toast && (
-        <div className={`toast ${ui.flow || sheet ? '' : 'above'}`} role="status">
+        <div className="toast" role="status">
           <span>{ui.toast.text}</span>
           {ui.toast.action && <button onClick={() => { const t = ui.toast!; useStore.setState((s) => ({ ui: { ...s.ui, toast: null } })); t.action!.run() }}>{ui.toast.action.label}</button>}
         </div>

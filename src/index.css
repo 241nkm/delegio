@@ -374,3 +374,77 @@ textarea.inp { resize: vertical; min-height: 72px; line-height: 1.45; }
   .pop { width: min(290px, 82vw); }
   .two { grid-template-columns: 1fr; }
 }
+
+/* ───── Мобильная версия (выпуск 4): одна колонка под телефон, панель внизу, лист нового дела ───── */
+:root { --nav-h: 66px; }
+body { background: #F6F6F8; }
+.app { position: relative; max-width: 640px; margin: 0 auto; }
+.top { position: absolute; top: 0; right: 0; left: auto; z-index: 20; padding: calc(16px + env(safe-area-inset-top)) 16px 0; display: block; max-width: none; }
+.me { width: 44px; height: 44px; font-size: 15px; }
+.main, .main.nobar { max-width: 640px; padding: calc(22px + env(safe-area-inset-top)) 16px calc(var(--nav-h) + 40px + env(safe-area-inset-bottom)); gap: 22px; }
+.main.nobar { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+.screen { gap: 18px; }
+.date { font-size: 14px; font-weight: 500; color: var(--muted); padding-right: 56px; }
+.hello { font-size: 34px; font-weight: 700; line-height: 1.08; letter-spacing: -.02em; margin-top: 2px; padding-right: 56px; }
+.page-h { padding-right: 56px; }
+.daycard { display: flex; gap: 14px; align-items: center; background: var(--card); border-radius: 24px; padding: 14px 16px; }
+.daycard .dayring { flex: 0 0 auto; }
+.daycard text { font-family: var(--font); }
+.daycard .dh { font-size: 17px; font-weight: 600; line-height: 1.3; }
+.daycard .ds { font-size: 14px; color: var(--muted); margin-top: 3px; }
+.rgroup { display: flex; flex-direction: column; gap: 8px; }
+.sec-h.up { font-size: 12.5px; letter-spacing: .05em; text-transform: uppercase; padding: 0 4px; margin: 0; }
+.sec-h.h-done { color: var(--ok); }
+.rlist { background: var(--card); border-radius: 22px; overflow: hidden; }
+.srow { position: relative; overflow: hidden; }
+.srow + .srow .rrow { border-top: 1px solid var(--line2); }
+.swipe-bg { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 22px; font-weight: 600; font-size: 15px; color: #FFF; }
+.swipe-bg.done { background: var(--ok); justify-content: flex-start; }
+.swipe-bg.remind { background: var(--accent); justify-content: flex-end; }
+.rrow { position: relative; display: flex; width: 100%; gap: 14px; align-items: center; padding: 11px 16px; min-height: 68px; border: 0; background: var(--card); text-align: left; color: var(--ink); touch-action: pan-y; transition: transform .22s cubic-bezier(.2, .8, .2, 1); -webkit-user-select: none; user-select: none; }
+.rrow:active { background: #FAFAFC; }
+.rr-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rr-t .rt { font-size: 16px; font-weight: 600; line-height: 1.28; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rr-t .rw { font-size: 13.5px; color: var(--muted); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rrow.f-you .rw.why { color: var(--accent-h); font-weight: 500; white-space: normal; }
+.rrow.f-stuck .rw.why { color: var(--amber-ink); font-weight: 500; white-space: normal; }
+.rpct.sm { font-size: 11.5px; font-weight: 700; }
+.later-head { padding: 4px; }
+.hint { padding: 0 4px; line-height: 1.45; }
+.install { display: flex; gap: 10px; align-items: center; background: var(--accent-soft); color: #241C8C; border-radius: 18px; padding: 12px 10px 12px 16px; font-size: 14px; line-height: 1.4; }
+.install b { display: block; font-size: 15px; color: var(--ink); }
+
+/* Нижняя панель: Дела · большая кнопка · Люди */
+.nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: rgba(255, 255, 255, .94); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-top: 1px solid var(--line); display: flex; justify-content: space-around; align-items: center; }
+.nv { position: relative; width: 104px; height: 56px; border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; font-weight: 600; color: #8A8D96; }
+.nv.on { color: var(--ink); }
+.nv b { position: absolute; top: 6px; left: 58px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #FFF; }
+.big-mic { width: 68px; height: 68px; margin-top: -30px; border-radius: 50%; border: 5px solid #F6F6F8; background: var(--ink); color: #FFF; display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 22px rgba(17, 18, 22, .25); transition: transform .12s; }
+.big-mic:active { transform: scale(.94); }
+
+/* Лист нового дела */
+.compose { position: fixed; left: 0; right: 0; bottom: 0; z-index: 52; max-width: 640px; margin: 0 auto; background: var(--card); border-radius: 26px 26px 0 0; padding: 8px 14px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 -10px 40px rgba(17, 18, 22, .16); animation: slide-up .25s ease-out both; }
+.grab { align-self: center; width: 40px; height: 5px; border-radius: 3px; background: #D9D9E0; }
+.compose-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 6px; }
+.compose-head b { font-size: 19px; font-weight: 700; }
+.compose .bar { box-shadow: none; background: var(--soft2); border-radius: 20px; max-width: none; }
+.compose .bar input { font-size: 17px; }
+.compose .listening { font-size: 17px; color: var(--ink); white-space: normal; height: auto; min-height: 56px; padding: 8px 0 8px 12px; }
+.compose .send { width: 100%; height: 54px; border-radius: 16px; font-size: 17px; }
+.compose .bar .under { flex-wrap: wrap; overflow: visible; }
+
+/* Оповещения внутри приложения — сверху, чтобы не закрывать панель и кнопки */
+.toast, .toast.above { top: calc(12px + env(safe-area-inset-top)); bottom: auto; border-radius: 16px; }
+
+@media (min-width: 900px) {
+  .app { padding-top: 12px; }
+}
+.fix .row .btn { flex: 1 1 auto; min-height: 48px; font-size: 15px; }
+.bar textarea { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; line-height: 1.35; padding: 8px 0 8px 12px; resize: none; min-height: 56px; max-height: 120px; }
+.bar textarea::placeholder { color: #8C909C; }
+.prow { flex-wrap: nowrap; gap: 12px; padding: 12px 14px; }
+.prow .who { flex: 1 1 auto; }
+.prow .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .val { width: 62px; }
+.prow .val b { font-size: 17px; }
+.prow .spark { display: none; }
