@@ -87,6 +87,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [aiQs, setAiQs] = useState<PlanQuestion[] | null>(null)
   const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
   const bpRef = useRef<Blueprint | null>(null)
+  const editedRef = useRef(false)
+  const [reviewed, setReviewed] = useState(0)
   const skipped = useRef(false)
   // Как человек отвечает: по этому ассистент подстраивает число вопросов в следующий раз
   const habit = useRef({ taps: 0, free: [] as string[], skipped: false, noted: false })
@@ -107,7 +109,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const arch = archetypeById(archId)
   const questions = useMemo(() => questionsFor(archId, seed.title, answers, ctx), [archId, seed, answers, ctx])
   // aiState в зависимостях: когда модель прислала план, карта пересобирается
-  const base = useMemo(() => buildPlan(archId, seed.title, answers, ctx), [archId, seed, answers, ctx, aiState]) // eslint-disable-line react-hooks/exhaustive-deps
+  const base = useMemo(() => buildPlan(archId, seed.title, answers, ctx), [archId, seed, answers, ctx, aiState, reviewed]) // eslint-disable-line react-hooks/exhaustive-deps
   const plan = useMemo(() => {
     const p = applyOver({ ...base, steps: [...base.steps, ...extra] }, over)
     return { ...p, phases: p.phases.map((n, i) => names[i]?.trim() || n) }
@@ -137,7 +139,12 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   useEffect(() => {
     if (stage !== 'build' || !aiQs || aiState !== 'idle') return
     setAiState('busy')
-    void aiPlan(seed.title, aiQs, answers, now).then((bp) => {
+    void aiPlan(seed.title, aiQs, answers, now, undefined, (fixed) => {
+      // Второй ИИ проверил план фоном: подменяем, только если человек ещё ничего не правил руками
+      if (editedRef.current) return
+      bpRef.current = fixed
+      setReviewed((n) => n + 1)
+    }).then((bp) => {
       bpRef.current = bp
       setAiState('done')
     })
@@ -192,7 +199,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     setStage('ask')
   }
 
-  const patch = (key: string, o: Over) => setOver((m) => ({ ...m, [key]: { ...m[key], ...o } }))
+  const patch = (key: string, o: Over) => { editedRef.current = true; setOver((m) => ({ ...m, [key]: { ...m[key], ...o } })) }
   const pick = (st: PlanStep, id: string) => {
     if (id === 'ai') patch(st.key, { who: 'assistant' })
     else if (id === 'me') patch(st.key, { who: 'me' })

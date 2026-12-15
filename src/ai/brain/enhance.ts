@@ -63,7 +63,7 @@ export function patchFrom(t: Task, r: TaskBrainResult, ctx: { spaces: { id: stri
 }
 
 /** Спросить модель про одно дело и применить ответ. Возвращает, получилось ли. */
-export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boolean } = {}): Promise<boolean> {
+export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boolean; background?: boolean } = {}): Promise<boolean> {
   seen.add(taskId)
   const s = useStore.getState()
   const t = s.tasks.find((x) => x.id === taskId)
@@ -75,7 +75,7 @@ export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boo
     assignee: person ? `${person.name}${person.role ? `, ${person.role}` : ''}` : undefined,
     due: t.due ? fmtDue(t.due, t.hasTime) : undefined,
   })
-  const r = readTaskAnswer(await askJson(system, user, TASK_SCHEMA, { maxTokens: 600 }))
+  const r = readTaskAnswer(await askJson(system, user, TASK_SCHEMA, { maxTokens: 600, quick: true, background: o.background }))
   const now = useStore.getState()
   const fresh = now.tasks.find((x) => x.id === taskId)
   if (!fresh) return false
@@ -115,7 +115,7 @@ export function watchTasks() {
     if (o) {
       // Работу, которую ассистент может сделать сам, он предлагает, а не делает молча: это дольше и не всегда нужно.
       setTimeout(() => useStore.getState().say(`Могу сделать сам ${o.what}, примерно ${o.share}% работы`, { label: 'Сделай', run: () => { useStore.getState().openTask(first.id); void doBase(first.id) } }), 1800)
-    } else void helpWith(first.id, { quiet: true })
+    } else void helpWith(first.id, { quiet: true, background: true })
   })
 }
 
@@ -128,7 +128,7 @@ export function watchTasks() {
 /** Над каким делом ассистент сейчас работает и что уже написал: карточка показывает это вживую. */
 export const useWork = create<{ taskId: string | null; text: string }>(() => ({ taskId: null, text: '' }))
 
-export async function doBase(taskId: string, opt: { any?: boolean; hint?: string } = {}): Promise<boolean> {
+export async function doBase(taskId: string, opt: { any?: boolean; hint?: string; background?: boolean } = {}): Promise<boolean> {
   if (useWork.getState().taskId) return false
   seen.add(taskId)
   const s = useStore.getState()
@@ -144,7 +144,7 @@ export async function doBase(taskId: string, opt: { any?: boolean; hint?: string
     useWork.setState({ text: sources.length ? `Нашёл ${sources.length}: ${sources.map((x) => x.title).join(', ')}. Пишу основу…` : 'В открытых источниках ничего не нашёл, пишу по своим знаниям…' })
   }
   const { system, user } = execPrompt(t, o, sources.length ? sourcesBlock(sources) : undefined, opt.hint)
-  const raw = await askText(system, user, { maxTokens: 1100, onDelta: (x) => { const live = liveBase(x); if (live) useWork.setState({ text: live }) } }).finally(() => useWork.setState({ taskId: null, text: '' }))
+  const raw = await askText(system, user, { maxTokens: 1100, background: opt.background, onDelta: (x) => { const live = liveBase(x); if (live) useWork.setState({ text: live }) } }).finally(() => useWork.setState({ taskId: null, text: '' }))
   const r = raw ? readExec(raw, o.share) : null
   const now = useStore.getState()
   const fresh = now.tasks.find((x) => x.id === taskId)
@@ -177,6 +177,7 @@ export async function runAssistant(ids: string[]): Promise<void> {
 // ───── К напоминанию дело уже подготовлено ─────
 
 const readied = new Set<string>()
+let lastPrep = 0
 const PREP_AHEAD = 3 * 3600e3
 
 /**
@@ -186,14 +187,16 @@ const PREP_AHEAD = 3 * 3600e3
  * Возвращает id дела, которое взял в работу, или null.
  */
 export function prepareDue(now = Date.now()): string | null {
-  if (!brainReady() || useWork.getState().taskId) return null
+  // Не чаще раза в минуту: бесплатные лимиты нужны живым запросам
+  if (!brainReady() || useWork.getState().taskId || now - lastPrep < 60_000) return null
   const t = useStore.getState().tasks.find((x) =>
     x.status !== 'done' && x.due && !x.prepared && !readied.has(x.id) && x.by !== 'assistant' &&
     new Date(x.due).getTime() - now < PREP_AHEAD && new Date(x.due).getTime() > now - 3600e3)
   if (!t) return null
   readied.add(t.id)
   seen.add(t.id)
-  if (offerFor(t.title)) void doBase(t.id)
-  else void helpWith(t.id, { quiet: true })
+  lastPrep = now
+  if (offerFor(t.title)) void doBase(t.id, { background: true })
+  else void helpWith(t.id, { quiet: true, background: true })
   return t.id
 }

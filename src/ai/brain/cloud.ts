@@ -209,7 +209,7 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -226,6 +226,14 @@ async function gemini(p: CloudPrefs, c: Call): Promise<string> {
     generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
   })
   const url = `${GEMINI}/models/${encodeURIComponent(p.model)}:generateContent`
+  if (c.onDelta && !c.json) {
+    const part = (j: unknown) => ((j as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }).candidates?.[0]?.content?.parts ?? []).filter((x) => !x.thought).map((x) => x.text ?? '').join('')
+    try {
+      return await sse(url.replace(':generateContent', ':streamGenerateContent?alt=sse'), { 'x-goog-api-key': p.key }, body(think), c, part)
+    } catch (e) {
+      if (!(e instanceof CloudError) || e.kind !== 'bad') throw e
+    }
+  }
   let raw: unknown
   try {
     raw = await post(url, { 'x-goog-api-key': p.key }, body(think), c.timeoutMs)
@@ -241,15 +249,63 @@ async function gemini(p: CloudPrefs, c: Call): Promise<string> {
 }
 
 async function openai(base: string, p: CloudPrefs, c: Call): Promise<string> {
-  const data = (await post(`${base.replace(/\/+$/, '')}/chat/completions`, { Authorization: `Bearer ${p.key}` }, {
+  const body = {
     model: p.model,
     messages: [{ role: 'system', content: c.system }, { role: 'user', content: c.user }],
     max_tokens: Math.max(1024, c.maxTokens * 2),
     temperature: 0.4,
     ...(c.json ? { response_format: { type: 'json_object' } } : {}),
-  }, c.timeoutMs)) as { choices?: { message?: { content?: string } }[] }
+    // gpt-oss на Groq думает перед ответом: для быстрых ответов — коротко
+    ...(p.provider === 'groq' && /gpt-oss/.test(p.model) ? { reasoning_effort: c.fast ? 'low' : 'medium' } : {}),
+  }
+  const url = `${base.replace(/\/+$/, '')}/chat/completions`
+  if (c.onDelta && !c.json) {
+    try {
+      return await sse(url, { Authorization: `Bearer ${p.key}` }, { ...body, stream: true }, c, (j) => (j as { choices?: { delta?: { content?: string } }[] }).choices?.[0]?.delta?.content ?? '')
+    } catch (e) {
+      // Поток не пошёл (сервис не умеет или прокси режет) — обычным ответом
+      if (!(e instanceof CloudError) || e.kind !== 'bad') throw e
+    }
+  }
+  const data = (await post(url, { Authorization: `Bearer ${p.key}` }, body, c.timeoutMs)) as { choices?: { message?: { content?: string } }[] }
   const text = data.choices?.[0]?.message?.content ?? ''
   if (!text.trim() && !c.ping) throw new CloudError('empty', 'bad', 'Пустой ответ модели')
+  return text
+}
+
+/** Ответ потоком (SSE): текст показывается по мере написания. */
+async function sse(url: string, headers: Record<string, string>, body: object, c: Call, pick: (j: unknown) => string): Promise<string> {
+  const ctl = new AbortController()
+  const id = setTimeout(() => ctl.abort(), c.timeoutMs)
+  let res: Response
+  try {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ctl.signal })
+  } catch (e) {
+    clearTimeout(id)
+    throw new CloudError((e as Error).name === 'AbortError' ? 'timeout' : 'fetch failed', (e as Error).name === 'AbortError' ? 'net' : 'cors')
+  }
+  if (!res.ok || !res.body) { clearTimeout(id); throw classify(res.status, await res.text().catch(() => '')) }
+  const reader = res.body.getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  let text = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += dec.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const d = line.replace(/^data:\s*/, '').trim()
+        if (!line.startsWith('data:') || !d || d === '[DONE]') continue
+        try { text += pick(JSON.parse(d)); c.onDelta?.(text) } catch { /* неполный кусок */ }
+      }
+    }
+  } finally {
+    clearTimeout(id)
+  }
+  if (!text.trim()) throw new CloudError('empty', 'bad', 'Пустой ответ модели')
   return text
 }
 
@@ -269,18 +325,54 @@ async function once(p: CloudPrefs, c: Call): Promise<string> {
   return p.provider === 'gemini' ? gemini(p, c) : openai(baseOf(p), p, c)
 }
 
+/** Кто ответил последним и за сколько: видно человеку под ответом. */
+export const useLastCall = create<{ provider?: Provider; ms?: number }>(() => ({}))
+
+async function timed(p: CloudPrefs, c: Call): Promise<string> {
+  const t0 = performance.now()
+  try {
+    const out = await once(p, c)
+    useLastCall.setState({ provider: p.provider, ms: Math.round(performance.now() - t0) })
+    return out
+  } catch (e) {
+    if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
+    throw e
+  }
+}
+
+/** Если быстрый молчит дольше этого, параллельно спрашиваем следующего и берём первый ответ. */
+const HEDGE_MS = 2500
+
 /** Спросить облако. Идём по связке ключей: не ответил один (лимит, сбой, нет модели) — спрашиваем следующего.
+ * Для быстрых ответов не ждём зависшего: через 2,5 с подключаем запасного и берём того, кто ответит первым.
  * Бросает CloudError, если не ответил никто; лимит ставит этот сервис на паузу на минуту. */
 export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review' }): Promise<string> {
   const route = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
   if (!route.length) throw new CloudError('off', 'auth')
+  if ((c.role ?? (c.fast ? 'fast' : 'heavy')) === 'fast' && route.length > 1 && !c.onDelta) {
+    // Быстрый ответ: каждому не больше 12 с, запасной стартует, если первый молчит 2,5 с
+    const short = { ...c, timeoutMs: Math.min(c.timeoutMs, 12000) }
+    return new Promise<string>((resolve, reject) => {
+      let left = 2
+      let done = false
+      let last: unknown
+      const fail = (e: unknown) => { last = e; if (--left === 0 && !done) { done = true; reject(last) } }
+      const win = (t: string) => { if (!done) { done = true; resolve(t) } }
+      let second = false
+      const start2 = () => { if (second || done) return; second = true; timed(route[1], short).then(win, fail) }
+      timed(route[0], short).then(win, (e) => { start2(); fail(e) })
+      setTimeout(start2, HEDGE_MS)
+    }).catch(async (e) => {
+      for (const p of route.slice(2)) { try { return await timed(p, c) } catch (x) { e = x } }
+      throw e
+    })
+  }
   let last: unknown
   for (const p of route) {
     try {
-      return await once(p, c)
+      return await timed(p, c)
     } catch (e) {
       last = e
-      if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
     }
   }
   throw last

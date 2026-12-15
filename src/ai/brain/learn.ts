@@ -117,7 +117,7 @@ export async function makeArticle(c: Candidate): Promise<Article | null> {
     if (where) logSent(c.topic, where)
     const r = await askJson<Queries>(
       'Человек делает дело на тему ниже. Дай: ru — короткий запрос для поиска статьи в русской Википедии (2–4 слова, существительные, без глаголов); en — запрос по-английски для поиска научных исследований (3–6 слов); angle — что полезнее всего знать сейчас, чтобы сделать дело лучше (одна фраза).',
-      `Тема дела: ${c.topic}`, Q_SCHEMA, { maxTokens: 160, fast: true },
+      `Тема дела: ${c.topic}`, Q_SCHEMA, { maxTokens: 160, fast: true, background: true },
     ).catch(() => null)
     if (r && typeof r.ru === 'string' && r.ru.trim().length > 2) q = { ru: r.ru.trim().slice(0, 60), en: (r.en ?? '').trim().slice(0, 80), angle: (r.angle ?? '').trim().slice(0, 200) }
   }
@@ -136,7 +136,7 @@ export async function makeArticle(c: Candidate): Promise<Article | null> {
   if (ai) {
     if (where) logSent(`${c.topic} + текст найденных источников`, where)
     const user = [`Тема дела: ${c.topic}`, q.angle ? `Что важно сейчас: ${q.angle}` : '', `Источники:\n${sourcesBlock(sources, 3600)}`].filter(Boolean).join('\n')
-    const d = readDraft(await askJson<Draft>(ARTICLE_SYSTEM, user, A_SCHEMA, { maxTokens: 1400, heavy: true, timeoutMs: 120000 }).catch(() => null))
+    const d = readDraft(await askJson<Draft>(ARTICLE_SYSTEM, user, A_SCHEMA, { maxTokens: 1400, heavy: true, quick: true, timeoutMs: 120000, background: true }).catch(() => null))
     if (d) return { ...base, ...d, minutes: minutesOf([d.lead, ...d.paras].join(' ')), by: 'ai' }
   }
   // 4. Без ИИ: Википедия как есть, с указанием авторов

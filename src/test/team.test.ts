@@ -23,3 +23,34 @@ describe('команда ключей', () => {
     expect(useCloud.getState().paused.gemini).toBeGreaterThan(Date.now())
   })
 })
+
+describe('быстрый ответ не ждёт зависшего', () => {
+  afterEach(() => { vi.unstubAllGlobals(); useCloud.setState({ prefs: null, team: [], paused: {} }) })
+  it('Groq молчит — через 2,5 с отвечает Gemini', async () => {
+    useCloud.setState({ prefs: key('gemini', 'gemini-3.5-flash'), team: [key('groq')], paused: {} })
+    vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => url.includes('groq')
+      ? new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(Object.assign(new Error('a'), { name: 'AbortError' }))))
+      : Promise.resolve(new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'gemini' }] } }] }), { status: 200 }))))
+    const t0 = Date.now()
+    const out = await cloudAsk({ system: 's', user: 'u', json: false, maxTokens: 10, timeoutMs: 30000, fast: true })
+    expect(out).toBe('gemini')
+    expect(Date.now() - t0).toBeLessThan(4000)
+  })
+})
+
+describe('текст потоком', () => {
+  afterEach(() => { vi.unstubAllGlobals(); useCloud.setState({ prefs: null, team: [], paused: {} }) })
+  it('Gemini присылает кусками — показываем по мере написания', async () => {
+    useCloud.setState({ prefs: key('gemini', 'gemini-3.5-flash'), team: [], paused: {} })
+    const chunks = ['data: {"candidates":[{"content":{"parts":[{"text":"Обзор "}]}}]}\n\n', 'data: {"candidates":[{"content":{"parts":[{"text":"рынка"}]}}]}\n\n']
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      expect(url).toContain('streamGenerateContent?alt=sse')
+      const body = new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close() } })
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }))
+    const seen: string[] = []
+    const out = await cloudAsk({ system: 's', user: 'u', json: false, maxTokens: 10, timeoutMs: 5000, onDelta: (t) => seen.push(t) })
+    expect(out).toBe('Обзор рынка')
+    expect(seen).toEqual(['Обзор ', 'Обзор рынка'])
+  })
+})

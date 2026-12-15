@@ -1213,3 +1213,4 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .s-stuck .dc-why { color: #E0481F; }
 .dcard.s-you { background: linear-gradient(160deg, #F6EEFF 0%, #FFF 55%); border-color: #EBDDFF; }
 .dcard.s-stuck { background: linear-gradient(160deg, #FFF1E6 0%, #FFF 55%); border-color: #FFDCC2; }
+.heard .sense-by { display: block; margin-top: 2px; font-size: 11px; color: var(--text2); opacity: .8; }
