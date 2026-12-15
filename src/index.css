@@ -1016,3 +1016,22 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .ik-row.need > label, .ik-row.need > span:first-child { color: #B85400; font-weight: 600; }
 .ik-row .gex { display: flex; flex-wrap: wrap; gap: 6px; }
 .ik-foot { position: sticky; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 calc(6px + env(safe-area-inset-bottom)); background: linear-gradient(to top, #FFF 75%, rgba(255,255,255,0)); }
+
+/* Сообщения: список чатов как в мессенджере */
+.chats .gstrip { margin: 0 -16px; padding-left: 16px; }
+.chatlist { display: flex; flex-direction: column; }
+.chatrow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; background: transparent; text-align: left; color: var(--ig-ink); }
+.chatrow + .chatrow .chat-mid { border-top: 0; }
+.chat-av { flex: 0 0 auto; width: 54px; height: 54px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #FFF; font-weight: 700; font-size: 18px; overflow: hidden; }
+.chat-av img { width: 100%; height: 100%; object-fit: cover; }
+.chat-mid { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-mid b { font-size: 16px; font-weight: 600; }
+.chat-mid > span { font-size: 14px; color: var(--ig-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-end { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.chat-badge { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--grad-you); color: #FFF; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.chatsheet { display: flex; flex-direction: column; gap: 10px; }
+.chat-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.chat-msg { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.chat-msg.cm-me { align-items: flex-end; text-align: right; }
+.chat-msg .bub { max-width: 86%; width: fit-content; text-align: left; margin: 0; writing-mode: horizontal-tb; }
+.bub.wait { opacity: .72; outline: 1.5px dashed #9B3CFF; outline-offset: 2px; }

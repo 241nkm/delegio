@@ -80,8 +80,10 @@ function GroupSheet({ g, fresh, onClose }: { g: Group; fresh: boolean; onClose: 
                 <input className="inp" value={text} onChange={(e) => setText(e.target.value)} placeholder={ex[0]} aria-label={`Дело или сообщение для группы ${g.name}`} enterKeyHint="send" />
                 <button className="btn dark" type="submit" disabled={!text.trim()} aria-label="Отправить всем"><Send size={18} /></button>
               </form>
-              <div className="gex">{ex.map((x) => <button key={x} className="pill" onClick={() => setText(x)}>{x}</button>)}</div>
-              <p className="fhint">У каждого появится своё дело с этим сроком и напоминанием. Кто ответил, а кто нет — видно в кольце.</p>
+              {text.trim()
+                ? <button className="link" style={{ padding: '2px 0', alignSelf: 'flex-start' }} onClick={() => { if (s.tellGroup(g.id, text)) { setText(''); onClose() } }}>Просто сообщить всем, без дела</button>
+                : <div className="gex">{ex.map((x) => <button key={x} className="pill" onClick={() => setText(x)}>{x}</button>)}</div>}
+              <p className="fhint">Стрелка — у каждого появится своё дело с этим сроком и напоминанием, кто ответил — видно в кольце. «Просто сообщить» — только текст, без дела.</p>
             </>
           ) : <p className="fhint">Отметьте ниже, кто в группе, — и сможете писать всем сразу.</p>}
         </section>
