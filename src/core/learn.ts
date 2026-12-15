@@ -149,9 +149,17 @@ const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
 /** Сколько статей уже сделано сегодня. */
 export const madeToday = (list: Article[], now = new Date()) => list.filter((a) => !a.empty && dayKey(new Date(a.at)) === dayKey(now)).length
 
-/** Следующее дело, по которому нужна статья: без статьи совсем или со статьёй старше трёх дней. Не больше одной в день на дело. */
-export function nextCandidate(cands: Candidate[], list: Article[], prefs: LearnPrefs, now = new Date()): Candidate | null {
-  if (madeToday(list, now) >= prefs.perDay) return null
+/** Сколько статей можно догрузить по одному делу за сутки, когда человек сам листает дальше. */
+export const MORE_PER_TASK = 3
+
+/**
+ * Следующее дело, по которому нужна статья.
+ * Сам (фоном): дело без статьи совсем или со статьёй старше трёх дней, не больше perDay в день.
+ * more — человек долистал до конца или потянул вниз: дневного лимита нет, по делу можно ещё статью
+ * на другой вопрос, но не больше MORE_PER_TASK попыток за сутки; меньше попыток — раньше.
+ */
+export function nextCandidate(cands: Candidate[], list: Article[], prefs: LearnPrefs, now = new Date(), more = false): Candidate | null {
+  if (!more && madeToday(list, now) >= prefs.perDay) return null
   const last = new Map<string, Article>()
   for (const a of list) {
     const was = last.get(a.key)
@@ -169,11 +177,24 @@ export function nextCandidate(cands: Candidate[], list: Article[], prefs: LearnP
     const age = now.getTime() - new Date(a.at).getTime()
     if (age > 3 * 864e5) return c
   }
-  return null
+  if (!more) return null
+  const day = now.getTime() - 864e5
+  const tries = (key: string) => list.filter((a) => a.key === key && new Date(a.at).getTime() > day).length
+  let best: Candidate | null = null
+  let bestN = MORE_PER_TASK
+  for (const c of cands) {
+    if (blocked.has(c.key)) continue
+    const n = tries(c.key)
+    if (n < bestN) { best = c; bestN = n }
+  }
+  return best
 }
 
+/** Вопросы, на которые по этому делу уже были статьи: следующая статья берёт другой. */
+export const askedFor = (list: Article[], key: string) => list.filter((a) => a.key === key && !a.empty && a.question).map((a) => a.question!)
+
 /** Статьи для ленты: только по делам, которые ещё в работе, новые сверху, не больше limit. */
-export function shownArticles(list: Article[], d: Pick<Data, 'tasks' | 'goals'>, limit = 5): Article[] {
+export function shownArticles(list: Article[], d: Pick<Data, 'tasks' | 'goals'>, limit = 40): Article[] {
   const live = (key: string) => {
     const [kind, id] = key.split(':')
     if (kind === 'task') return d.tasks.some((t) => t.id === id && t.status !== 'done')

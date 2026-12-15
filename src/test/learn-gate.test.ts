@@ -47,4 +47,12 @@ describe('отбор статей', () => {
     ask.mockResolvedValueOnce(plan).mockResolvedValueOnce({ keep: [] }).mockResolvedValueOnce(draft(7))
     expect(await makeArticle(c)).toBeNull()
   })
+  it('ещё статья по делу — на другой вопрос; тот же вопрос второй раз не показываем', async () => {
+    ask.mockResolvedValueOnce(plan)
+    expect(await makeArticle(c, ['Шипованные или фрикционные шины для города?'])).toBeNull()
+    expect(String(ask.mock.calls[0][1])).toContain('уже были')
+    ask.mockReset()
+    ask.mockResolvedValueOnce({ ...plan, question: 'Когда менять шины на зимние по температуре?' }).mockResolvedValueOnce({ keep: [1] }).mockResolvedValueOnce(draft(8))
+    expect((await makeArticle(c, [plan.question]))?.question).toBe('Когда менять шины на зимние по температуре?')
+  })
 })

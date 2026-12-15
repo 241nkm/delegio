@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readDecision, readExec, workOf } from '../ai/brain/executor'
 import { abstractOf } from '../ai/brain/web'
-import { candidates, fromWiki, LEARN_DEFAULT, madeToday, nextCandidate, shownArticles, topicOf, worthLearning, type Article } from '../core/learn'
+import { askedFor, candidates, fromWiki, LEARN_DEFAULT, madeToday, MORE_PER_TASK, nextCandidate, shownArticles, topicOf, worthLearning, type Article } from '../core/learn'
 import { buildPosts } from '../core/posts'
 import { useStore } from '../store'
 
@@ -105,6 +105,14 @@ describe('статьи по делам', () => {
     const old = new Date(NOW.getTime() - 4 * 864e5)
     expect(nextCandidate(cands, [art('task:a', old), art('task:b', NOW)], prefs, NOW)?.key).toBe('task:a')
     expect(nextCandidate(cands, [art('task:a', old, { hidden: true }), art('task:b', NOW)], prefs, NOW)).toBeNull()
+    // Долистал до конца: лимита дня нет, по делу ещё статьи (меньше попыток — раньше), но не больше MORE_PER_TASK за сутки
+    const two = [art('task:a', NOW), art('task:b', NOW)]
+    expect(nextCandidate(cands, two, prefs, NOW, true)?.key).toBe('task:a')
+    expect(nextCandidate(cands, [...two, art('task:a', NOW, { id: 'a2' })], prefs, NOW, true)?.key).toBe('task:b')
+    const full = cands.flatMap((c) => Array.from({ length: MORE_PER_TASK }, (_, i) => art(c.key, NOW, { id: `${c.key}${i}`, empty: i > 0 })))
+    expect(nextCandidate(cands, full, prefs, NOW, true)).toBeNull()
+    expect(nextCandidate(cands, [art('task:a', NOW, { hidden: true }), art('task:b', NOW)], prefs, NOW, true)?.key).toBe('task:b')
+    expect(askedFor([art('task:a', NOW, { question: 'В1' }), art('task:a', NOW, { id: 'e', empty: true, question: 'X' }), art('task:b', NOW, { question: 'В2' })], 'task:a')).toEqual(['В1'])
     // Пустая попытка не тратит дневной лимит
     expect(madeToday([art('task:a', NOW, { empty: true })], NOW)).toBe(0)
   })
