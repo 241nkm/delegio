@@ -45,7 +45,7 @@ ${STYLE[style].say}
 
 /** Вопросы модели под это дело. [] — уточнять нечего; null — модель не ответила. */
 export async function aiQuestions(title: string, style: Style = styleOf(), big = false): Promise<PlanQuestion[] | null> {
-  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style, big), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000, heavy: true })
+  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style, big), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000, heavy: true, quick: true })
   if (!raw) return null
   const qs = (raw.questions ?? [])
     .map((q, i): PlanQuestion | null => {
@@ -153,22 +153,25 @@ export function readPlan(raw: RawPlan | null, o: { trustAi?: boolean } = {}): Bl
   }
 }
 
-export async function aiPlan(title: string, qs: PlanQuestion[], a: Answers, now = new Date(), style: Style = styleOf()): Promise<Blueprint | null> {
+/** План от ИИ. Показываем сразу; если ключей несколько, второй ИИ проверяет его фоном и, если поправил,
+ * присылает исправленный план в onReviewed — человек не ждёт проверку. */
+export async function aiPlan(title: string, qs: PlanQuestion[], a: Answers, now = new Date(), style: Style = styleOf(), onReviewed?: (bp: Blueprint) => void): Promise<Blueprint | null> {
   const due = deadlineOf(a.when?.[0] ?? '', now)
   const when = due ? `\nСрок: до ${due.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} (${Math.max(1, Math.round((due.getTime() - now.getTime()) / 864e5))} дн.)` : ''
   const user = `Дело: ${title}${when}\nОтветы человека:\n${answersText(qs.filter((q) => q.id !== 'when'), a) || 'уточнять не понадобилось'}`
-  const first = await askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2000, timeoutMs: 180000, heavy: true, examples: PLAN_EXAMPLES })
-  let raw = first
-  let checked = ''
-  // Несколько ключей: второй ИИ проверяет план за первым — сроки, пропуски, кто что делает
-  if (first && teamSize() > 1) {
+  const first = await askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2000, timeoutMs: 180000, heavy: true, quick: true, examples: PLAN_EXAMPLES })
+  const bp = readPlan(first, { trustAi: cloudReady() })
+  if (!bp) return null
+  if (first && teamSize() > 1 && onReviewed) {
     const by = routeOf('review')[0]
-    const fixed = await askJson<RawPlan>(REVIEW_SYSTEM, `${user}\nПлан коллеги:\n${JSON.stringify(first)}`, P_SCHEMA, { maxTokens: 2000, timeoutMs: 120000, heavy: true, review: true })
-    if (fixed && readPlan(fixed)) { raw = fixed; checked = `План проверил второй ИИ (${PROVIDERS.find((x) => x.id === by?.provider)?.label ?? 'другой сервис'}).` }
+    void askJson<RawPlan>(REVIEW_SYSTEM, `${user}\nПлан коллеги:\n${JSON.stringify(first)}`, P_SCHEMA, { maxTokens: 2000, timeoutMs: 120000, heavy: true, quick: true, review: true }).then((fixed) => {
+      const b2 = readPlan(fixed, { trustAi: cloudReady() })
+      if (!b2) return
+      b2.assumptions = [`План проверил второй ИИ (${PROVIDERS.find((x) => x.id === by?.provider)?.label ?? 'другой сервис'}).`, ...(b2.assumptions ?? [])]
+      onReviewed({ ...b2, deadline: due })
+    }).catch(() => {})
   }
-  const bp = readPlan(raw, { trustAi: cloudReady() })
-  if (bp && checked) bp.assumptions = [checked, ...(bp.assumptions ?? [])]
-  return bp ? { ...bp, deadline: due } : null
+  return { ...bp, deadline: due }
 }
 
 /** План «как разложил ИИ»: вопросы и каркас уже получены от модели, остальное считает planner. */

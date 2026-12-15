@@ -14,6 +14,7 @@ import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
 import { askJson, useSmart } from '../ai/brain/engine'
 import { doBase } from '../ai/brain/enhance'
+import { PROVIDERS, useLastCall } from '../ai/brain/cloud'
 
 export interface Recognition {
   lang: string
@@ -89,7 +90,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   // Ответ на уточнение под дело («Электронная») и «сделай сразу» («Подобрать 5 книг»)
   const [answer, setAnswer] = useState<string | null>(null)
   const [assist, setAssist] = useState(true)
-  const [think, setThink] = useState<{ title: string; b: BrainSense | null } | null>(null)
+  const [think, setThink] = useState<{ title: string; b: BrainSense | null; ms?: number; by?: string } | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
   useEffect(() => { setChosen(null) }, [think])
   const groups = useStore((s) => s.groups)
@@ -224,7 +225,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     if (!title || listening || !brainOn) return
     let live = true
     const id = window.setTimeout(() => {
-      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 700, timeoutMs: 30000, fast: true }).then((b) => { if (live) setThink({ title, b }) })
+      const t0 = performance.now()
+      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 700, timeoutMs: 30000, fast: true }).then((b) => { if (live) setThink({ title, b, ms: Math.round(performance.now() - t0), by: useLastCall.getState().provider }) })
     }, 700)
     return () => { live = false; window.clearTimeout(id) }
   }, [title, listening, brainOn])
@@ -383,6 +385,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
                 <b>{project ? 'Проект' : heard.kind === 'Дело' && sense?.delegate === false && !sense.deadline ? 'Для себя' : heard.kind}</b>
                 {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text && !(sense?.delegate === false && !sense.deadline && heard.text === 'вам · без срока') ? ` · ${heard.text}` : ''}
                 {!project && sense?.note && think?.title === title && <span className="sense-note">{sense.note}</span>}
+                {think?.title === title && think.b && think.ms !== undefined && <span className="sense-by">{think.by ? `${PROVIDERS.find((x) => x.id === think.by)?.label.replace('Google ', '')} · ` : ''}{(think.ms / 1000).toFixed(1).replace('.', ',')} с</span>}
                 {thinking && <span className="sense-think"><i className="dots" aria-hidden="true"><b /><b /><b /></i> думаю, чем помочь…</span>}
                 {!thinking && brainOn && think?.title === title && !think.b && <span className="sense-think">Помощник сейчас не ответил, записываю по правилам</span>}
               </span>

@@ -343,7 +343,35 @@ export interface AskOpts {
   fast?: boolean
   /** Проверка чужого ответа: идёт второму сервису связки. */
   review?: boolean
+  /** Сервис тот же, что для сложных разборов, но думать коротко: ответ нужен, пока человек ждёт. */
+  quick?: boolean
+  /** Фоновая работа (статьи, подготовка к сроку): ждёт, пока человек не ждёт ответа, и идёт по одной. */
+  background?: boolean
 }
+
+// ───── Живые запросы важнее фоновых ─────
+// Бесплатные лимиты — несколько запросов в минуту. Если фон займёт их, человек будет ждать ответа на своё дело.
+let fgBusy = 0
+let fgLast = 0
+let bgChain: Promise<unknown> = Promise.resolve()
+
+async function fg<T>(run: () => Promise<T>): Promise<T> {
+  fgBusy++
+  try { return await run() } finally { fgBusy--; fgLast = Date.now() }
+}
+
+function bg<T>(run: () => Promise<T>): Promise<T> {
+  const go = async () => {
+    // Ждём, пока человек 15 с ничего не спрашивал (не дольше 2 минут), и идём по одной
+    for (let i = 0; i < 240 && (fgBusy > 0 || Date.now() - fgLast < 15000); i++) await new Promise((r) => setTimeout(r, 500))
+    return run()
+  }
+  const p = bgChain.then(go, go)
+  bgChain = p.catch(() => {})
+  return p
+}
+
+const lane = <T>(o: AskOpts, run: () => Promise<T>) => (o.background ? bg(run) : fg(run))
 
 /** Идти ли в облако с этим запросом. */
 function useCloudFor(o: AskOpts): boolean {
@@ -365,7 +393,7 @@ export async function askJson<T>(system: string, user: string, schema: object, o
   if (!brainReady()) return null
   if (useCloudFor(o)) {
     try {
-      const out = parseJson<T>(await cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000), fast: o.fast, role: o.review ? 'review' : o.fast ? 'fast' : 'heavy' }))
+      const out = parseJson<T>(await lane(o, () => cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000), fast: o.fast || o.quick, role: o.review ? 'review' : o.fast ? 'fast' : 'heavy' })))
       if (out) return out
     } catch { /* облако не ответило: ниже модель на устройстве */ }
   }
@@ -401,7 +429,8 @@ export async function askText(system: string, user: string, o: AskOpts & { onDel
   if (useCloudFor({ ...o, heavy: o.heavy ?? true })) {
     try {
       set({ busy: true })
-      const out = await cloudAsk({ system: cloudSystem(system, o), user, json: false, maxTokens: o.maxTokens ?? 900, timeoutMs: 90000 })
+      // Потоком: текст появляется по мере написания, а не через полминуты целиком
+      const out = await lane(o, () => cloudAsk({ system: cloudSystem(system, o), user, json: false, maxTokens: o.maxTokens ?? 900, timeoutMs: 90000, onDelta: o.onDelta }))
       o.onDelta?.(out)
       return out
     } catch { /* ниже модель на устройстве */ } finally { set({ busy: false }) }
