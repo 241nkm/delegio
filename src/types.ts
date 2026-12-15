@@ -91,6 +91,8 @@ export interface Task {
   photo?: string
   /** Фото, видео и файлы по делу. Сами файлы лежат на устройстве (lib/media.ts, IndexedDB), здесь — ссылки. */
   media?: MediaRef[]
+  /** Общее дело через сервер (связь приложений). */
+  share?: TaskShare
   /** Как ассистент делал основу: шаги, выборы и почему. Показывается в ленте постом «Процесс». */
   work?: WorkLog
 }
@@ -114,6 +116,18 @@ export interface WorkDecision {
   why: string
   alts: string[]
   verdict?: string
+}
+
+/** Дело, общее с другим человеком через сервер: владелец поручил, исполнитель видит у себя. */
+export interface TaskShare {
+  /** owner — я поручил; assignee — поручили мне. */
+  role: 'owner' | 'assignee'
+  status: 'todo' | 'doing' | 'review' | 'done' | 'stuck' | 'cancelled'
+  /** Ник другой стороны. */
+  nick: string
+  note?: string
+  /** Отметка, которая не ушла без сети: отправится при следующей синхронизации. */
+  pending?: Record<string, unknown>
 }
 
 export interface MediaRef {

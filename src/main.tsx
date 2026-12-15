@@ -5,6 +5,7 @@ import './index.css'
 import App from './App.tsx'
 import { boot } from './ai/brain/engine'
 import { watchTasks } from './ai/brain/enhance'
+import { startServerSync } from './core/server'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -15,6 +16,8 @@ createRoot(document.getElementById('root')!).render(
 // Умный помощник: если он был включён, поднимаем модель из кэша, когда первый экран уже открыт
 watchTasks()
 boot()
+// Связь приложений через сервер: поручения людям с аккаунтом, их отметки, пуши
+startServerSync()
 
 // Офлайн и установка на экран телефона: только в собранной версии, чтобы не мешать разработке
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

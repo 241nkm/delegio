@@ -2,6 +2,7 @@
 // Если по делу нужно решение владельца (приёмка, перенос, вопрос, черновик сообщения), оно стоит первым.
 
 import { useEffect, useRef, useState } from 'react'
+import { SharedBox } from './SharedBox'
 import { detectPlan, splitPlan } from '../ai/plans'
 import { candidates, roleOfText } from '../ai/roles'
 import { isPending } from '../core/channels'
@@ -108,6 +109,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
           {!goal && (done ? 'Готово' : isOverdue(t, now) ? <span className="bad">Срок прошёл</span> : t.due ? `Срок: ${fmtDue(t.due, t.hasTime, now)}` : t.place ? `Напомню ${PLACE_NEAR[t.place]}` : 'Без срока')}
         </div>
       </div>
+
+      {t.share && <SharedBox task={t} />}
 
       {t.place && !done && (
         <div className="note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>

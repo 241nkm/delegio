@@ -2,6 +2,7 @@
 // кольцо (доля дел в срок за 8 недель), чем занят сейчас, линия и тренд. Профиль открывается справа.
 
 import * as say from '../ai/compose'
+import { PersonLink } from './PersonLink'
 import { GREETINGS } from '../ai/compose'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SKILL_HINTS } from '../ai/roles'
@@ -306,7 +307,7 @@ export function PersonSheet({ person }: { person: Person }) {
       <div className="field">
         <label htmlFor="p-login">Логин в приложении</label>
         <input id="p-login" className="inp" value={person.login ?? ''} onChange={(e) => set({ login: e.target.value.replace(/^@/, '').trim() || undefined })} placeholder="ник, который он сам придумал" autoCapitalize="off" autoCorrect="off" />
-        <span className="tiny muted">Когда заработает связь приложений, по логину придёт приглашение, и поручения будут видны у него в приложении.</span>
+        <PersonLink login={person.login} name={person.name} />
       </div>
       <div className="field">
         <span className="label">Обращение</span>

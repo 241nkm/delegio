@@ -1,7 +1,7 @@
 // Офлайн-работа: приложение открывается без интернета. Страница берётся из сети, если она есть
 // (так обновления приходят сразу), иначе из кэша. Файлы сборки с хешем в имени берутся из кэша.
 // Чистим только свои старые кэши: в кэшах webllm/* лежит скачанная модель умного помощника.
-const CACHE = 'assistant-v4'
+const CACHE = 'assistant-v5'
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './manifest.webmanifest', './icon-192.png'])).then(() => self.skipWaiting()))
@@ -24,4 +24,19 @@ self.addEventListener('fetch', (e) => {
     if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)) }
     return res
   })))
+})
+
+// Уведомления с сервера: приходят, даже когда приложение закрыто.
+self.addEventListener('push', (e) => {
+  let note = { title: 'Delegio', body: '' }
+  try { note = { ...note, ...e.data.json() } } catch { /* пустой пуш */ }
+  e.waitUntil(self.registration.showNotification(note.title, { body: note.body, tag: note.tag, icon: './icon-192.png', badge: './icon-192.png', data: { url: note.url || './' } }))
+})
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) { c.postMessage({ type: 'sync' }); if ('focus' in c) return c.focus() }
+    return self.clients.openWindow(e.notification.data?.url || './')
+  }))
 })
