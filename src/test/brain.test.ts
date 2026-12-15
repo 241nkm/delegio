@@ -102,3 +102,29 @@ describe('ассистент как исполнитель', () => {
     expect(liveBase('ОСНОВА:\nПервая строка\nОСТАЛОСЬ ВАМ:\n- x')).toBe('Первая строка')
   })
 })
+
+import { gather, queryOf, sourcesBlock } from '../ai/brain/web'
+import { vi } from 'vitest'
+
+describe('ассистент в интернете', () => {
+  it('из дела делает короткий запрос', () => {
+    expect(queryOf('Сделать анализ рынка кофеен')).toBe('рынка кофеен')
+    expect(queryOf('Прочитать книгу «Атомные привычки»')).toBe('Атомные привычки')
+  })
+  it('берёт Википедию и Open Library, наружу уходит только запрос', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (u: string) => {
+      urls.push(u)
+      const body = u.includes('openlibrary')
+        ? { docs: [{ key: '/works/OL1W', title: 'Atomic Habits', author_name: ['James Clear'], first_publish_year: 2018, ebook_access: 'borrowable' }] }
+        : { query: { pages: [{ title: 'Атомные привычки', extract: 'Книга Джеймса Клира о привычках.', fullurl: 'https://ru.wikipedia.org/wiki/X', index: 1 }] } }
+      return { ok: true, json: async () => body }
+    })
+    const src = await gather(['Атомные привычки'], { book: true })
+    vi.unstubAllGlobals()
+    expect(src.map((s) => s.from)).toEqual(['books', 'wiki'])
+    expect(src[0].text).toContain('James Clear')
+    expect(urls.every((u) => u.includes(encodeURIComponent('Атомные привычки')))).toBe(true)
+    expect(sourcesBlock(src)).toContain('[2] Атомные привычки')
+  })
+})

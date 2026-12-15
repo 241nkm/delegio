@@ -10,6 +10,7 @@ import { fmtDue, uid } from '../../lib/format'
 import { sphereOf } from '../parser'
 import { askJson, askText, brainReady, useBrain } from './engine'
 import { execPrompt, liveBase, offerFor, preparedOf, readExec } from './executor'
+import { gather, queryOf, sourcesBlock, type Source } from './web'
 import { readTaskAnswer, SPACE_TYPE, TASK_SCHEMA, taskPrompt, type TaskBrainResult } from './task'
 
 /** Дела, которые уже были, когда приложение открылось, или уже прошли через модель. */
@@ -134,9 +135,16 @@ export async function doBase(taskId: string): Promise<boolean> {
   const t = s.tasks.find((x) => x.id === taskId)
   const o = t && offerFor(t.title)
   if (!t || !o || !brainReady()) return false
-  const { system, user } = execPrompt(t, o)
   useWork.setState({ taskId, text: '' })
-  const raw = await askText(system, user, { maxTokens: 1100, onDelta: (x) => useWork.setState({ text: liveBase(x) }) }).finally(() => useWork.setState({ taskId: null, text: '' }))
+  let sources: Source[] = []
+  if (o.web && useBrain.getState().prefs.web) {
+    const q = queryOf(t.title)
+    useWork.setState({ text: `Ищу в интернете: «${q}»…` })
+    sources = await gather([q], { book: o.web === 'book' }).catch(() => [])
+    useWork.setState({ text: sources.length ? `Нашёл ${sources.length}: ${sources.map((x) => x.title).join(', ')}. Пишу основу…` : 'В открытых источниках ничего не нашёл, пишу по своим знаниям…' })
+  }
+  const { system, user } = execPrompt(t, o, sources.length ? sourcesBlock(sources) : undefined)
+  const raw = await askText(system, user, { maxTokens: 1100, onDelta: (x) => { const live = liveBase(x); if (live) useWork.setState({ text: live }) } }).finally(() => useWork.setState({ taskId: null, text: '' }))
   const r = raw ? readExec(raw, o.share) : null
   const now = useStore.getState()
   const fresh = now.tasks.find((x) => x.id === taskId)
@@ -148,7 +156,7 @@ export async function doBase(taskId: string): Promise<boolean> {
   const had = new Set((fresh.checklist ?? []).map((c) => c.text.toLowerCase()))
   const add = r.left.filter((x) => !had.has(x.toLowerCase())).map((text) => ({ id: uid(), text, done: false }))
   now.updateTask(taskId, {
-    prepared: preparedOf(o, r),
+    prepared: preparedOf(o, r, sources),
     checklist: add.length ? [...(fresh.checklist ?? []), ...add] : fresh.checklist,
   }, `Ассистент сделал основу, примерно ${r.share}%`)
   now.say(`Сделал основу, примерно ${r.share}%: «${fresh.title}»`, { label: 'Открыть', run: () => useStore.getState().openTask(taskId) })

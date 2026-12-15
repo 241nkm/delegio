@@ -2,7 +2,7 @@
 // Показывает, потянет ли устройство, сколько скачивать, ход загрузки и как выключить.
 
 import { useEffect } from 'react'
-import { checkDevice, disable, enable, useBrain, type Backend } from '../ai/brain/engine'
+import { checkDevice, disable, enable, setWeb, useBrain, type Backend } from '../ai/brain/engine'
 import { fmtGb, MODELS, modelByKey, type ModelKey } from '../ai/brain/models'
 
 export function BrainCard() {
@@ -67,7 +67,11 @@ export function BrainCard() {
 
       {b.status === 'ready' && on && (
         <>
-          <div className="note ai">Работает{b.prefs.backend === 'webllm' ? `: Qwen 3.5, ${m.label.toLowerCase()}` : ': встроенный ИИ браузера'}. Новые дела я дополняю сам, а в карточке любого дела есть «Помоги с этим».</div>
+          <div className="note ai">Работает{b.prefs.backend === 'webllm' ? `: Qwen 3.5, ${m.label.toLowerCase()}` : ': встроенный ИИ браузера'}. Новые дела я дополняю сам. Анализ, план, текст или конспект могу сделать сам: в карточке дела «Сделай основу».</div>
+          <label className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10 }}>
+            <input type="checkbox" checked={b.prefs.web} onChange={(e) => setWeb(e.target.checked)} style={{ marginTop: 3 }} />
+            <span className="small">Искать в интернете, когда делаю работу сам: Википедия и открытая библиотека книг. Уходит только поисковый запрос, например «рынок кофеен», а не ваши дела.</span>
+          </label>
           <div className="row">
             <button className="btn line" onClick={() => void disable()}>Выключить</button>
             {b.prefs.backend === 'webllm' && <button className="btn line" onClick={() => void disable(true)}>Удалить с устройства</button>}

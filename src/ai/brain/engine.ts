@@ -16,6 +16,8 @@ export interface BrainPrefs {
   on: boolean
   backend: Backend
   model: ModelKey
+  /** Можно искать в открытых источниках (Википедия, Open Library): уходит только запрос. */
+  web: boolean
 }
 
 export interface BrainState {
@@ -32,7 +34,7 @@ export interface BrainState {
 }
 
 const KEY = 'delegio:brain'
-const DEFAULT: BrainPrefs = { on: false, backend: 'webllm', model: 'lite' }
+const DEFAULT: BrainPrefs = { on: false, backend: 'webllm', model: 'lite', web: true }
 
 function loadPrefs(): BrainPrefs {
   try {
@@ -240,6 +242,12 @@ export function boot() {
   const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: object) => void }).requestIdleCallback
   if (idle) idle(go, { timeout: 4000 })
   else setTimeout(go, 1500)
+}
+
+export function setWeb(web: boolean) {
+  const prefs = { ...useBrain.getState().prefs, web }
+  savePrefs(prefs)
+  set({ prefs })
 }
 
 export const brainReady = () => useBrain.getState().status === 'ready' && !!runner
