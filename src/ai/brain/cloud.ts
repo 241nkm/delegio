@@ -24,6 +24,8 @@ export interface CloudState {
   /** Проверка ключа идёт. */
   checking: boolean
   error?: string
+  /** Ответ сервиса как есть, для понимания причины. */
+  detail?: string
   /** Когда облако упёрлось в лимит: до этого времени не дёргаем его. */
   pauseUntil: number
 }
@@ -110,13 +112,45 @@ export const cloudReady = () => {
   return !!s.prefs?.key && !!(s.prefs.model || s.prefs.provider !== 'custom') && Date.now() >= s.pauseUntil
 }
 
+export type CloudKind = 'auth' | 'disabled' | 'region' | 'nofree' | 'limit' | 'model' | 'cors' | 'net' | 'bad'
+
 export class CloudError extends Error {
-  kind: 'auth' | 'limit' | 'cors' | 'net' | 'bad'
-  constructor(message: string, kind: CloudError['kind']) { super(message); this.kind = kind }
+  kind: CloudKind
+  /** Что ответил сам сервис: показываем мелко, чтобы причину было видно. */
+  detail: string
+  constructor(message: string, kind: CloudKind, detail = '') { super(message); this.kind = kind; this.detail = detail }
 }
 
-const human: Record<CloudError['kind'], string> = {
-  auth: 'Ключ не подошёл. Проверьте, что скопировали его целиком.',
+/** Разбирает ошибку провайдера: Google и OpenAI-совместимые отдают { error: { message, status, details } }. */
+export function classify(status: number, body: string): CloudError {
+  let msg = body.slice(0, 300)
+  let st = ''
+  try {
+    const j = JSON.parse(body) as { error?: { message?: string; status?: string; details?: { reason?: string }[] } | string; message?: string }
+    const e = typeof j.error === 'object' ? j.error : undefined
+    msg = (e?.message ?? (typeof j.error === 'string' ? j.error : j.message) ?? msg).slice(0, 300)
+    st = [e?.status, ...(e?.details ?? []).map((d) => d.reason)].filter(Boolean).join(' ')
+  } catch { /* не JSON */ }
+  const all = `${st} ${msg}`
+  const kind: CloudKind =
+    /API_KEY_INVALID|API key not valid|invalid api key|incorrect api key|unauthori[sz]ed/i.test(all) ? 'auth'
+    : /location is not supported|not available in your (country|region)|unsupported_country|region/i.test(all) ? 'region'
+    : /SERVICE_DISABLED|has not been used in project|is disabled|API_DISABLED/i.test(all) ? 'disabled'
+    : status === 429 && /limit:\s*0\b|free_tier|free tier/i.test(all) ? 'nofree'
+    : status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(all) ? 'limit'
+    : status === 404 || /not found|is not supported for generateContent|NOT_FOUND|does not exist|model_not_found/i.test(all) ? 'model'
+    : status === 401 || status === 403 ? 'auth'
+    : status >= 500 ? 'net'
+    : 'bad'
+  return new CloudError(`HTTP ${status}`, kind, msg)
+}
+
+export const human: Record<CloudKind, string> = {
+  auth: 'Ключ не подошёл. Проверьте, что скопировали его целиком, без пробелов.',
+  disabled: 'В проекте этого ключа выключен Gemini API. В AI Studio нажмите «Create API key» и создайте ключ в новом проекте.',
+  region: 'Сервис недоступен в вашей стране или сети. Попробуйте Groq или OpenRouter.',
+  nofree: 'У этого ключа сейчас нулевой бесплатный лимит. Так бывает у только что созданных проектов: подождите 10–30 минут и нажмите «Подключить» ещё раз или выберите Groq.',
+  model: 'Не нашёл подходящую модель. Укажите модель вручную («Своя модель»).',
   limit: 'Бесплатный лимит на сейчас исчерпан. Подожду и попробую позже, пока работаю на устройстве.',
   cors: 'Этот сервис не принимает запросы прямо из браузера. Выберите Google Gemini, Groq или OpenRouter.',
   net: 'Не удалось связаться с сервисом. Проверьте интернет.',
@@ -135,18 +169,11 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   } finally {
     clearTimeout(id)
   }
-  if (res.status === 401 || res.status === 403) throw new CloudError(`HTTP ${res.status}`, 'auth')
-  // Google отвечает на неверный ключ кодом 400 с API_KEY_INVALID
-  if (res.status === 400) {
-    const text = await res.text().catch(() => '')
-    throw new CloudError(`HTTP 400 ${text.slice(0, 200)}`, /api[_ ]?key/i.test(text) ? 'auth' : 'bad')
-  }
-  if (res.status === 429) throw new CloudError('HTTP 429', 'limit')
-  if (!res.ok) throw new CloudError(`HTTP ${res.status}`, res.status === 400 || res.status === 404 ? 'bad' : 'net')
+  if (!res.ok) throw classify(res.status, await res.text().catch(() => ''))
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -155,10 +182,10 @@ async function gemini(p: CloudPrefs, c: Call): Promise<string> {
     systemInstruction: { parts: [{ text: c.system }] },
     contents: [{ role: 'user', parts: [{ text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
-    generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(2048, c.maxTokens * 3), ...(c.json ? { responseMimeType: 'application/json' } : {}) },
+    generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}) },
   }, c.timeoutMs)) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }
   const text = (data.candidates?.[0]?.content?.parts ?? []).filter((x) => !x.thought).map((x) => x.text ?? '').join('')
-  if (!text.trim()) throw new CloudError('empty', 'bad')
+  if (!text.trim() && !c.ping) throw new CloudError('empty', 'bad', 'Пустой ответ модели')
   return text
 }
 
@@ -171,7 +198,7 @@ async function openai(base: string, p: CloudPrefs, c: Call): Promise<string> {
     ...(c.json ? { response_format: { type: 'json_object' } } : {}),
   }, c.timeoutMs)) as { choices?: { message?: { content?: string } }[] }
   const text = data.choices?.[0]?.message?.content ?? ''
-  if (!text.trim()) throw new CloudError('empty', 'bad')
+  if (!text.trim() && !c.ping) throw new CloudError('empty', 'bad', 'Пустой ответ модели')
   return text
 }
 
@@ -203,42 +230,52 @@ export async function cloudAsk(c: Call): Promise<string> {
   }
 }
 
-/** Модели Gemini, которые умеют отвечать текстом: сначала новые «flash», потом остальные. */
+/** Модели Gemini, которые умеют отвечать текстом: сначала новые «flash», потом «lite», потом Gemma. */
 export function geminiCandidates(names: string[]): string[] {
-  const ver = (n: string) => Number(n.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0)
-  const ok = names.map((n) => n.replace(/^models\//, '')).filter((n) => /^gemini-[\d.]+-flash(-lite)?(-\d{3})?$/.test(n))
-  const score = (n: string) => ver(n) * 10 - (/lite/.test(n) ? 3 : 0) - (/-\d{3}$/.test(n) ? 1 : 0)
+  const ver = (n: string) => Number(n.match(/(?:gemini|gemma)-(\d+(?:\.\d+)?)/)?.[1] ?? 0)
+  const skip = /image|tts|audio|live|embedding|vision|computer|robotics|native|aqa|learnlm|exp-\d|thinking/i
+  const ok = names.map((n) => n.replace(/^models\//, '')).filter((n) => /^(gemini-[\d.]+-flash|gemma-)/.test(n) && !skip.test(n))
+  const score = (n: string) =>
+    (/^gemma/.test(n) ? -1000 : 0) + ver(n) * 10 - (/lite/.test(n) ? 50 : 0) - (/preview/.test(n) ? 2 : 0) - (/-\d{3}$/.test(n) ? 1 : 0) - (/gemma-\d+-\d+b/.test(n) ? 0 : 0)
   return [...new Set(ok)].sort((a, b) => score(b) - score(a))
 }
 
-const FALLBACK_GEMINI = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite']
+const FALLBACK_GEMINI = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest']
 
 async function geminiModels(key: string): Promise<string[]> {
+  let res: Response
   try {
-    const res = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { 'x-goog-api-key': key } })
-    if (res.status === 400 || res.status === 401 || res.status === 403) throw new CloudError(`HTTP ${res.status}`, 'auth')
-    if (!res.ok) return FALLBACK_GEMINI
-    const data = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
-    const list = geminiCandidates((data.models ?? []).filter((m) => m.supportedGenerationMethods?.includes('generateContent')).map((m) => m.name))
-    return list.length ? list : FALLBACK_GEMINI
-  } catch (e) {
-    if (e instanceof CloudError) throw e
-    throw new CloudError('fetch failed', 'net')
+    res = await fetch(`${GEMINI}/models?pageSize=1000`, { headers: { 'x-goog-api-key': key } })
+  } catch {
+    throw new CloudError('fetch failed', navigator.onLine === false ? 'net' : 'cors')
   }
+  if (!res.ok) {
+    const e = classify(res.status, await res.text().catch(() => ''))
+    if (e.kind === 'model' || e.kind === 'bad') return FALLBACK_GEMINI
+    throw e
+  }
+  const data = (await res.json()) as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
+  const list = geminiCandidates((data.models ?? []).filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent')).map((m) => m.name))
+  // «…-latest» — псевдонимы Google, которые не исчезают со сменой версий
+  return [...new Set([...list.slice(0, 6), 'gemini-flash-latest', 'gemini-flash-lite-latest', ...list.slice(6)])]
 }
 
-const PING: Omit<Call, 'system'> = { user: 'Ответь JSON {"ok": true}', json: true, maxTokens: 20, timeoutMs: 30000 }
+const PING: Omit<Call, 'system'> = { user: 'Ответь JSON {"ok": true}', json: true, maxTokens: 20, timeoutMs: 30000, ping: true }
+
+// Какая ошибка важнее показать человеку, если не подошла ни одна модель
+const RANK: CloudKind[] = ['auth', 'disabled', 'region', 'cors', 'nofree', 'limit', 'net', 'model', 'bad']
 
 /** Подключить: проверяем ключ живым запросом и для Gemini подбираем модель, которая отвечает бесплатно. */
 export async function connectCloud(input: { provider: Provider; key: string; model?: string; base?: string }): Promise<boolean> {
   const key = input.key.trim()
   if (!key) return false
-  useCloud.setState({ checking: true, error: undefined })
+  useCloud.setState({ checking: true, error: undefined, detail: undefined })
   const info = PROVIDERS.find((x) => x.id === input.provider)!
   const draft: CloudPrefs = { provider: input.provider, key, model: input.model?.trim() || info.model, base: input.base?.trim() ?? '', heavyOnly: useCloud.getState().prefs?.heavyOnly ?? false }
   try {
-    const tries = draft.provider === 'gemini' && !draft.model ? (await geminiModels(key)).slice(0, 5) : [draft.model]
+    const tries = draft.provider === 'gemini' && !draft.model ? (await geminiModels(key)).slice(0, 8) : [draft.model]
     let last: CloudError | null = null
+    const seen: CloudError[] = []
     for (const model of tries) {
       try {
         await once({ ...draft, model }, { system: 'Ты проверка связи.', ...PING })
@@ -247,15 +284,16 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
         useCloud.setState({ prefs, checking: false, error: undefined, pauseUntil: 0 })
         return true
       } catch (e) {
-        last = e instanceof CloudError ? e : new CloudError(String(e), 'net')
-        // Ключ неверный или сервис не пускает из браузера: другие модели не помогут
-        if (last.kind === 'auth' || last.kind === 'cors') break
+        last = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
+        seen.push(last)
+        // Ключ, проект, страна или браузер: другие модели не помогут
+        if (['auth', 'disabled', 'region', 'cors'].includes(last.kind)) break
       }
     }
-    throw last ?? new CloudError('no model', 'bad')
+    throw seen.sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind))[0] ?? last ?? new CloudError('no model', 'model')
   } catch (e) {
-    const kind = e instanceof CloudError ? e.kind : 'net'
-    useCloud.setState({ checking: false, error: human[kind] })
+    const err = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
+    useCloud.setState({ checking: false, error: human[err.kind], detail: err.detail || err.message })
     return false
   }
 }
