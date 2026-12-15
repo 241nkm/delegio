@@ -45,6 +45,33 @@ export type ParseResult =
 
 const HOME_WORDS = /(^|[^а-яё])(дом[ауе]?|семь[яеию]|дет(и|ей|ям)|сын[ауе]?|доч[ькеи]+|жен[аеуы]|муж[ауе]?|мам[аеуы]|пап[аеуы]|урок[иа]?|школ[аеуы]|садик|продукт[ыов]*|квартир[аеуы]|дач[аеуи])([^а-яё]|$)/i
 
+/** Рабочие слова: по ним дело уходит в «Работу», даже если сейчас открыт «Дом». */
+const WORK_WORDS = /(клиент|договор|контракт|сделк|счёт|счет[аы]?(?=[^а-яё]|$)|инвойс|кп(?=[^а-яё]|$)|коммерческ|поставщик|сотрудник|совещани|планёрк|планерк|офис|отч[её]т|презентаци|бухгалт|налог|ндс|зарплат[уы]?\s+(команд|сотрудник)|тендер|отгрузк|склад|товар|заказчик|подрядчик|выручк|продаж|маркетинг|реклам|собеседован|ваканси|юрист|аудит|crm|бриф|дедлайн)/i
+/** Домашние дела без слов о семье: готовка, покупки, уборка, здоровье, отдых. */
+const HOME_MORE = /(испечь|выпечь|приготовить|сварить|пожарить|рецепт|вафл|торт|пирог|ужин|обед|завтрак|уборк|убра(ть|ться)|постира|погладить|пылесос|посуд|цвет[ыо]к|кот[ауе]?(?=[^а-яё]|$)|собак|врач|стоматолог|аптек|лекарств|спортзал|тренировк|пробежк|йог|день\s+рождени|подар|отпуск|кино|фильм|книг[уи]\s+почитать|коммуналк|ремонт\s+в\s+квартир|сантехник)/i
+
+/** Сфера дела: дом или работа по словам фразы; если не ясно — то, что открыто сейчас. */
+export function sphereOf(text: string, current: string, homeId?: string, workId?: string): string {
+  const home = HOME_WORDS.test(text) || HOME_MORE.test(text)
+  const work = WORK_WORDS.test(text)
+  if (work && !home && workId) return workId
+  if (home && !work && homeId) return homeId
+  return current
+}
+
+/**
+ * Важность: сказано прямо («срочно», «не к спеху») или видно по сути дела. Деньги, документы, здоровье,
+ * дети, клиенты и сроки государства — важно. Досуг и «когда-нибудь» — не срочно.
+ */
+export function importanceOf(text: string): 1 | 2 | 3 {
+  const t = text.toLowerCase()
+  if (/(когда-нибудь|не\s+срочно|не\s+к\s+спеху|по\s+возможности|если\s+успею)/i.test(t)) return 3
+  if (/(срочно|важно|горит|asap|немедленно|сейчас\s+же|обязательно|кровь\s+из\s+носа)/i.test(t)) return 1
+  if (/(оплатить|заплатить|погасить|налог|штраф|кредит|ипотек|договор|контракт|подписать|паспорт|виз[ау]|суд|нотариус|врач|анализ|лекарств|больниц|клиент|дедлайн|зарплат|аренд|страховк|осаго|школ[аеуы]\s+(собрани|документ)|забрать\s+(сына|дочь|ребёнка|ребенка|детей))/i.test(t)) return 1
+  if (/(посмотреть\s+(фильм|сериал|видео)|почитать|прогуляться|поиграть|идея|подумать\s+о|разобрать\s+(фото|шкаф))/i.test(t)) return 3
+  return 2
+}
+
 const CATEGORIES: [RegExp, string][] = [
   [/(продукт|магазин|супермаркет|еда|еду|пятёрочк|перекрёст|migros|carrefour)/i, 'Продукты'],
   [/(кафе|ресторан|кофе|обед|ужин|доставк)/i, 'Кафе и доставка'],
@@ -252,7 +279,8 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
   const raw = input.trim()
   const low = raw.toLowerCase()
   const home = ctx.spaces.find((s) => s.type === 'family') ?? ctx.spaces.find((s) => s.type === 'personal')
-  const spaceFor = (text: string) => (home && HOME_WORDS.test(text) ? home.id : ctx.spaceId)
+  const work = ctx.spaces.find((s) => s.type === 'company')
+  const spaceFor = (text: string) => sphereOf(text, ctx.spaceId, home?.id, work?.id)
 
   // «Запомни, что Дмитрий в отпуске до 20-го» — факт о человеке
   const fm = raw.match(/^(?:запомни|заметка)[,:]?\s*(?:что\s+)?(.+)$/i)
@@ -325,7 +353,7 @@ export function parsePhrase(input: string, ctx: ParseContext): ParseResult {
   const found = daily ? { recur: 'daily' as Recur, rest: daily.rest } : detectRecur(base)
   const { recur } = found
   const noRecur = found.rest
-  const priority: 1 | 2 | 3 = /(срочно|важно|горит|asap|немедленно|сейчас\s+же)/i.test(low) ? 1 : /(когда-нибудь|не\s+срочно|не\s+к\s+спеху)/i.test(low) ? 3 : 2
+  const priority = importanceOf(low)
   let text = noRecur.replace(/\s*,?\s*(не\s+срочно|не\s+к\s+спеху|срочно|важно|горит|asap|немедленно|когда-нибудь)\s*[,!]?/gi, ' ').trim()
 
   const hits = findPeople(text, ctx.people, ctx.spaceId)

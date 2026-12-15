@@ -9,6 +9,7 @@ import { buildFeed, type FeedAction, type FeedCard } from '../core/feed'
 import { canNotify, notifyState } from '../core/notify'
 import { buildLine, busyPeople, personLine, type LineItem } from '../core/line'
 import { doneToday, type RingInfo } from '../core/rings'
+import { resultsOf } from '../core/results'
 import { firstName, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
@@ -81,7 +82,7 @@ function Row({ r, onOpen, slot, size = 46, cls = '' }: { r: RingInfo; onOpen: (r
       >
         <TaskRing pct={r.pct} flag={r.flag} size={size} />
         <span className="rr-t">
-          <span className="rt">{r.title}</span>
+          <span className="rt">{task?.priority === 1 && task.status !== 'done' && <span className="imp-mark" aria-label="Важное">!</span>}{r.title}</span>
           <span className={`rw ${r.why ? 'why' : ''}`}>{r.why || r.sub}</span>
         </span>
       </button>
@@ -144,15 +145,20 @@ export function Home() {
   const [asked, setAsked] = useState(false)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [who, setWho] = useState<string | null>(null)
+  const [sphere, setSphere] = useState<string | null>(null)
 
-  const line = useMemo(() => buildLine(s, now), [s.tasks, s.goals, s.people, s.messages, s.memos, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const fullLine = useMemo(() => buildLine(s, now), [s.tasks, s.goals, s.people, s.messages, s.memos, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const res = useMemo(() => resultsOf(s, now), [s.tasks, s.spaces, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Фильтр по сфере: дело — по своему пространству, проект — по пространству цели
+  const spaceOfRing = (r: RingInfo) => r.taskId ? s.tasks.find((t) => t.id === r.taskId)?.spaceId : r.goalId ? s.goals.find((g) => g.id === r.goalId)?.spaceId : undefined
+  const line = sphere ? fullLine.map((sec) => ({ ...sec, items: sec.items.filter((it) => spaceOfRing(it.ring) === sphere) })).filter((sec) => sec.items.length) : fullLine
   const done = useMemo(() => doneToday(s, now), [s.tasks, s.people, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const busy = useMemo(() => busyPeople(s), [s.tasks, s.people]) // eslint-disable-line react-hooks/exhaustive-deps
   const theirs = useMemo(() => (who ? personLine(who, s, now) : []), [who, s.tasks, s.goals, s.people, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
   // Редкие сообщения не про дела: обновление, просьба человека не писать, входящее без дела
   const extra = useMemo(() => buildFeed(s, now).filter((c) => /^(update$|note:|inbox:)/.test(c.id)), [s.tasks, s.people, s.memos, s.notices, s.inbox, s.hidden, s.settings, s.goals, s.events, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const all = line.flatMap((x) => x.items.map((i) => i.ring))
+  const all = fullLine.flatMap((x) => x.items.map((i) => i.ring))
   const you = all.filter((r) => r.flag === 'you')
   const stuck = all.filter((r) => r.flag === 'stuck')
   const fine = all.filter((r) => r.flag === 'none')
@@ -196,6 +202,35 @@ export function Home() {
           {sub && <div className="ds">{sub}</div>}
         </div>
       </div>
+
+      {(res.spheres.length > 0 || res.important.total > 0 || res.week.done > 0) && (
+        <section className="results" aria-label="Итоги">
+          <div className="res-advice">{res.advice}</div>
+          {res.spheres.length > 0 && (
+            <div className="res-spheres">
+              {res.spheres.map((x) => (
+                <button key={x.id} className={`res-sp ${sphere === x.id ? 'on' : ''}`} aria-pressed={sphere === x.id} onClick={() => setSphere(sphere === x.id ? null : x.id)}
+                  aria-label={`${x.name}: сегодня сделано ${x.done} из ${x.total}${x.late ? `, просрочено ${x.late}` : ''}. Показать только эту сферу`}>
+                  <span className="res-n">{x.name}</span>
+                  <span className="res-v">{x.done} из {x.total}</span>
+                  <span className="res-bar"><i style={{ width: `${Math.round((x.done / x.total) * 100)}%` }} />{x.late > 0 && <b style={{ width: `${Math.round((x.late / x.total) * 100)}%` }} />}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {res.important.total > 0 && (
+            <div className="res-imp">
+              <span className="res-n"><span className="imp-mark">!</span>Важное: {res.important.done} из {res.important.total}</span>
+              {res.important.open.map((t) => <button key={t.id} className="pill" onClick={() => s.openTask(t.id)}>{t.title}</button>)}
+            </div>
+          )}
+          {res.week.done > 0 && (
+            <div className="res-week tiny muted">
+              За 7 дней закрыто {res.week.done}{res.week.byPeople ? `, из них ${res.week.byPeople} руками людей` : ''}{res.week.onTimePct !== null ? ` · в срок ${res.week.onTimePct}%` : ''}
+            </div>
+          )}
+        </section>
+      )}
 
       {busy.length > 0 && (
         <div className="who-strip" role="group" aria-label="Что на ком">

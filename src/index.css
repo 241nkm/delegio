@@ -549,3 +549,23 @@ body { background: #F6F6F8; }
 .tmsg.out.draft .b { background: var(--accent-soft); color: var(--ink); }
 .tmsg.in .b { background: var(--soft); color: var(--ink); border-bottom-left-radius: 5px; }
 .tmsg .src { font-size: 11.5px; color: var(--muted); padding: 0 4px; }
+
+/* ───── Итоги: сферы, важное, неделя ───── */
+.results { background: var(--card); border-radius: 24px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.res-advice { font-weight: 600; font-size: 15px; line-height: 1.35; }
+.res-spheres { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.res-sp { all: unset; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; padding: 10px 12px; border-radius: 14px; background: #F6F6F8; box-shadow: inset 0 0 0 1.5px transparent; transition: box-shadow .15s; }
+.res-sp.on { box-shadow: inset 0 0 0 1.5px var(--accent); background: #EFEEFE; }
+.res-sp:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.res-n { font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.res-v { font-size: 13px; color: var(--text2); }
+.res-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: #E4E4EA; display: flex; overflow: hidden; }
+.res-bar i { display: block; background: #1F8A4C; border-radius: 3px; }
+.res-bar b { display: block; margin-left: auto; background: #E08A00; }
+.res-imp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.res-imp .res-n { flex: 1 1 100%; }
+.res-imp .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: #D9480F; color: #fff; font-size: 11px; font-weight: 800; margin-right: 6px; vertical-align: 1px; flex: 0 0 auto; }
+.tmeta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: -6px; }
+.tmeta-gap { width: 6px; }
+.tmeta .pill.imp.on { background: #D9480F; border-color: #D9480F; color: #fff; }

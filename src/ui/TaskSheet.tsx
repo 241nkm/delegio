@@ -34,12 +34,12 @@ function PreparedBlock({ p, mine }: { p: Prepared; mine: boolean }) {
   return (
     <div className="prep">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <b>{mine ? 'Подготовил ассистент' : 'Заготовка ассистента'}: {p.title}</b>
+        <b>{mine ? 'Подготовил ассистент' : 'Помогу'}: {p.title}</b>
         {p.kind !== 'links' && <button className="btn line" onClick={copy}>Скопировать</button>}
       </div>
-      {p.kind === 'text' && <pre>{p.text}</pre>}
-      {p.kind === 'list' && <ol>{(p.items ?? []).map((x) => <li key={x}>{x}</li>)}</ol>}
-      {p.kind === 'links' && (p.links ?? []).map((l) => <a className="go" key={l.url} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}
+      {p.text && <pre>{p.text}</pre>}
+      {!!p.items?.length && <ol>{p.items.map((x) => <li key={x}>{x}</li>)}</ol>}
+      {(p.links ?? []).map((l) => <a className="go" key={l.url} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}
       {p.note && <div className="tiny muted">{p.note}</div>}
     </div>
   )
@@ -54,6 +54,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const notifyOn = useStore((s) => !!s.settings.notify)
   const places = useStore((s) => s.settings.places)
   const goal = useStore((s) => s.goals.find((g) => g.id === t.goalId))
+  const spaces = useStore((s) => s.spaces)
   const a = useStore.getState
   const person = people.find((p) => p.id === t.assigneeId)
   const [note, setNote] = useState('')
@@ -112,6 +113,18 @@ export function TaskSheet({ task: t }: { task: Task }) {
           <span style={{ flex: '1 1 220px' }}>{!!places?.[t.place] ? `Напомню, когда будете в 500 м от места «${PLACE_NAME[t.place]}». Пока это сайт, нужно, чтобы приложение было открыто.` : `Чтобы напомнить ${PLACE_NEAR[t.place]}, отметьте место, когда будете там.`}</span>
           {!!!places?.[t.place] && <button className="btn line" onClick={() => { void rememberPlace(t.place!) }}>{t.place === 'home' ? 'Я сейчас дома' : 'Я сейчас на работе'}</button>}
           <button className="link muted" onClick={() => a().updateTask(t.id, { place: undefined })}>Не привязывать к месту</button>
+        </div>
+      )}
+
+      {!ai && (
+        <div className="tmeta" role="group" aria-label="Сфера и важность">
+          {spaces.length > 1 && spaces.map((sp) => (
+            <button key={sp.id} className={`pill ${t.spaceId === sp.id ? 'on' : ''}`} aria-pressed={t.spaceId === sp.id} onClick={() => a().updateTask(t.id, { spaceId: sp.id })}>{sp.name}</button>
+          ))}
+          <span className="tmeta-gap" aria-hidden="true" />
+          {([[1, 'Важное'], [2, 'Обычное'], [3, 'Не срочно']] as const).map(([v, label]) => (
+            <button key={v} className={`pill ${t.priority === v ? 'on' : ''} ${v === 1 ? 'imp' : ''}`} aria-pressed={t.priority === v} onClick={() => a().updateTask(t.id, { priority: v })}>{label}</button>
+          ))}
         </div>
       )}
 

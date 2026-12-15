@@ -5,6 +5,7 @@
 import { create } from 'zustand'
 import { addDays } from './ai/dates'
 import * as say from './ai/compose'
+import { helpFor } from './ai/help'
 import { MEMO_KINDS } from './ai/life'
 import { checkResult, parseReply, type ParseResult } from './ai/parser'
 import { addMonths, type Plan } from './ai/planner'
@@ -789,10 +790,12 @@ export const useStore = create<State>((set, get) => {
       if (r.kind === 'plan') {
         a.startFlow({ raw, title: r.title, archetype: r.archetype, fit: r.fit, spaceId: r.spaceId })
       } else if (r.kind === 'task') {
+        const help = helpFor(r.title)
         const t = a.addTask({
           title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, withIds: r.withIds.length ? r.withIds : undefined,
           priority: r.priority, recur: r.recur, spaceId: r.spaceId, source: 'ai', announced: r.assigneeId ? true : undefined, place: r.place,
           history: [{ at: iso(), text: `Из фразы: «${raw}»` }],
+          ...(help ? { prepared: help.prepared, checklist: help.checklist?.map((text) => ({ id: uid(), text, done: false })) } : {}),
         })
         const when = t.due ? `, ${fmtDue(t.due, t.hasTime)}` : ''
         const open = { label: 'Открыть', run: () => get().openTask(t.id) }
@@ -800,7 +803,7 @@ export const useStore = create<State>((set, get) => {
         if (p) {
           const m = sendAssignment(t.id)
           offer(m ? `Поручил: ${p.name}${when}. Сообщение готово` : `Записал поручение. ${p.name} ${NO_WRITE}`, m, open)
-        } else a.say(`Записал: «${t.title}»${when}` + elsewhere(r.spaceId), open)
+        } else a.say(`Записал: «${t.title}»${when}` + elsewhere(r.spaceId) + (help ? `. ${help.say}` : ''), help ? { label: 'Посмотреть', run: () => get().openTask(t.id) } : open)
       } else if (r.kind === 'memo') {
         const m = a.addMemo({ title: r.memo.title, kind: r.memo.kind, until: r.memo.until.toISOString(), termMonths: r.memo.termMonths, leadDays: r.memo.leadDays, note: r.memo.note, spaceId: r.spaceId })
         log(r.spaceId, `Запомнил срок: ${m.title}, до ${fmtDate(m.until)}.`)
