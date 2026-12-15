@@ -146,7 +146,7 @@ export async function makeArticle(c: Candidate): Promise<Article | null> {
   const where = aiWhere()
   // 1. Нужна ли статья и какой главный вопрос
   if (where) logSent(c.topic, where)
-  const plan = await askJson<Plan>(PLAN_SYSTEM, brief(c), P_SCHEMA, { maxTokens: 260, heavy: true }).catch(() => null)
+  const plan = await askJson<Plan>(PLAN_SYSTEM, brief(c), P_SCHEMA, { maxTokens: 260, heavy: true, background: true }).catch(() => null)
   if (!plan || plan.worth !== true || typeof plan.question !== 'string' || plan.question.trim().length < 8) return null
   const question = plan.question.trim().slice(0, 200)
   const ru = (Array.isArray(plan.ru) ? plan.ru : []).filter((x) => typeof x === 'string' && x.trim().length > 2).map((x) => x.trim().slice(0, 60)).slice(0, 3)
@@ -166,7 +166,7 @@ export async function makeArticle(c: Candidate): Promise<Article | null> {
     const list = sources.map((x, i) => `[${i + 1}] ${x.title}: ${x.text.slice(0, 300)}`).join('\n')
     const r = await askJson<{ keep: number[] }>(
       'Оставь только источники, которые прямо помогают ответить на практический вопрос. Общие определения, история понятия, другие значения слова, не та тема — выкинь. Верни номера подходящих. Ни один не подходит — пустой список.',
-      `Вопрос: ${question}\nИсточники:\n${list}`, KEEP_SCHEMA, { maxTokens: 80, fast: true },
+      `Вопрос: ${question}\nИсточники:\n${list}`, KEEP_SCHEMA, { maxTokens: 80, fast: true, background: true },
     ).catch(() => null)
     const keep = new Set((r?.keep ?? []).filter((n) => Number.isInteger(n)).map((n) => n - 1))
     sources = sources.filter((_, i) => keep.has(i))
@@ -174,7 +174,7 @@ export async function makeArticle(c: Candidate): Promise<Article | null> {
   // 4. Статья по вопросу; слабую не показываем
   if (where) logSent(`${question} + текст подходящих источников`, where)
   const user = [brief(c), `Главный вопрос: ${question}`, sources.length ? `Источники:\n${sourcesBlock(sources, 3600)}` : 'Подходящих источников не нашлось: пиши только то, в чём уверен как эксперт, без цифр и названий.'].join('\n')
-  const d = readDraft(await askJson<Draft>(ARTICLE_SYSTEM, user, A_SCHEMA, { maxTokens: 1400, heavy: true, timeoutMs: 120000 }).catch(() => null))
+  const d = readDraft(await askJson<Draft>(ARTICLE_SYSTEM, user, A_SCHEMA, { maxTokens: 1400, heavy: true, quick: true, timeoutMs: 120000, background: true }).catch(() => null))
   if (!d || d.useful < MIN_USEFUL + (sources.length ? 0 : 1)) return null
   const wikiPick = sources.find((x) => x.from === 'wiki')
   const page = wikiPick ? await wikiPage(wikiPick.title).catch(() => null) : null
