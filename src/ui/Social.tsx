@@ -251,7 +251,7 @@ function srcLine(a: Article): string {
   const wiki = a.sources.filter((x) => x.from === 'wiki').length
   const sci = a.sources.filter((x) => x.from === 'science').length
   const parts = [wiki ? 'Википедия' : '', sci ? `${sci} ${sci === 1 ? 'исследование' : 'исследования'}` : ''].filter(Boolean)
-  return parts.join(' + ') + (a.by === 'ai' ? ' · пересказ ассистента' : '')
+  return (parts.join(' + ') || 'знания ассистента') + (a.by === 'ai' && parts.length ? ' · пересказ ассистента' : '')
 }
 
 /** Читалка: статья целиком, вывод для дела и «В дело», источники, следующая статья. */
@@ -267,7 +267,8 @@ function Reader({ a, s, onClose, next, onNext }: { a: Article; s: S; onClose: ()
           </figure>
         )}
         <h1 className="rd-title">{a.title}</h1>
-        <div className="rd-meta">{a.minutes} мин · {a.by === 'ai' ? 'пересказ ассистента по источникам' : 'Википедия, текст как есть'}</div>
+        <div className="rd-meta">{a.minutes} мин · {a.by === 'ai' ? (a.sources.length ? 'ассистент по источникам' : 'знания ассистента, без источников') : 'Википедия, текст как есть'}</div>
+        {a.question && <div className="rd-q">Отвечает на вопрос: {a.question}</div>}
         {a.lead && <p className="rd-lead">{a.lead}</p>}
         {a.paras.map((p, i) => (
           <div key={i}>
