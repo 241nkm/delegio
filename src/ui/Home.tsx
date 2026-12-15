@@ -19,6 +19,7 @@ import { Tag, TaskRing, useNow } from './kit'
 import { AssignSlot } from './Assign'
 import { PlanNudge } from './Plans'
 import { InstallCard } from './Install'
+import { LearnFeed, PeopleReact, WorkPost } from './Social'
 
 const SWIPE = 84
 
@@ -354,7 +355,9 @@ export function Home() {
           </>
         )}
 
-        {posts.map((p) => <PostCard key={p.id} p={p} s={s} now={now} />)}
+        {posts.map((p) => (p.kind === 'work' ? <WorkPost key={p.id} taskId={p.taskId} s={s} now={now} /> : <PostCard key={p.id} p={p} s={s} now={now} />))}
+
+        {!focus && <LearnFeed s={s} />}
 
         {extra.length > 0 && !focus && extra.map((c) => (
           <div className="card dec in" key={c.id}>
@@ -421,7 +424,7 @@ function ago(iso: string, now: Date) {
 }
 
 /** Запись ленты: ответ человека или сделанное дело. Сердце — сказать «спасибо» исполнителю. */
-function PostCard({ p, s, now }: { p: Post; s: ReturnType<typeof useStore.getState>; now: Date }) {
+function PostCard({ p, s, now }: { p: Exclude<Post, { kind: 'work' }>; s: ReturnType<typeof useStore.getState>; now: Date }) {
   const person = p.personId ? s.people.find((x) => x.id === p.personId) : undefined
   const t = p.taskId ? s.tasks.find((x) => x.id === p.taskId) : undefined
   const thanked = !!t && s.messages.some((m) => m.taskId === t.id && m.from === 'assistant' && m.text.includes('Спасибо') && m.at >= p.at)
@@ -463,10 +466,11 @@ function PostCard({ p, s, now }: { p: Post; s: ReturnType<typeof useStore.getSta
           {!isDone && shown?.why && <span className="dc-why">{shown.why}</span>}
         </span>
       </button>
+      {t && person && p.kind === 'reply' && !isDone && <PeopleReact t={t} person={person} since={p.at} />}
       {t && (
         <div className="dc-acts">
           {act && act !== 'open' && !isDone && <button className="dc-cta" onClick={runAct}>{QUICK_LABEL[act]}</button>}
-          {!isDone && <button className="dc-btn" onClick={() => s.openTask(t.id)}><MessageCircle size={17} /> Ответить</button>}
+          {!isDone && !(person && p.kind === 'reply') && <button className="dc-btn" onClick={() => s.openTask(t.id)}><MessageCircle size={17} /> Ответить</button>}
           {person && <button className={`dc-btn ic ${thanked ? 'on' : ''}`} disabled={thanked} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${name} спасибо`} onClick={() => s.tell(t.id, 'Спасибо!')}><Heart size={18} fill={thanked ? 'currentColor' : 'none'} /></button>}
         </div>
       )}

@@ -1,4 +1,5 @@
-// Лента под кольцами — как в соцсети, но только про ваши дела: что ответили люди, что сделано, итог дня.
+// Лента под кольцами — рабочая соцсеть, но только про ваши дела: что ответили люди, что сделано,
+// как ассистент сделал свою часть и почему выбрал так (пост «Процесс»), итог дня.
 // Лента конечная: за последние двое суток и не больше 12 записей, в конце «Вы всё посмотрели».
 // Чистые функции: только данные и время.
 
@@ -10,6 +11,11 @@ const WINDOW = 48 * 3600_000
 export type Post =
   | { kind: 'reply'; id: string; at: string; personId: string; taskId?: string; text: string }
   | { kind: 'done'; id: string; at: string; personId?: string; taskId: string }
+  /** Ассистент сделал часть работы: что, как и почему. Висит, пока по выбору ассистента ждут вашего слова. */
+  | { kind: 'work'; id: string; at: string; personId?: string; taskId: string; open: number }
+
+/** Решение ассистента ждёт вашего «Согласен» или другого варианта не дольше недели. */
+const WAIT = 7 * 24 * 3600_000
 
 type D = Pick<Data, 'tasks' | 'messages' | 'people'>
 
@@ -31,6 +37,14 @@ export function buildPosts(d: D, now = new Date(), personId?: string): Post[] {
     out.push({ kind: 'reply', id: `r:${m.id}`, at: m.at, personId: m.personId, taskId: m.taskId, text: m.text })
   }
   for (const t of d.tasks) {
+    const w = t.work
+    if (!w || t.status === 'done') continue
+    const open = w.decisions.filter((x) => !x.verdict).length
+    const age = now.getTime() - new Date(w.at).getTime()
+    if (age < 0 || (age > WINDOW && !(open && age < WAIT))) continue
+    out.push({ kind: 'work', id: `w:${t.id}:${w.at}`, at: w.at, personId: t.assigneeId, taskId: t.id, open })
+  }
+  for (const t of d.tasks) {
     if (t.status !== 'done' || !fresh(t.doneAt) || t.by === 'assistant') continue
     out.push({ kind: 'done', id: `d:${t.id}`, at: t.doneAt!, personId: t.assigneeId, taskId: t.id })
   }
@@ -40,7 +54,9 @@ export function buildPosts(d: D, now = new Date(), personId?: string): Post[] {
     const t: Task | undefined = p.taskId ? tasks.get(p.taskId) : undefined
     return !!t?.withIds?.includes(personId)
   }
-  return out.filter(about).sort((a, b) => b.at.localeCompare(a.at)).slice(0, POST_LIMIT)
+  // Сначала то, где ждут вашего слова (выбор ассистента), потом всё по времени
+  const wait = (p: Post) => (p.kind === 'work' && p.open > 0 ? 1 : 0)
+  return out.filter(about).sort((a, b) => wait(b) - wait(a) || b.at.localeCompare(a.at)).slice(0, POST_LIMIT)
 }
 
 /** Итог дня для последней карточки: сколько дел на сегодня закрыто. */

@@ -7,7 +7,7 @@ export interface Source {
   url: string
   text: string
   /** Откуда: Википедия или библиотека. */
-  from: 'wiki' | 'books'
+  from: 'wiki' | 'books' | 'science'
 }
 
 const TIMEOUT = 8000
@@ -88,4 +88,74 @@ export function sourcesBlock(src: Source[], budget = 2600): string {
     out.push(`[${i + 1}] ${s.title}: ${body}`)
   })
   return out.join('\n')
+}
+
+// ───── Для статей в ленте: подробнее, с фото и научными работами ─────
+
+export interface Photo {
+  url: string
+  /** Автор и лицензия, как требует Wikimedia Commons: «Фото: Иван Петров, CC BY-SA 4.0». */
+  credit: string
+  /** Страница файла: там всё о снимке и авторе. */
+  page: string
+}
+
+export interface WikiPage extends Source {
+  /** Имя файла главной картинки статьи, если есть. */
+  image?: string
+}
+
+/** Статья Википедии по запросу: длинный текст и имя главной картинки. */
+export async function wikiPage(query: string, lang = 'ru', chars = 3000): Promise<WikiPage | null> {
+  const base = `https://${lang}.wikipedia.org/w/api.php?origin=*&format=json&formatversion=2`
+  const url = `${base}&action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=1&prop=extracts|info|pageimages&inprop=url&explaintext=1&exsectionformat=plain&exchars=${chars}&piprop=name`
+  const data = await getJson<{ query?: { pages?: { title: string; extract?: string; fullurl?: string; pageimage?: string }[] } }>(url)
+  const p = data?.query?.pages?.find((x) => x.extract?.trim())
+  if (!p) return null
+  const text = p.extract!.replace(/\n{2,}/g, '\n').replace(/[ \t]+/g, ' ').trim()
+  return { title: p.title, url: p.fullurl ?? `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(p.title)}`, text: clip(text, chars), from: 'wiki', image: p.pageimage }
+}
+
+const strip = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+
+/**
+ * Фото с Wikimedia Commons с автором и лицензией. Картинки, которых нет на Commons (например,
+ * «добросовестное использование» в русской Википедии), не берём: показать их честно нельзя.
+ */
+export async function commonsPhoto(file: string, width = 800): Promise<Photo | null> {
+  const t = `File:${file.replace(/^(File|Файл):/i, '')}`
+  const url = `https://commons.wikimedia.org/w/api.php?origin=*&format=json&formatversion=2&action=query&titles=${encodeURIComponent(t)}&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=${width}`
+  type Meta = Record<string, { value?: string } | undefined>
+  const data = await getJson<{ query?: { pages?: { missing?: boolean; imageinfo?: { thumburl?: string; url?: string; descriptionurl?: string; extmetadata?: Meta }[] }[] } }>(url)
+  const info = data?.query?.pages?.[0]?.imageinfo?.[0]
+  if (!info || data?.query?.pages?.[0]?.missing) return null
+  const m = info.extmetadata ?? {}
+  const author = strip(m.Artist?.value ?? '').slice(0, 60)
+  const lic = strip(m.LicenseShortName?.value ?? '')
+  if (!lic) return null
+  const src = info.thumburl ?? info.url
+  if (!src) return null
+  return { url: src, credit: ['Фото', [author, lic].filter(Boolean).join(', ')].join(': '), page: info.descriptionurl ?? `https://commons.wikimedia.org/wiki/${encodeURIComponent(t)}` }
+}
+
+interface OAWork { id: string; title?: string; publication_year?: number; doi?: string; cited_by_count?: number; abstract_inverted_index?: Record<string, number[]> }
+
+/** Аннотация в OpenAlex хранится как «слово → позиции»: собираем обратно в текст. */
+export function abstractOf(inv?: Record<string, number[]>): string {
+  if (!inv) return ''
+  const words: string[] = []
+  for (const [w, at] of Object.entries(inv)) for (const i of at) words[i] = w
+  return words.filter(Boolean).join(' ')
+}
+
+/** OpenAlex: открытая база научных работ. Берём самые цитируемые свежие исследования с аннотацией. */
+export async function science(query: string, limit = 2): Promise<Source[]> {
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&filter=has_abstract:true,publication_year:>2004&sort=relevance_score:desc&per_page=${limit}&select=id,title,publication_year,doi,cited_by_count,abstract_inverted_index`
+  const data = await getJson<{ results?: OAWork[] }>(url)
+  return (data?.results ?? []).filter((w) => w.title).map((w) => ({
+    title: `${w.title}${w.publication_year ? ` (${w.publication_year})` : ''}`,
+    url: w.doi ?? w.id,
+    text: clip(abstractOf(w.abstract_inverted_index), 900),
+    from: 'science' as const,
+  })).filter((s) => s.text.length > 80)
 }

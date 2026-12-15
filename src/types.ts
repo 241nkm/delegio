@@ -91,6 +91,29 @@ export interface Task {
   photo?: string
   /** Фото, видео и файлы по делу. Сами файлы лежат на устройстве (lib/media.ts, IndexedDB), здесь — ссылки. */
   media?: MediaRef[]
+  /** Как ассистент делал основу: шаги, выборы и почему. Показывается в ленте постом «Процесс». */
+  work?: WorkLog
+}
+
+/** Отчёт ассистента о работе по делу: что сделал, почему так, какие были другие варианты. */
+export interface WorkLog {
+  at: string
+  /** Какую часть работы сделал, %. */
+  share: number
+  /** Одна фраза: почему начал именно так. */
+  approach?: string
+  /** Что сделал по шагам. */
+  steps: string[]
+  /** Ключевые выборы. verdict: 'ok' — владелец согласен, иначе текст выбранного им варианта. */
+  decisions: WorkDecision[]
+}
+
+export interface WorkDecision {
+  id: string
+  chose: string
+  why: string
+  alts: string[]
+  verdict?: string
 }
 
 export interface MediaRef {
