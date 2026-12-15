@@ -1131,3 +1131,15 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .sense .shelp .hopt { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(0,0,0,.08); background: #fff; font: inherit; font-size: 14px; line-height: 1.35; color: inherit; cursor: pointer; }
 .sense .shelp .hopt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, #fff); font-weight: 600; }
 .sense .shelp .hopt.on::before { content: '✓ '; color: var(--accent); }
+/* v7.1: тоньше и ярче */
+.dc-bar { height: 4px; }
+.dc-bar i { background: linear-gradient(90deg, #00C9A7, #12B76A); }
+.s-you .dc-bar i { background: linear-gradient(90deg, #7B2FF7, #F107A3); }
+.s-stuck .dc-bar i { background: linear-gradient(90deg, #FF9500, #FF2D55); }
+.dc-cta { background: linear-gradient(90deg, #7B2FF7, #F107A3); box-shadow: 0 8px 18px -10px rgba(241, 7, 163, .7); }
+.spct { height: 17px; font-size: 10.5px; bottom: -5px; }
+.sring.gauge .sbadge.stuck { background: linear-gradient(135deg, #FF9500, #FF2D55); width: 20px; height: 20px; }
+.dc-why { color: #7B2FF7; }
+.s-stuck .dc-why { color: #E0481F; }
+.dcard.s-you { background: linear-gradient(160deg, #F6EEFF 0%, #FFF 55%); border-color: #EBDDFF; }
+.dcard.s-stuck { background: linear-gradient(160deg, #FFF1E6 0%, #FFF 55%); border-color: #FFDCC2; }
