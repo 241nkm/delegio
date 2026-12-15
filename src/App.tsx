@@ -1,7 +1,7 @@
 // Каркас приложения под телефон: экран, внизу панель «Дела · большая кнопка · Люди».
 // Большая кнопка открывает лист нового дела и сразу слушает голос. Всё второстепенное — в меню под кружком владельца.
 
-import { Mic, Users } from 'lucide-react'
+import { Mic, Send, Users } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { outboxOf } from './core/channels'
 import { freshFlags, notify } from './core/notify'
@@ -135,24 +135,6 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="top">
-        <div className="me-wrap" ref={menuRef}>
-          <button className="me" onClick={() => setMenu((v) => !v)} aria-label="Меню: проекты, память о сроках, календарь, деньги, настройки" aria-expanded={menu}>{userName.trim() ? initials(userName) : 'Я'}</button>
-          {menu && (
-            <div className="menu" role="menu">
-              {EXTRA.map(([id, label]) => <button key={id} role="menuitem" onClick={() => { setMenu(false); a().setTab(id) }}>{label}</button>)}
-              {MORE.map(([id, label]) => (
-                <button key={id} role="menuitem" onClick={() => { setMenu(false); a().openMore(id) }}>
-                  {label}
-                  {id === 'inbox' && inbox > 0 && <span>{inbox}</span>}
-                  {id === 'outbox' && outbox > 0 && <span>{outbox}</span>}
-                  {id === 'plans' && <small className="muted" style={{ marginLeft: 8, fontWeight: 400 }}>{planLabel}</small>}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </header>
 
       <main className={`main ${ui.flow ? 'nobar' : ''}`}>
         {ui.flow ? <Flow key={ui.flow.raw + ui.flow.archetype + (ui.flow.fromTaskId ?? '')} seed={ui.flow} />
@@ -166,16 +148,37 @@ export default function App() {
 
       {!ui.flow && (
         <nav className="nav" aria-label="Разделы">
-          <button className={`nv ${ui.tab === 'today' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'today' && !layer ? 'page' : undefined} onClick={() => { a().setTab('today') }}>
+          <button className={`nv ${ui.tab === 'today' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'today' && !layer ? 'page' : undefined} onClick={() => { a().setTab('today') }} aria-label="Дела">
             <RingsIcon />
-            Дела
             {waiting > 0 && (ui.tab !== 'today' || !!layer) && <b aria-label={`Дел со знаком: ${waiting}`} />}
           </button>
-          <button className="big-mic" onClick={() => setCompose('voice')} aria-label="Новое дело: сказать голосом или написать"><Mic size={28} strokeWidth={2.1} /></button>
-          <button className={`nv ${ui.tab === 'people' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'people' && !layer ? 'page' : undefined} onClick={() => { a().setTab('people') }}>
-            <Users size={24} strokeWidth={2.1} />
-            Люди
+          <button className={`nv ${ui.tab === 'people' && !layer ? 'on' : ''}`} aria-current={ui.tab === 'people' && !layer ? 'page' : undefined} onClick={() => { a().setTab('people') }} aria-label="Люди">
+            <Users size={25} strokeWidth={2.1} />
           </button>
+          <button className="big-mic" onClick={() => setCompose('voice')} aria-label="Новое дело: сказать голосом или написать"><Mic size={26} strokeWidth={2.2} /></button>
+          <button className={`nv ${ui.more === 'outbox' ? 'on' : ''}`} onClick={() => a().openMore('outbox')} aria-label={`Сообщения${outbox ? `: готово к отправке ${outbox}` : ''}`}>
+            <Send size={24} strokeWidth={2.1} />
+            {outbox > 0 && <b />}
+          </button>
+          <div className="me-wrap" ref={menuRef}>
+            <button className={`nv me ${menu ? 'on' : ''}`} onClick={() => setMenu((v) => !v)} aria-label="Я: проекты, память о сроках, календарь, деньги, настройки" aria-expanded={menu}>
+              <span className="me-av">{userName.trim() ? initials(userName) : 'Я'}</span>
+              {inbox > 0 && <b />}
+            </button>
+            {menu && (
+              <div className="menu" role="menu">
+                {EXTRA.map(([id, label]) => <button key={id} role="menuitem" onClick={() => { setMenu(false); a().setTab(id) }}>{label}</button>)}
+                {MORE.map(([id, label]) => (
+                  <button key={id} role="menuitem" onClick={() => { setMenu(false); a().openMore(id) }}>
+                    {label}
+                    {id === 'inbox' && inbox > 0 && <span>{inbox}</span>}
+                    {id === 'outbox' && outbox > 0 && <span>{outbox}</span>}
+                    {id === 'plans' && <small className="muted" style={{ marginLeft: 8, fontWeight: 400 }}>{planLabel}</small>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </nav>
       )}
       {compose && !ui.flow && <Bar voice={compose === 'voice'} onClose={closeCompose} />}

@@ -1,16 +1,18 @@
-// Главный экран «Дела» — «Пульт»: дела разложены по тому, у кого мяч (core/zones.ts).
-// Ваш ход → Застряло → Мои дела → Идёт само (одна строка на человека) → Позже.
-// В зоне видно не больше 3 строк, у строки одна кнопка решения. Без знака — идёт своим чередом,
-// жёлтый треугольник — застряло, синяя точка — нужен ваш ход. Свайп вправо — готово, влево — напомнить.
+// Главный экран «Дела»: сверху лента колец-сторис (core/stories.ts, ui/Story.tsx), ниже спокойная часть:
+// одно напоминание «Сейчас», свои дела на сегодня и строка «остальное идёт само».
+// Один фильтр в шапке: все, сфера или человек («встретился с Диной — что с ней обсудить»).
+// «Все дела» — полный список по зонам (core/zones.ts): ваш ход, застряло, мои, идёт само, позже.
 
-import { Bell, Check, ChevronDown, Plus, X } from 'lucide-react'
+import { Bell, Check, ChevronDown, Heart, ListChecks, MessageCircle, Plus, X } from 'lucide-react'
 import { useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
-import { buildFeed, type FeedAction, type FeedCard } from '../core/feed'
+import { buildFeed, type FeedAction } from '../core/feed'
 import { canNotify, notifyState } from '../core/notify'
 import type { LineItem } from '../core/line'
-import { doneToday, type RingInfo } from '../core/rings'
-import { resultsOf } from '../core/results'
+import { buildRings, doneToday, type RingInfo } from '../core/rings'
 import { buildZones, quickAct, QUICK_LABEL, type FlowGroup, type QuickAct } from '../core/zones'
+import { buildPosts, dayScore, type Post } from '../core/posts'
+import { buildStories, peopleWithDeals, withName, type StoryFilter } from '../core/stories'
+import { FilterButton, FilterSheet, StorySheet, StoryStrip } from './Story'
 import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
@@ -18,7 +20,6 @@ import { AssignSlot } from './Assign'
 import { PlanNudge } from './Plans'
 import { InstallCard } from './Install'
 
-const WEEKDAY = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })
 const SWIPE = 84
 
 function buzz() {
@@ -246,104 +247,239 @@ function Flow({ groups, count, s, now, onOpen }: { groups: FlowGroup[]; count: n
   )
 }
 
+const HOUR = 3600e3
+
+/** Фильтр живёт час: «режим встречи» не должен залипнуть до завтра. */
+function useFilter(): [StoryFilter, (f: StoryFilter) => void] {
+  const [f, setF] = useState<{ f: StoryFilter; at: number }>({ f: { kind: 'all' }, at: Date.now() })
+  const live = f.f.kind !== 'all' && Date.now() - f.at > HOUR ? { kind: 'all' as const } : f.f
+  return [live, (nf) => setF({ f: nf, at: Date.now() })]
+}
+
 export function Home() {
+  const now = useNow()
+  const s = useStore()
+  const [filter, setFilter] = useFilter()
+  const [picking, setPicking] = useState(false)
+  const [story, setStory] = useState<number | null>(null)
+  const [list, setList] = useState(false)
+  const [asked, setAsked] = useState(false)
+  const [moreMine, setMoreMine] = useState(false)
+
+  const deps = [s.tasks, s.goals, s.people, s.messages, s.memos, now]
+  const st = useMemo(() => buildStories(s, now, filter), [...deps, filter]) // eslint-disable-line react-hooks/exhaustive-deps
+  const people = useMemo(() => peopleWithDeals(s, now), deps) // eslint-disable-line react-hooks/exhaustive-deps
+  const extra = useMemo(() => buildFeed(s, now).filter((c) => /^(update$|note:|inbox:)/.test(c.id)), [s.tasks, s.people, s.memos, s.notices, s.inbox, s.hidden, s.settings, s.goals, s.events, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const person = filter.kind === 'person' ? s.people.find((p) => p.id === filter.id) : undefined
+  const posts = useMemo(() => buildPosts(s, now, person?.id), [s.tasks, s.messages, s.people, now, person?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const score = useMemo(() => dayScore(s, now), [s.tasks, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const hot = st.rings.filter((it) => it.ring.flag !== 'none').length
+
+  if (list) return <AllDeals onBack={() => setList(false)} space={filter.kind === 'space' ? filter.id : null} />
+
+  const run = (a: FeedAction) => {
+    const out = a.run(useStore.getState())
+    if (typeof out === 'string') useStore.getState().say(out)
+  }
+  const done = (id: string, title: string) => { s.setStatus(id, 'done'); s.say(`Готово: ${title}`) }
+  const later = (id: string) => { s.updateTask(id, { due: new Date(Date.now() + HOUR).toISOString(), hasTime: true }, 'Отложено на час'); s.say('Напомню через час') }
+  const askNotify = canNotify() && notifyState() === 'default' && !s.settings.notify && !asked && st.total > 0
+  const mine = moreMine ? st.mine : st.mine.slice(0, 3)
+  const empty = !st.total && !st.now && !st.mine.length && !posts.length
+
+  return (
+    <div className="screen calm">
+      <header className="ihead">
+        <button className="ih-btn" onClick={() => s.prefill('')} aria-label="Новое дело"><Plus size={26} strokeWidth={2.2} /></button>
+        <FilterButton f={filter} s={s} onOpen={() => setPicking(true)} onReset={() => setFilter({ kind: 'all' })} />
+        <button className="ih-btn" onClick={() => setList(true)} aria-label={`Все дела списком${hot ? `: со знаком ${hot}` : ''}`}>
+          <ListChecks size={25} strokeWidth={2} />{hot > 0 && <b className="ih-dot" />}
+        </button>
+      </header>
+      <PlanNudge />
+
+      <StoryStrip rings={st.rings} more={st.more} s={s} onOpen={setStory} onAll={() => setList(true)} onAdd={() => s.prefill('')} />
+
+      <div className="feed">
+        {person ? (
+          <section className="ccard" aria-label={`Обсудить с ${person.name}`}>
+            <div className="cc-h">Обсудить с {withName(firstName(person.name))} · {st.rings.length}</div>
+            {!st.rings.length && <p className="small muted" style={{ paddingBottom: 8 }}>Общих открытых дел нет.</p>}
+            {st.rings.map((it, i) => (
+              <button key={it.ring.id} className="crow" onClick={() => setStory(i)}>
+                <span className="grow"><span className="crow-t">{it.ring.title}</span><span className="crow-s">{it.ring.why || it.ring.sub}</span></span>
+                <ChevronDown size={18} style={{ transform: 'rotate(-90deg)', flex: '0 0 auto', color: 'var(--muted)' }} />
+              </button>
+            ))}
+          </section>
+        ) : (
+          <>
+            {st.now && (
+              <section className="cnow" aria-label="Сейчас">
+                <div className="cnow-h"><Bell size={16} /> Сейчас{st.now.due ? ` · ${fmtDue(st.now.due, st.now.hasTime, now)}` : ''}</div>
+                <div className="cnow-t">{st.now.title}</div>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn white" onClick={() => done(st.now!.id, st.now!.title)}>Готово</button>
+                  <button className="btn ghost-dark" onClick={() => later(st.now!.id)}>Через час</button>
+                </div>
+              </section>
+            )}
+            {st.mine.length > 0 && (
+              <section className="ccard" aria-label="Сегодня ваше">
+                <div className="cc-h">Сегодня ваше</div>
+                {mine.map((t) => (
+                  <div className="cmine" key={t.id}>
+                    <button className="cbox" onClick={() => done(t.id, t.title)} aria-label={`Готово: ${t.title}`} />
+                    <button className="cmine-t" onClick={() => s.openTask(t.id)}>{t.priority === 1 && <span className="imp-mark" aria-label="Важное">!</span>}{t.title}</button>
+                    {t.due && <span className="cmine-d">{fmtDue(t.due, t.hasTime, now)}</span>}
+                  </div>
+                ))}
+                {st.mine.length > 3 && <button className="zmore" onClick={() => setMoreMine((v) => !v)}>{moreMine ? 'Свернуть' : `Ещё ${st.mine.length - 3}`}</button>}
+              </section>
+            )}
+          </>
+        )}
+
+        {posts.map((p) => <PostCard key={p.id} p={p} s={s} now={now} />)}
+
+        {extra.length > 0 && !person && extra.map((c) => (
+          <div className="card dec in" key={c.id}>
+            <div className="txt">
+              <div className="head"><Tag tone={c.tone}>{c.tag}</Tag><span className="ttl">{c.title}</span></div>
+              {c.body && <div className="body">{c.body}</div>}
+            </div>
+            <div className="acts">{c.actions.map((a) => <button key={a.label} className={`btn ${a.primary ? 'dark' : 'line'}`} onClick={() => run(a)}>{a.label}</button>)}</div>
+          </div>
+        ))}
+
+        {askNotify && (
+          <div className="note row" style={{ gap: 10 }}>
+            <span style={{ flex: '1 1 200px' }}>Могу оповещать, когда появится ваш ход или что-то застрянет.</span>
+            <button className="btn dark" onClick={async () => { setAsked(true); const r = await Notification.requestPermission(); s.setSettings({ notify: r === 'granted' }); if (r === 'granted') s.say('Оповещения включены') }}>Включить</button>
+            <button className="icon-btn" aria-label="Не сейчас" onClick={() => setAsked(true)}><X size={18} /></button>
+          </div>
+        )}
+        {st.total > 2 && <InstallCard />}
+
+        {empty ? (
+          <div className="fend">
+            <div className="fend-t">Скажите первое дело</div>
+            <div className="fend-s">Нажмите кнопку с микрофоном внизу: «Маша, отчёт к пятнице». Я поручу и напомню.</div>
+          </div>
+        ) : (
+          <div className="fend">
+            <DayRing done={score.done} total={score.total} />
+            <div className="fend-t">Вы всё посмотрели</div>
+            <div className="fend-s">
+              {score.total ? `Сегодня сделано ${score.done} из ${score.total}.` : 'На сегодня дел нет.'}
+              {st.flow.count > 0 && ` Ещё ${st.flow.count} ${plural(st.flow.count, ['дело идёт', 'дела идут', 'дел идут'])} само у ${st.flow.people} ${plural(st.flow.people, ['человека', 'человек', 'человек'])}.`}
+            </div>
+            <button className="btn line" onClick={() => setList(true)}>Все дела списком</button>
+          </div>
+        )}
+      </div>
+
+      {picking && <FilterSheet f={filter} s={s} people={people} onClose={() => setPicking(false)} onPick={(f) => { setFilter(f); setPicking(false) }} />}
+      {story !== null && st.rings[story] && <StorySheet rings={st.rings} index={story} s={s} filter={filter} onIndex={setStory} onClose={() => setStory(null)} />}
+    </div>
+  )
+}
+
+/** Итог дня в конце ленты: кольцо закрытых дел. */
+function DayRing({ done, total }: { done: number; total: number }) {
+  const r = 22, c = 2 * Math.PI * r
+  const pct = total ? done / total : 0
+  return (
+    <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+      <circle cx="28" cy="28" r={r} fill="none" stroke="var(--line3)" strokeWidth="4" />
+      {pct > 0 && <circle cx="28" cy="28" r={r} fill="none" stroke="var(--ok)" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${c * pct} ${c}`} transform="rotate(-90 28 28)" />}
+      <path d="M20 28.5l5.5 5.5L36.5 23" fill="none" stroke={pct >= 1 || !total ? 'var(--ok)' : 'var(--muted)'} strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function ago(iso: string, now: Date) {
+  const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000))
+  if (m < 1) return 'сейчас'
+  if (m < 60) return `${m} мин`
+  const h = Math.round(m / 60)
+  return h < 24 ? `${h} ч` : 'вчера'
+}
+
+/** Запись ленты: ответ человека или сделанное дело. Сердце — сказать «спасибо» исполнителю. */
+function PostCard({ p, s, now }: { p: Post; s: ReturnType<typeof useStore.getState>; now: Date }) {
+  const person = p.personId ? s.people.find((x) => x.id === p.personId) : undefined
+  const t = p.taskId ? s.tasks.find((x) => x.id === p.taskId) : undefined
+  const thanked = !!t && s.messages.some((m) => m.taskId === t.id && m.from === 'assistant' && m.text.includes('Спасибо') && m.at >= p.at)
+  const ring = useMemo(() => (t ? buildRings(s, now).find((r) => r.taskId === t.id) : undefined), [t, s, now])
+  const act = ring && t ? quickAct({ ring } as LineItem, s) : null
+  const name = person ? firstName(person.name) : 'Вы'
+  const sp = s.spaces.find((x) => x.id === t?.spaceId)
+  const runAct = () => {
+    if (!t || !act) return
+    const a = useStore.getState()
+    if (act === 'accept' || act === 'agree') a.decide(t.id, true)
+    else if (act === 'send' && t.decision?.kind === 'draft') a.sendDraft(t.id, t.decision.draft)
+    else if (act === 'remind') a.remind(t.id)
+    else if (act === 'done') { a.setStatus(t.id, 'done'); a.say(`Готово: ${t.title}`) }
+    else a.openTask(t.id)
+  }
+  return (
+    <article className={`post ${p.kind}`}>
+      <div className="post-h">
+        <span className="post-av" style={{ background: person?.color ?? 'var(--ink)' }}>{person ? initials(person.name) : 'Я'}</span>
+        <span className="grow"><b>{name}</b> <span className="muted">· {ago(p.at, now)}</span></span>
+        {sp && <span className="post-sp">{sp.name}</span>}
+      </div>
+      <button className="post-m" onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
+        {p.kind === 'reply' ? (
+          <>
+            <span className="post-q">«{p.text}»</span>
+            {t && <span className="post-chip">{t.title}</span>}
+          </>
+        ) : (
+          <>
+            <span className="post-ok"><Check size={24} strokeWidth={3} /></span>
+            <span className="post-q">{person ? `${name} ${/[ая]$/i.test(name) ? 'сделала' : 'сделал'}` : 'Сделано'}</span>
+            {t && <span className="post-chip">{t.title}</span>}
+          </>
+        )}
+      </button>
+      <div className="post-a">
+        {person && t && (
+          <button className={`post-ic ${thanked ? 'on' : ''}`} disabled={thanked} onClick={() => s.tell(t.id, 'Спасибо!')} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${firstName(person.name)} спасибо`}>
+            <Heart size={24} strokeWidth={2} fill={thanked ? 'currentColor' : 'none'} />
+          </button>
+        )}
+        {t && <button className="post-ic" onClick={() => s.openTask(t.id)} aria-label="Ответить в деле"><MessageCircle size={24} strokeWidth={2} /></button>}
+        <span className="grow" />
+        {act && act !== 'open' && p.kind === 'reply' && <button className="btn dark" onClick={runAct}>{QUICK_LABEL[act]}</button>}
+      </div>
+    </article>
+  )
+}
+
+/** «Все дела»: полный список по зонам — ваш ход, застряло, мои дела, идёт само по людям, позже. */
+function AllDeals({ onBack, space }: { onBack: () => void; space: string | null }) {
   const now = useNow()
   const s = useStore()
   const [showDone, setShowDone] = useState(false)
   const [showLater, setShowLater] = useState(false)
-  const [asked, setAsked] = useState(false)
-  const [sphere, setSphere] = useState<string | null>(null)
-
-  const deps = [s.tasks, s.goals, s.people, s.messages, s.memos, now]
-  const z = useMemo(() => buildZones(s, now, sphere), [...deps, sphere]) // eslint-disable-line react-hooks/exhaustive-deps
-  const zAll = useMemo(() => buildZones(s, now), deps) // eslint-disable-line react-hooks/exhaustive-deps
-  const res = useMemo(() => resultsOf(s, now), [s.tasks, s.spaces, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const z = useMemo(() => buildZones(s, now, space), [s.tasks, s.goals, s.people, s.messages, s.memos, now, space]) // eslint-disable-line react-hooks/exhaustive-deps
   const done = useMemo(() => doneToday(s, now), [s.tasks, s.people, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Редкие сообщения не про дела: обновление, просьба человека не писать, входящее без дела
-  const extra = useMemo(() => buildFeed(s, now).filter((c) => /^(update$|note:|inbox:)/.test(c.id)), [s.tasks, s.people, s.memos, s.notices, s.inbox, s.hidden, s.settings, s.goals, s.events, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const openCount = (q: ReturnType<typeof buildZones>) => q.you.length + q.stuck.length + q.mine.length + q.flowCount + q.later.length
-  const total = openCount(zAll)
-  const waiting = zAll.you.length + extra.filter((c) => c.id.startsWith('inbox:')).length
-  const stuckN = zAll.stuck.length
-  const spaces = s.spaces.map((x) => ({ x, n: openCount(buildZones(s, now, x.id)), st: res.spheres.find((r) => r.id === x.id) })).filter((v) => v.n > 0 || v.st)
-  const todayAll = res.spheres.reduce((a, r) => ({ d: a.d + r.done, t: a.t + r.total }), { d: 0, t: 0 })
-
   const openRing = (r: RingInfo) => {
     if (r.memoId) s.openMemo(r.memoId)
     else if (r.taskId) s.openTask(r.taskId)
     else if (r.goalId) s.openGoal(r.goalId)
   }
-  const run = (_c: FeedCard, a: FeedAction) => {
-    const out = a.run(useStore.getState())
-    if (typeof out === 'string') useStore.getState().say(out)
-  }
-
-  const askNotify = canNotify() && notifyState() === 'default' && !s.settings.notify && !asked && total > 0
-  const nothing = !total && !extra.length
-  const pct = (d: number, t: number) => (t ? Math.round((d / t) * 100) : 0)
-
   return (
     <div className="screen pult">
-      <div className="phead">
-        <div>
-          <div className="date">{WEEKDAY.format(now).replace(/^./, (c) => c.toUpperCase())}</div>
-          <h1 className="hello">Дела</h1>
-        </div>
-        {total > 0 && (
-          <div className="pcount" aria-live="polite">
-            {waiting || stuckN ? <>
-              {waiting > 0 && <><b>{waiting}</b> {plural(waiting, ['ждёт решения', 'ждут решения', 'ждут решения'])}</>}
-              {waiting > 0 && stuckN > 0 && ' · '}
-              {stuckN > 0 && <><b className="st">{stuckN}</b> {plural(stuckN, ['застряло', 'застряли', 'застряли'])}</>}
-            </> : <b className="ok"><Check size={16} strokeWidth={2.8} /> Всё под контролем</b>}
-            <span className="muted"> · всего {total}</span>
-          </div>
-        )}
-      </div>
-      <PlanNudge />
-
-      {spaces.length > 1 && (
-        <div className="spheres" role="group" aria-label="Сферы">
-          {[{ id: null as string | null, name: 'Все', n: total, d: todayAll.d, t: todayAll.t }, ...spaces.map((v) => ({ id: v.x.id as string | null, name: v.x.name, n: v.n, d: v.st?.done ?? 0, t: v.st?.total ?? 0 }))].map((v) => (
-            <button key={v.id ?? 'all'} className={`sph ${sphere === v.id ? 'on' : ''}`} aria-pressed={sphere === v.id} onClick={() => setSphere(v.id)}
-              aria-label={`${v.name}: открытых ${v.n}${v.t ? `, сегодня сделано ${v.d} из ${v.t}` : ''}`}>
-              <span className="sph-t"><span>{v.name}</span><span className="sph-n">{v.n}</span></span>
-              <span className="sph-bar"><i style={{ width: `${pct(v.d, v.t)}%` }} /></span>
-            </button>
-          ))}
-        </div>
-      )}
-      {res.important.total > 0 && res.important.open.length > 0 && <p className="advice"><span className="imp-mark">!</span>{res.advice}</p>}
-
-      {nothing && (
-        <div className="zempty-card">
-          <div className="dh">{done.length ? 'На сегодня всё сделано' : 'Пока дел нет'}</div>
-          <div className="ds">Нажмите большую кнопку внизу и скажите дело: «Маша, отчёт к пятнице».</div>
-        </div>
-      )}
-
-      <Zone id="you" title="Ваш ход" mark={<span className="zm dot you" aria-hidden="true" />} items={z.you} s={s} onOpen={openRing}
-        empty={total && !extra.length ? 'Чисто. От вас ничего не нужно' : undefined} />
-
-      {extra.length > 0 && (
-        <div className="stack">
-          {extra.map((c) => (
-            <div className="card dec in" key={c.id}>
-              <div className="txt">
-                <div className="head"><Tag tone={c.tone}>{c.tag}</Tag><span className="ttl">{c.title}</span></div>
-                {c.body && <div className="body">{c.body}</div>}
-              </div>
-              <div className="acts">{c.actions.map((a) => <button key={a.label} className={`btn ${a.primary ? 'dark' : 'line'}`} onClick={() => run(c, a)}>{a.label}</button>)}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
+      <button className="back" onClick={onBack}>‹ Кольца</button>
+      <h1 className="hello">Все дела</h1>
+      <Zone id="you" title="Ваш ход" mark={<span className="zm dot you" aria-hidden="true" />} items={z.you} s={s} onOpen={openRing} />
       <Zone id="stuck" title="Застряло" mark={<svg className="zm" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5 9.5H1z" fill="var(--amber)" /></svg>} items={z.stuck} s={s} onOpen={openRing} />
       <Zone id="mine" title="Мои дела" mark={<span className="zm dot mine" aria-hidden="true" />} items={z.mine} s={s} onOpen={openRing} limit={5} />
       <Flow groups={z.flow} count={z.flowCount} s={s} now={now} onOpen={openRing} />
-
       {z.later.length > 0 && (
         <section aria-label="Позже" className="zone">
           <button className="zfold" onClick={() => setShowLater((v) => !v)} aria-expanded={showLater}>
@@ -352,7 +488,6 @@ export function Home() {
           {showLater && <div className="zcard">{z.later.map((it) => <Row key={it.ring.id} r={it.ring} onOpen={openRing} size={34} cls={it.ring.taskId ? 'has-slot' : ''} slot={it.ring.taskId ? <AssignSlot task={s.tasks.find((t) => t.id === it.ring.taskId)!} /> : undefined} />)}</div>}
         </section>
       )}
-
       {done.length > 0 && (
         <section aria-label="Сделано сегодня" className="zone">
           <button className="zfold" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
@@ -361,15 +496,6 @@ export function Home() {
           {showDone && <div className="zcard">{done.map((r) => <Row key={r.id} r={r} onOpen={openRing} size={34} />)}</div>}
         </section>
       )}
-
-      {askNotify && (
-        <div className="note row" style={{ gap: 10 }}>
-          <span style={{ flex: '1 1 200px' }}>Могу оповещать, когда появится ваш ход или что-то застрянет.</span>
-          <button className="btn dark" onClick={async () => { setAsked(true); const r = await Notification.requestPermission(); s.setSettings({ notify: r === 'granted' }); if (r === 'granted') s.say('Оповещения включены') }}>Включить</button>
-          <button className="icon-btn" aria-label="Не сейчас" onClick={() => setAsked(true)}><X size={18} /></button>
-        </div>
-      )}
-      {total > 2 && <InstallCard />}
     </div>
   )
 }
