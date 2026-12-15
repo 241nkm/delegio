@@ -18,6 +18,7 @@ interface Recognition {
   onend: (() => void) | null
   start(): void
   stop(): void
+  abort?(): void
 }
 
 function recognition(): Recognition | null {
@@ -71,6 +72,20 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
   const people = useStore((s) => s.people)
   const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  // Микрофон гасим сами: на телефонах распознавание иногда не заканчивается само,
+  // и браузер держит микрофон включённым (оранжевый значок сверху), а лист пишет «Слушаю».
+  const hush = (hard = false) => {
+    window.clearTimeout(timer.current)
+    const r = rec.current
+    rec.current = null
+    if (r) {
+      r.onresult = null; r.onerror = null; r.onend = null
+      try { if (hard && r.abort) r.abort(); else r.stop() } catch { /* уже остановлен */ }
+      if (!hard) window.setTimeout(() => { try { r.abort?.() } catch { /* уже остановлен */ } }, 1200)
+    }
+    setListening(false)
+  }
 
   const parse = (raw: string, pick = true): ParseResult => {
     const s = useStore.getState()
@@ -94,7 +109,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     const raw = value.trim()
     if (!raw) return
     const s = useStore.getState()
-    rec.current?.stop()
+    hush(true)
     s.apply(parse(raw), raw)
     setText('')
     setWhen(null)
@@ -110,13 +125,21 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
   }, [prefill])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { rec.current?.stop(); onClose() } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { hush(true); onClose() } }
     document.addEventListener('keydown', onKey)
-    return () => { document.removeEventListener('keydown', onKey); rec.current?.stop() }
-  }, [onClose])
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Лист закрылся или приложение ушло в фон: микрофон выключаем сразу
+  useEffect(() => {
+    const away = () => { if (document.hidden) hush(true) }
+    document.addEventListener('visibilitychange', away)
+    return () => { document.removeEventListener('visibilitychange', away); hush(true) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const mic = () => {
-    if (listening) { rec.current?.stop(); return }
+    if (listening) { hush(); return }
+    hush(true)
     const r = recognition()
     if (!r) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
     rec.current = r
@@ -124,26 +147,37 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     r.interimResults = true
     r.continuous = false
     let final = ''
+    let all = ''
+    // Тишина: 8 секунд без слов в начале, 2,5 секунды после последнего слова — заканчиваем сами
+    const quiet = (ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { if (final.trim() || all.trim()) setText((final || all).trim()); hush() }, ms) }
     r.onresult = (e) => {
-      let all = ''
+      all = ''
+      let done = true
       for (let i = 0; i < e.results.length; i++) {
         all += e.results[i][0].transcript
         if (e.results[i].isFinal) final = all
+        else done = false
       }
       setText(all)
+      // Фраза закончена: больше не слушаем, показываем, как понял
+      if (done && final.trim()) { setText(final.trim()); hush() }
+      else quiet(2500)
     }
     r.onerror = (e) => {
-      setListening(false)
+      if (e.error === 'aborted') { hush(true); return }
+      hush(true)
       useStore.getState().say(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Нет доступа к микрофону. Разрешите его в браузере или наберите текстом' : 'Не расслышал. Повторите или наберите текстом')
     }
     r.onend = () => {
+      window.clearTimeout(timer.current)
+      rec.current = null
       setListening(false)
       // Сказанное не уходит сразу: человек видит, как ассистент понял фразу, и подтверждает одной кнопкой
       if (final.trim()) setText(final.trim())
     }
     setText('')
     setListening(true)
-    try { r.start() } catch { setListening(false) }
+    try { r.start(); quiet(8000) } catch { hush(true) }
   }
 
   const examples = more === 'money' ? ['Потратил 2500 на продукты', 'Получил 150 000 зарплата']
@@ -163,12 +197,12 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
 
   return (
     <>
-    <div className="scrim" onClick={() => { rec.current?.stop(); onClose() }} />
+    <div className="scrim" onClick={() => { hush(true); onClose() }} />
     <section className="compose" role="dialog" aria-label="Новое дело">
       <div className="grab" aria-hidden="true" />
       <div className="compose-head">
         <b>{listening ? 'Слушаю' : heard ? 'Понял так. Всё верно?' : 'Новое дело'}</b>
-        <button className="icon-btn" aria-label="Закрыть" onClick={() => { rec.current?.stop(); onClose() }}><X size={20} /></button>
+        <button className="icon-btn" aria-label="Закрыть" onClick={() => { hush(true); onClose() }}><X size={20} /></button>
       </div>
       <div className="bar">
         <div className="line">
@@ -216,7 +250,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
           ) : (
             <>
               <span className="heard">Говорите. Когда закончите, покажу, как понял</span>
-              <button className="pill" onClick={() => { rec.current?.stop(); setListening(false); setTimeout(() => input.current?.focus(), 50) }}>Набрать текстом</button>
+              <button className="pill" onClick={() => { hush(true); setTimeout(() => input.current?.focus(), 50) }}>Набрать текстом</button>
             </>
           )}
         </div>
