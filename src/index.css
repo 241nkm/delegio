@@ -785,3 +785,167 @@ body { background: #F6F6F8; }
 .post.done .post-ok { width: 40px; height: 40px; }
 .post.done .post-q { font-size: 18px; }
 .post.done .post-chip { flex-basis: 100%; max-width: max-content; }
+
+/* ===== Группы людей (ui/Groups.tsx) ===== */
+.gstrip { margin-bottom: 6px; }
+.gcircle { position: relative; width: 68px; height: 68px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #FFF; box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .22); }
+.gcircle b { font-size: 26px; font-weight: 700; }
+.gcircle.sm { width: 44px; height: 44px; flex: 0 0 auto; }
+.gcircle.sm b { font-size: 18px; }
+.gcount { position: absolute; right: -3px; bottom: -2px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; background: var(--ink); color: #FFF; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2.5px #F6F6F8; }
+.gsheet { display: flex; flex-direction: column; gap: 20px; }
+.gname { display: flex; align-items: center; gap: 12px; }
+.gname-inp { font-size: 20px; font-weight: 700; border-color: transparent; background: transparent; padding-left: 4px; }
+.gname-inp:focus { background: var(--card); }
+.gsend { background: var(--card); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.gsend .slabel { margin: 0; }
+.gsend .schat .btn { min-width: 52px; min-height: 44px; }
+.gex { display: flex; flex-wrap: wrap; gap: 6px; }
+.fperson.off .fp-av { opacity: .45; filter: grayscale(.4); }
+.fperson.off .fp-n { color: var(--muted); }
+.fperson.on .fp-av b { background: var(--ok); }
+.frow.grp { display: inline-flex; align-items: center; gap: 8px; }
+.frow.grp i { width: 12px; height: 12px; border-radius: 50%; }
+/* Строка человека на экране «Люди» не должна брать вид кружка из ленты аватаров */
+.prow .who { display: block; width: auto; gap: 0; }
+
+/* ===================================================================
+   Визуальный мир v6 «как в историях»: белая основа, яркие градиенты,
+   кольца 84 px, лента во всю ширину, плавающая белая панель.
+   =================================================================== */
+:root {
+  --ig-ink: #0F0F14;
+  --ig-muted: #6E6E7A;
+  --ig-line: #EDEDF0;
+  --ig-soft: #F4F4F7;
+  --grad-you: linear-gradient(45deg, #3D5AFE 0%, #9B3CFF 45%, #FF3CAC 100%);
+  --grad-stuck: linear-gradient(45deg, #FFC400 0%, #FF7A00 55%, #FF3D3D 100%);
+  --grad-brand: linear-gradient(135deg, #4B3FF0 0%, #9B3CFF 55%, #FF3CAC 100%);
+  --grad-ok: linear-gradient(135deg, #00C389 0%, #00A3FF 100%);
+}
+body { background: #FFFFFF; color: var(--ig-ink); }
+::selection { background: #E4DEFF; }
+.main { padding-left: 16px; padding-right: 16px; }
+
+/* Шапка */
+.ihead { grid-template-columns: 44px 1fr 44px; margin: -2px -6px 0; }
+.ihead .fbtn { font-size: 21px; font-weight: 800; letter-spacing: -.02em; color: var(--ig-ink); }
+.ih-btn { color: var(--ig-ink); }
+.ih-dot { background: #FF3CAC; box-shadow: 0 0 0 2px #FFF; }
+
+/* Кольца */
+.strip { gap: 14px; padding: 2px 16px 6px; }
+.scell { flex: 0 0 84px; width: 84px; gap: 5px; }
+.slab { font-size: 12px; font-weight: 400; color: var(--ig-ink); max-width: 84px; }
+.scell.hot .slab { font-weight: 600; }
+.sring { border-radius: 50%; box-sizing: border-box; }
+.sring.f-you { background: var(--grad-you); }
+.sring.f-stuck { background: var(--grad-stuck); }
+.sring.f-none { padding: 0; }
+.sring .sgap { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; background: #FFF; }
+.sface { box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
+.sini { font-weight: 700; letter-spacing: 0; text-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.sbadge { top: auto; bottom: 0; right: 0; width: 24px; height: 24px; box-shadow: 0 0 0 3px #FFF; }
+.sbadge.stuck { background: #FF6A00; }
+.sring.add { width: 84px; height: 84px; border: 0; background: var(--ig-soft); color: var(--ig-ink); }
+.sadd { width: 26px; height: 26px; right: 0; bottom: 0; background: var(--grad-brand); box-shadow: 0 0 0 3px #FFF; }
+.sring.more { width: 84px; height: 84px; border: 1.5px dashed #D5D5DC; background: #FFF; }
+.sring.more b { font-size: 19px; font-weight: 800; }
+
+/* Лента: записи во всю ширину, как посты */
+.feed { gap: 0; margin: 4px -16px 0; border-top: .5px solid var(--ig-line); }
+.feed > .ccard, .feed > .cnow, .feed > .card, .feed > .note, .feed > .install, .feed > .zempty-card { margin: 14px 16px 0; }
+.ccard { background: var(--ig-soft); border-radius: 20px; }
+.cmine, .crow { border-top-color: #E6E6EB; }
+.cbox { border-color: #B9B9C4; }
+.cnow { background: var(--grad-brand); box-shadow: 0 10px 24px -8px rgba(110, 60, 255, .45); }
+.cnow-h { color: rgba(255, 255, 255, .82); }
+.cnow .btn.white { color: #4B3FF0; }
+.cnow .btn.ghost-dark { border-color: rgba(255, 255, 255, .45); }
+
+.post { background: #FFF; border-radius: 0; margin-top: 14px; }
+.post + .post { margin-top: 6px; }
+.post-h { padding: 8px 14px 10px; gap: 10px; font-size: 14px; }
+.post-h .grow { display: flex; flex-direction: column; line-height: 1.25; }
+.post-h .grow b { font-weight: 600; }
+.post-h .grow span { font-size: 12px; color: var(--ig-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post-av { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%; padding: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
+.post-av.hot { background: var(--grad-you); padding: 2px; }
+.post-av > span { width: 100%; height: 100%; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: #FFF; font-size: 12.5px; font-weight: 700; box-shadow: 0 0 0 2px #FFF; }
+.post-m { aspect-ratio: 4 / 3; min-height: 0; justify-content: center; align-items: flex-start; padding: 28px 24px; gap: 16px; background: var(--grad-brand); border-radius: 0; position: relative; overflow: hidden; }
+.post-m::after { content: ''; position: absolute; width: 70%; aspect-ratio: 1; right: -18%; top: -28%; border-radius: 50%; background: radial-gradient(circle, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0) 70%); pointer-events: none; }
+.post.done .post-m { background: var(--grad-ok); flex-direction: column; flex-wrap: nowrap; align-items: flex-start; justify-content: center; padding: 28px 24px; min-height: 0; gap: 14px; }
+.post-q { font-size: 28px; font-weight: 800; line-height: 1.12; letter-spacing: -.025em; -webkit-line-clamp: 4; text-wrap: balance; }
+.post.done .post-q { font-size: 26px; }
+.post-ok, .post.done .post-ok { width: 60px; height: 60px; background: rgba(255, 255, 255, .22); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .5); }
+.post-tag { font-size: 14px; font-weight: 600; background: rgba(255, 255, 255, .22); border-radius: 999px; padding: 6px 12px; }
+.post-a { padding: 4px 6px 0; min-height: 52px; }
+.post-ic { width: 46px; height: 46px; color: var(--ig-ink); }
+.post-ic.on { color: #FF2D55; }
+.post-cta { border: 0; border-radius: 12px; min-height: 40px; padding: 0 18px; margin-right: 8px; font-size: 15px; font-weight: 700; color: #FFF; background: var(--grad-you); box-shadow: 0 6px 16px -6px rgba(155, 60, 255, .6); }
+.post-cta:active { transform: scale(.96); }
+.post-c { padding: 0 16px 6px; font-size: 14.5px; line-height: 1.4; color: var(--ig-ink); overflow-wrap: anywhere; }
+.post-c b { font-weight: 600; }
+.post-c time { display: block; margin-top: 4px; font-size: 12px; color: var(--ig-muted); }
+
+.fend { padding: 34px 16px 12px; border-top: .5px solid var(--ig-line); margin-top: 20px; }
+.fend-t { font-size: 18px; font-weight: 800; letter-spacing: -.01em; }
+.fend .btn.line { border-radius: 12px; background: var(--ig-soft); border: 0; font-weight: 600; color: var(--ig-ink); }
+
+/* Плавающая панель */
+.nav { background: rgba(255, 255, 255, .96); border: .5px solid rgba(0, 0, 0, .06); box-shadow: 0 10px 30px -6px rgba(15, 15, 20, .18), 0 1px 3px rgba(15, 15, 20, .06); }
+.nv { color: var(--ig-ink); }
+.nv.on { background: transparent; }
+.nv.on::after { content: ''; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--ig-ink); }
+.nv b { background: #FF3CAC; }
+.big-mic { width: 54px; height: 46px; border-radius: 16px; background: var(--grad-brand); box-shadow: 0 8px 18px -6px rgba(155, 60, 255, .65); }
+.me-av { background: var(--grad-you); color: #FFF; box-shadow: 0 0 0 2px #FFF, 0 0 0 3.5px var(--ig-ink); }
+
+/* Лист дела-истории */
+.sheet { background: #FFF; }
+.sbars { gap: 3px; }
+.sbar i { height: 3px; background: #E6E6EB; }
+.sbar.past i { background: #B9B9C4; }
+.sbar.cur i { background: var(--grad-you); }
+.stitle { border: 0; background: transparent; padding: 0; text-align: left; font: inherit; color: inherit; display: inline; }
+.stitle-pen { display: inline-block; margin-left: 6px; color: var(--ig-muted); vertical-align: -1px; }
+.stitle-inp { font-size: 19px; font-weight: 600; }
+.sneed { border-radius: 18px; }
+.sneed.f-you { background: linear-gradient(135deg, #EEF0FF, #FBEAFF); }
+.sneed.f-stuck { background: linear-gradient(135deg, #FFF6D6, #FFE7DA); }
+.sneed .btn.dark { background: var(--ig-ink); }
+.sacts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.sact { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; font-size: 12.5px; font-weight: 500; color: var(--ig-ink); min-width: 0; }
+.sact > :last-child { max-width: 100%; }
+.sact-i { width: 56px; height: 56px; border-radius: 18px; background: var(--ig-soft); display: inline-flex; align-items: center; justify-content: center; transition: transform .12s; }
+.sact:active .sact-i { transform: scale(.92); }
+.sact.on .sact-i { background: #E9E5FF; color: #4B3FF0; }
+.sact-i.ok { background: linear-gradient(135deg, #00C389, #00A3FF); color: #FFF; }
+.sact-av { width: 40px; height: 40px; border-radius: 50%; color: #FFF; font-weight: 700; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.sdates { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; }
+.tl-i.is-now .tl-dot { background: #9B3CFF; border-color: #9B3CFF; }
+.tl-i.is-done .tl-dot { background: #12B76A; border-color: #12B76A; }
+.bub { border-radius: 20px; }
+.bub.b-them { background: var(--ig-soft); border: 0; border-bottom-left-radius: 6px; }
+.bub.b-me { background: var(--grad-you); color: #FFF; border-bottom-right-radius: 6px; }
+.schat { align-items: center; gap: 6px; border: 1px solid #E3E3E8; border-radius: 24px; padding: 4px 4px 4px 14px; }
+.schat-inp, .schat .inp { border: 0; background: transparent; min-height: 40px; padding: 0; box-shadow: none !important; }
+.schat-send { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--grad-you); color: #FFF; display: inline-flex; align-items: center; justify-content: center; }
+.schat-send:disabled { background: #E6E6EB; color: #9A9AA6; }
+.gsend .schat { background: #FFF; }
+.sfoot .btn.line { background: var(--ig-soft); border: 0; font-weight: 600; color: var(--ig-ink); }
+
+/* Группы */
+.gcircle { box-shadow: 0 0 0 3px #FFF, 0 0 0 5px #E3E3E8; width: 76px; height: 76px; margin: 4px; }
+.gcount { box-shadow: 0 0 0 2.5px #FFF; }
+.gsend { background: var(--ig-soft); }
+.sring.add > svg, .sring.more > svg { position: static; }
+/* Кольца закреплены сверху: лента под ними листается */
+.stick { position: sticky; top: 0; z-index: 15; margin: calc(-10px - env(safe-area-inset-top)) -16px 0; padding: calc(10px + env(safe-area-inset-top)) 16px 4px; background: rgba(255, 255, 255, .97); -webkit-backdrop-filter: saturate(180%) blur(14px); backdrop-filter: saturate(180%) blur(14px); border-bottom: .5px solid var(--ig-line); }
+.stick .strip { padding-bottom: 8px; }
+.feed { border-top: 0; margin-top: 0; }
+.talk { display: flex; flex-direction: column; }
+.talk .crow { min-height: 52px; }
+.talk-why { color: #7A2FD0; }
+.talk-why.stuck { color: #B54708; }
+.ihead .fbtn.on { color: #FFF; font-size: 16px; font-weight: 700; }

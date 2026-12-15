@@ -9,6 +9,7 @@ import { archetypeById, planTitle } from '../ai/plans'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../lib/format'
 import { useStore, type State } from '../store'
 import { PLACE_NEAR } from '../core/place'
+import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
 
 interface Recognition {
@@ -77,6 +78,7 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
   const [when, setWhen] = useState<number | null>(null)
   const [who, setWho] = useState<string | null>(null)
   const people = useStore((s) => s.people)
+  const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -112,11 +114,27 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, when, who])
 
+  const grp = useMemo(() => groupHit(text, groups), [text, groups])
+  const grpWhen = useMemo(() => {
+    if (!grp) return ''
+    const r = parsePhrase(grp.rest, { people: [], spaces: useStore.getState().spaces, spaceId: useStore.getState().ui.spaceId })
+    return r.kind === 'task' && r.due ? fmtDue(r.due.toISOString(), r.hasTime) : r.kind === 'event' ? fmtDue(new Date(r.start).toISOString(), true) : 'без срока'
+  }, [grp])
+  const grpCount = grp ? membersOf(grp.group, people).length : 0
+
   const submit = (value = text) => {
     const raw = value.trim()
     if (!raw) return
     const s = useStore.getState()
     hush(true)
+    // «Дом, ужин сегодня в 19:00» — одно дело всей группе
+    const gh = groupHit(raw, s.groups)
+    if (gh) {
+      s.sendToGroup(gh.group.id, gh.rest)
+      setText(''); setWhen(null); setWho(null)
+      onClose()
+      return
+    }
     // «3 раза в день»: на каждое время своё ежедневное напоминание
     const all = splitTimes(parse(raw))
     for (const r of all) s.apply(r, raw)
@@ -246,7 +264,9 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
           )}
         </div>
         <div className="under">
-          {heard && !listening ? (
+          {grp && !listening ? (
+            <span className="heard"><b>Всей группе «{grp.group.name}»</b> · {grpCount} {plural(grpCount, ['человек', 'человека', 'человек'])} · {grpWhen}</span>
+          ) : heard && !listening ? (
             <>
               <span className="heard"><b>{heard.kind}</b>{heard.text ? ` · ${heard.text}` : ''}</span>
               {bare?.kind === 'task' && !bare.due && !bare.recur && !bare.place && [['Сегодня', 0], ['Завтра', 1], ['Через неделю', 7]].map(([label, n]) => (
@@ -274,7 +294,9 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
           )}
         </div>
       </div>
-      {heard && !listening && (
+      {grp && !listening ? (
+        <button className="btn accent big send" onClick={() => submit()}>Отправить группе «{grp.group.name}»</button>
+      ) : heard && !listening && (
         <button className="btn accent big send" onClick={() => submit()}>{heard.r.kind === 'task' && heard.r.assigneeId ? `Поручить: ${firstName(people.find((p) => p.id === (heard.r.kind === 'task' ? heard.r.assigneeId : ''))?.name ?? '')}` : heard.r.kind === 'plan' ? 'Разложить на шаги' : 'Записать'}</button>
       )}
       {!heard && !listening && <p className="tiny muted" style={{ padding: '0 6px' }}>Скажите или напишите: что, кому и когда. Например: «Дина, отчёт к пятнице, напомни в четверг».</p>}

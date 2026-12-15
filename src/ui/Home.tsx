@@ -4,7 +4,7 @@
 // «Все дела» — полный список по зонам (core/zones.ts): ваш ход, застряло, мои, идёт само, позже.
 
 import { Bell, Check, ChevronDown, Heart, ListChecks, MessageCircle, Plus, X } from 'lucide-react'
-import { useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { buildFeed, type FeedAction } from '../core/feed'
 import { canNotify, notifyState } from '../core/notify'
 import type { LineItem } from '../core/line'
@@ -12,7 +12,7 @@ import { buildRings, doneToday, type RingInfo } from '../core/rings'
 import { buildZones, quickAct, QUICK_LABEL, type FlowGroup, type QuickAct } from '../core/zones'
 import { buildPosts, dayScore, type Post } from '../core/posts'
 import { buildStories, peopleWithDeals, withName, type StoryFilter } from '../core/stories'
-import { FilterButton, FilterSheet, StorySheet, StoryStrip } from './Story'
+import { faceBg, FilterButton, FilterSheet, StorySheet, StoryStrip } from './Story'
 import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
@@ -260,6 +260,13 @@ export function Home() {
   const now = useNow()
   const s = useStore()
   const [filter, setFilter] = useFilter()
+  // Пришли из «Людей»: «что обсудить с Диной»
+  const talkWith = useStore((x) => x.ui.talkWith)
+  useEffect(() => {
+    if (!talkWith) return
+    setFilter({ kind: 'person', id: talkWith })
+    useStore.setState((x) => ({ ui: { ...x.ui, talkWith: null } }))
+  }, [talkWith]) // eslint-disable-line react-hooks/exhaustive-deps
   const [picking, setPicking] = useState(false)
   const [story, setStory] = useState<number | null>(null)
   const [list, setList] = useState(false)
@@ -271,7 +278,12 @@ export function Home() {
   const people = useMemo(() => peopleWithDeals(s, now), deps) // eslint-disable-line react-hooks/exhaustive-deps
   const extra = useMemo(() => buildFeed(s, now).filter((c) => /^(update$|note:|inbox:)/.test(c.id)), [s.tasks, s.people, s.memos, s.notices, s.inbox, s.hidden, s.settings, s.goals, s.events, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const person = filter.kind === 'person' ? s.people.find((p) => p.id === filter.id) : undefined
-  const posts = useMemo(() => buildPosts(s, now, person?.id), [s.tasks, s.messages, s.people, now, person?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const group = filter.kind === 'group' ? s.groups.find((g) => g.id === filter.id) : undefined
+  const focus = person ? `с ${withName(firstName(person.name))}` : group ? `с группой «${group.name}»` : ''
+  const posts = useMemo(() => {
+    const all = buildPosts(s, now, person?.id)
+    return group ? all.filter((p) => !!p.personId && group.memberIds.includes(p.personId)) : all
+  }, [s.tasks, s.messages, s.people, now, person?.id, group]) // eslint-disable-line react-hooks/exhaustive-deps
   const score = useMemo(() => dayScore(s, now), [s.tasks, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const hot = st.rings.filter((it) => it.ring.flag !== 'none').length
 
@@ -289,6 +301,7 @@ export function Home() {
 
   return (
     <div className="screen calm">
+      <div className="stick">
       <header className="ihead">
         <button className="ih-btn" onClick={() => s.prefill('')} aria-label="Новое дело"><Plus size={26} strokeWidth={2.2} /></button>
         <FilterButton f={filter} s={s} onOpen={() => setPicking(true)} onReset={() => setFilter({ kind: 'all' })} />
@@ -296,14 +309,15 @@ export function Home() {
           <ListChecks size={25} strokeWidth={2} />{hot > 0 && <b className="ih-dot" />}
         </button>
       </header>
-      <PlanNudge />
 
       <StoryStrip rings={st.rings} more={st.more} s={s} onOpen={setStory} onAll={() => setList(true)} onAdd={() => s.prefill('')} />
+      </div>
+      <PlanNudge />
 
       <div className="feed">
-        {person ? (
-          <section className="ccard" aria-label={`Обсудить с ${person.name}`}>
-            <div className="cc-h">Обсудить с {withName(firstName(person.name))} · {st.rings.length}</div>
+        {focus ? (
+          <section className="ccard" aria-label={`Обсудить ${focus}`}>
+            <div className="cc-h">Обсудить {focus} · {st.rings.length}</div>
             {!st.rings.length && <p className="small muted" style={{ paddingBottom: 8 }}>Общих открытых дел нет.</p>}
             {st.rings.map((it, i) => (
               <button key={it.ring.id} className="crow" onClick={() => setStory(i)}>
@@ -342,7 +356,7 @@ export function Home() {
 
         {posts.map((p) => <PostCard key={p.id} p={p} s={s} now={now} />)}
 
-        {extra.length > 0 && !person && extra.map((c) => (
+        {extra.length > 0 && !focus && extra.map((c) => (
           <div className="card dec in" key={c.id}>
             <div className="txt">
               <div className="head"><Tag tone={c.tone}>{c.tag}</Tag><span className="ttl">{c.title}</span></div>
@@ -398,6 +412,17 @@ function DayRing({ done, total }: { done: number; total: number }) {
   )
 }
 
+/** Яркие фоны записей: у каждой свой, чтобы лента не сливалась в одно пятно. */
+const POST_BG = [
+  'linear-gradient(135deg,#4B3FF0 0%,#9B3CFF 55%,#FF3CAC 100%)',
+  'linear-gradient(135deg,#FF5F6D 0%,#FF9A44 100%)',
+  'linear-gradient(135deg,#0061FF 0%,#60EFFF 100%)',
+  'linear-gradient(135deg,#7F00FF 0%,#E100FF 100%)',
+  'linear-gradient(135deg,#FF0080 0%,#FF8C00 100%)',
+  'linear-gradient(135deg,#00B4DB 0%,#0083B0 50%,#4B3FF0 100%)',
+]
+const hash = (x: string) => [...x].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+
 function ago(iso: string, now: Date) {
   const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000))
   if (m < 1) return 'сейчас'
@@ -424,36 +449,31 @@ function PostCard({ p, s, now }: { p: Post; s: ReturnType<typeof useStore.getSta
     else if (act === 'done') { a.setStatus(t.id, 'done'); a.say(`Готово: ${t.title}`) }
     else a.openTask(t.id)
   }
+  const verb = person ? (/[ая]$/i.test(name) ? 'сделала' : 'сделал') : 'сделано'
   return (
     <article className={`post ${p.kind}`}>
       <div className="post-h">
-        <span className="post-av" style={{ background: person?.color ?? 'var(--ink)' }}>{person ? initials(person.name) : 'Я'}</span>
-        <span className="grow"><b>{name}</b> <span className="muted">· {ago(p.at, now)}</span></span>
-        {sp && <span className="post-sp">{sp.name}</span>}
+        <span className={`post-av ${p.kind === 'reply' ? 'hot' : ''}`}><span style={{ background: person ? faceBg(person.color) : 'linear-gradient(135deg,#4B3FF0,#B23CFF)' }}>{person ? initials(person.name) : 'Я'}</span></span>
+        <span className="grow"><b>{person ? person.name : 'Вы'}</b><span>{sp ? sp.name : ''}{t?.goalId ? ` · ${s.goals.find((x) => x.id === t.goalId)?.title ?? ''}` : ''}</span></span>
       </div>
-      <button className="post-m" onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
-        {p.kind === 'reply' ? (
-          <>
-            <span className="post-q">«{p.text}»</span>
-            {t && <span className="post-chip">{t.title}</span>}
-          </>
-        ) : (
-          <>
-            <span className="post-ok"><Check size={24} strokeWidth={3} /></span>
-            <span className="post-q">{person ? `${name} ${/[ая]$/i.test(name) ? 'сделала' : 'сделал'}` : 'Сделано'}</span>
-            {t && <span className="post-chip">{t.title}</span>}
-          </>
-        )}
+      <button className="post-m" style={p.kind === 'reply' ? { background: POST_BG[hash(p.id) % POST_BG.length] } : undefined} onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
+        {p.kind === 'done' && <span className="post-ok"><Check size={34} strokeWidth={3} /></span>}
+        <span className="post-q">{t?.title ?? (p.kind === 'reply' ? p.text : '')}</span>
+        {p.kind === 'done' && <span className="post-tag">Готово</span>}
       </button>
       <div className="post-a">
         {person && t && (
           <button className={`post-ic ${thanked ? 'on' : ''}`} disabled={thanked} onClick={() => s.tell(t.id, 'Спасибо!')} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${firstName(person.name)} спасибо`}>
-            <Heart size={24} strokeWidth={2} fill={thanked ? 'currentColor' : 'none'} />
+            <Heart size={26} strokeWidth={2} fill={thanked ? 'currentColor' : 'none'} />
           </button>
         )}
-        {t && <button className="post-ic" onClick={() => s.openTask(t.id)} aria-label="Ответить в деле"><MessageCircle size={24} strokeWidth={2} /></button>}
+        {t && <button className="post-ic" onClick={() => s.openTask(t.id)} aria-label="Ответить в деле"><MessageCircle size={26} strokeWidth={2} /></button>}
         <span className="grow" />
-        {act && act !== 'open' && p.kind === 'reply' && <button className="btn dark" onClick={runAct}>{QUICK_LABEL[act]}</button>}
+        {act && act !== 'open' && p.kind === 'reply' && <button className="post-cta" onClick={runAct}>{QUICK_LABEL[act]}</button>}
+      </div>
+      <div className="post-c">
+        <b>{name}</b> {p.kind === 'reply' ? p.text : `${verb}${t ? ` «${t.title}»` : ''}`}
+        <time>{ago(p.at, now)}{ago(p.at, now) === 'сейчас' || ago(p.at, now) === 'вчера' ? '' : ' назад'}</time>
       </div>
     </article>
   )

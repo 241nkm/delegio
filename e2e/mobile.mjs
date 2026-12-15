@@ -168,6 +168,34 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   check(zoneRows <= 6, `В зонах «Ваш ход» и «Застряло» не больше 3 строк каждая (строк: ${zoneRows})`)
   await p.screenshot({ path: `/tmp/shots3/${name.replace(/ /g, '')}-pult.png` })
 
+  // Группы: Дом на экране «Люди», дело всей группе из шторки и голосом «Офис, …»
+  await p.click('.nv >> nth=1')
+  check(await p.locator('.gstrip .scell', { hasText: 'Дом' }).isVisible(), 'На экране «Люди» сверху группы')
+  await p.locator('.gstrip .scell', { hasText: 'Дом' }).click()
+  await typeKeepsFocus(p, '.gsend input', 'Ужин сегодня в 19:00', 'Дело группе')
+  await p.click('.gsend button[type=submit]')
+  await p.waitForTimeout(300)
+  const dinner = await p.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem('delegio:v1'))
+    const g = d.goals.find((x) => x.title === 'Дом: Ужин')
+    const home = d.groups.find((x) => x.name === 'Дом')
+    const ts = g ? d.tasks.filter((t) => t.goalId === g.id) : []
+    return { n: ts.length, members: home.memberIds.length, at19: ts.every((t) => new Date(t.due).getHours() === 19) }
+  })
+  check(dinner.n > 0 && dinner.n === dinner.members && dinner.at19, `«Ужин сегодня в 19:00» — дело у каждого в «Доме» (${dinner.n} из ${dinner.members}), в 19:00`)
+  await p.click('.big-mic')
+  await p.fill('#cmd', 'Офис, планёрка завтра в 8:00')
+  check(/группе «Офис»/.test(await p.locator('.compose .send').innerText()), 'Фраза «Офис, …» понимается как дело всей группе')
+  await p.click('.compose .send')
+  await p.waitForTimeout(300)
+  check(await p.evaluate(() => JSON.parse(localStorage.getItem('delegio:v1')).goals.some((x) => x.title === 'Офис: Планёрка')), 'Планёрка разослана офису')
+  await p.click('.nv >> nth=0')
+  await p.click('.ihead .fbtn')
+  await p.locator('.frow.grp', { hasText: 'Дом' }).click()
+  check(/группой «Дом»/i.test(await p.locator('.ccard .cc-h').first().innerText()), 'Фильтр по группе на главном')
+  await p.screenshot({ path: `/tmp/shots3/${name.replace(/ /g, '')}-group.png` })
+  await p.click('.fbtn-x')
+
   check(errors.length === 0, `Без ошибок на странице ${errors.join('; ')}`)
   await b.close()
 }

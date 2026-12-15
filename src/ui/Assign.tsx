@@ -29,7 +29,7 @@ export function AssignSlot({ task: t }: { task: Task }) {
   )
 }
 
-function Picker({ task: t, onClose }: { task: Task; onClose: () => void }) {
+export function Picker({ task: t, onClose }: { task: Task; onClose: () => void }) {
   const now = useNow()
   const people = useStore((s) => s.people)
   const tasks = useStore((s) => s.tasks)
