@@ -1127,3 +1127,7 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .dc-acts .dc-cta { flex: 1 1 auto; }
 .dc-btn.ic { width: 40px; padding: 0; justify-content: center; flex: 0 0 auto; }
 .dc-why { font-size: 12.5px; }
+.sense .shelp .hopts { display: flex; flex-direction: column; gap: 6px; }
+.sense .shelp .hopt { text-align: left; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(0,0,0,.08); background: #fff; font: inherit; font-size: 14px; line-height: 1.35; color: inherit; cursor: pointer; }
+.sense .shelp .hopt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, #fff); font-weight: 600; }
+.sense .shelp .hopt.on::before { content: '✓ '; color: var(--accent); }

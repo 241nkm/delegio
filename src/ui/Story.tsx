@@ -4,7 +4,7 @@
 
 import {
   BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Mic, Bell, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
-  Plane, Plus, Presentation, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
+  Plane, Plus, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
@@ -23,6 +23,7 @@ export const STORY_ICONS: Record<string, LucideIcon> = {
   work: Briefcase, home: HomeIcon, doc: FileText, cart: ShoppingCart, book: BookOpen, car: Car,
   money: Wallet, phone: Phone, food: UtensilsCrossed, task: ListTodo,
   health: HeartPulse, trip: Plane, gift: Gift, slides: Presentation, store: StoreIcon, flag: Flag, people: Users, date: CalendarClock,
+  film: Clapperboard, paint: Paintbrush, sport: Dumbbell, study: GraduationCap, factory: Factory, tech: Laptop, music: Music,
 }
 /** Яркие заливки внутри кольца: у каждой картинки свой градиент. */
 const ICON_BG: Record<string, string> = {
@@ -33,6 +34,9 @@ const ICON_BG: Record<string, string> = {
   people: 'linear-gradient(135deg,#4B3FF0,#FF3CAC)', date: 'linear-gradient(135deg,#FF9A44,#FC6076)',
   money: 'linear-gradient(135deg,#00B09B,#96C93D)', phone: 'linear-gradient(135deg,#43E97B,#38B2F9)', food: 'linear-gradient(135deg,#F7971E,#FF4E50)',
   task: 'linear-gradient(135deg,#5B6CFF,#8E7CFF)',
+  film: 'linear-gradient(135deg,#232526,#B31217)', paint: 'linear-gradient(135deg,#FC466B,#3F5EFB)', sport: 'linear-gradient(135deg,#F7971E,#FFD200)',
+  study: 'linear-gradient(135deg,#4776E6,#8E54E9)', factory: 'linear-gradient(135deg,#536976,#292E49)', tech: 'linear-gradient(135deg,#00C6FB,#005BEA)',
+  music: 'linear-gradient(135deg,#DA22FF,#9733EE)',
 }
 export const faceBg = (color: string) => `linear-gradient(135deg, color-mix(in oklab, ${color} 70%, #FFF), ${color} 70%)`
 
