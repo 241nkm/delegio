@@ -321,7 +321,7 @@ textarea.inp { resize: vertical; min-height: 72px; line-height: 1.45; }
 /* ───── Строка ассистента и подсказка ───── */
 .bar-wrap { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; padding: 0 16px calc(16px + env(safe-area-inset-bottom)); pointer-events: none; }
 .bar { max-width: 840px; margin: 0 auto; pointer-events: auto; background: var(--card); border-radius: 24px; box-shadow: var(--shadow-lg); padding: 8px; }
-.bar .line { display: flex; align-items: center; gap: 8px; }
+.bar .line { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .bar input { flex: 1; min-width: 0; height: 56px; border: 0; outline: none; background: transparent; font-size: 18px; padding-left: 14px; }
 .bar input::placeholder { color: #8C909C; }
 .mic { width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--ink); color: #FFF; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; transition: background .15s, transform .1s; }
@@ -961,3 +961,58 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .bar .line { flex-direction: row; position: static; }
 .compose .bar { min-width: 0; }
 .compose .bar .under .heard { white-space: normal; flex: 1 1 100%; min-width: 0; }
+/* Фото людей и дел вместо инициалов */
+.sphoto, .fp-av > img, .post-av img, .sact-av img, .fav img, .tl-av img, .face img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.fp-av, .post-av > span, .sact-av, .fav, .tl-av { overflow: visible; }
+.post-av > span, .sact-av, .fav, .tl-av { overflow: hidden; }
+.face { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #FFF; font-weight: 700; overflow: hidden; flex: 0 0 auto; }
+/* Вложения по делу */
+.mgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.mthumb { position: relative; aspect-ratio: 1; border: 0; border-radius: 14px; overflow: hidden; background: var(--ig-soft); color: var(--ig-ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0; }
+.mthumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mthumb.add { border: 1.5px dashed #D5D5DC; background: #FFF; }
+.mname { position: relative; font-size: 11px; max-width: 90%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mplay { position: absolute; right: 6px; bottom: 6px; width: 26px; height: 26px; border-radius: 50%; background: rgba(0, 0, 0, .5); display: inline-flex; align-items: center; justify-content: center; color: #FFF; }
+.mview { position: fixed; inset: 0; z-index: 80; background: rgba(8, 8, 12, .94); display: flex; flex-direction: column; }
+.mview-top { display: flex; align-items: center; gap: 6px; padding: calc(10px + env(safe-area-inset-top)) 10px 10px 16px; color: #FFF; font-size: 14px; }
+.mview-top span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+.mview-btn { width: 44px; height: 44px; border: 0; background: transparent; color: #FFF; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+.mview-body { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 0 calc(20px + env(safe-area-inset-bottom)); min-height: 0; }
+.mview-body img, .mview-body video { max-width: 100%; max-height: 100%; object-fit: contain; }
+.spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid rgba(127, 127, 140, .3); border-top-color: #9B3CFF; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg) } }
+.spic.photo { background: var(--ig-ink); color: #FFF; }
+/* Карточка человека как в «Контактах» */
+.pphoto { position: relative; flex: 0 0 auto; width: 72px; height: 72px; border-radius: 50%; border: 0; padding: 0; background: transparent; }
+.pphoto > img, .pphoto-ini { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; color: #FFF; font-weight: 700; font-size: 24px; }
+.pphoto-cam { position: absolute; right: -2px; bottom: -2px; width: 26px; height: 26px; border-radius: 50%; background: var(--ig-ink); color: #FFF; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 0 0 3px #FFF; }
+.ik-save { width: 100%; min-height: 52px; border-radius: 16px; background: var(--grad-brand); color: #FFF; font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 8px 20px -8px rgba(155, 60, 255, .6); }
+.ik-save:disabled { background: #E6E6EB; color: #9A9AA6; box-shadow: none; }
+.ik-open { background: var(--grad-brand); color: #FFF; display: inline-flex; align-items: center; gap: 8px; border-radius: 14px; }
+
+/* Новый человек: рассказ голосом */
+.intake { display: flex; flex-direction: column; gap: 12px; }
+.ik-head { display: flex; align-items: center; gap: 14px; }
+.ik-noph { background: var(--ig-soft); color: var(--ig-muted); }
+.ik-name { flex: 1; font-size: 20px; font-weight: 700; border: 0; border-bottom: 1.5px solid var(--ig-line); border-radius: 0; padding: 8px 2px; background: transparent; }
+.ik-name:focus { outline: none; border-bottom-color: #9B3CFF; }
+.ik-name.need { border-bottom-color: #FF7A00; }
+.ik-say { position: relative; border-radius: 18px; background: var(--ig-soft); padding: 2px; }
+.ik-say.live { background: var(--grad-you); }
+.ik-text { width: 100%; min-height: 96px; resize: none; border: 0; border-radius: 16px; background: var(--ig-soft); padding: 14px 62px 14px 14px; font: inherit; font-size: 16px; line-height: 1.4; color: var(--ig-ink); }
+.ik-say.live .ik-text { background: #FFF; }
+.ik-text:focus { outline: none; }
+.ik-mic { position: absolute; right: 10px; bottom: 10px; width: 46px; height: 46px; border-radius: 50%; border: 0; background: var(--grad-you); color: #FFF; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 6px 16px -6px rgba(155, 60, 255, .7); }
+.ik-mic.live { background: #FF3D3D; animation: ikpulse 1.2s ease-in-out infinite; }
+@keyframes ikpulse { 50% { box-shadow: 0 0 0 8px rgba(255, 61, 61, .18); } }
+@media (prefers-reduced-motion: reduce) { .ik-mic.live { animation: none; } }
+.ik-card { border: 1px solid var(--ig-line); border-radius: 18px; overflow: hidden; background: #FFF; }
+.ik-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--ig-line); font-size: 15px; }
+.ik-row:first-child { border-top: 0; }
+.ik-row > span { color: var(--ig-muted); }
+.ik-row > b { font-weight: 600; text-align: right; color: var(--ig-ink); }
+.ik-row.col { flex-direction: column; justify-content: flex-start; gap: 8px; }
+.ik-row.need { background: #FFF6EC; box-shadow: inset 3px 0 0 #FF7A00; }
+.ik-row.need > label, .ik-row.need > span:first-child { color: #B85400; font-weight: 600; }
+.ik-row .gex { display: flex; flex-wrap: wrap; gap: 6px; }
+.ik-foot { position: sticky; bottom: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 calc(6px + env(safe-area-inset-bottom)); background: linear-gradient(to top, #FFF 75%, rgba(255,255,255,0)); }

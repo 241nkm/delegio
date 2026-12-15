@@ -12,7 +12,7 @@ import { PLACE_NEAR } from '../core/place'
 import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
 
-interface Recognition {
+export interface Recognition {
   lang: string
   interimResults: boolean
   continuous: boolean
@@ -24,7 +24,7 @@ interface Recognition {
   abort?(): void
 }
 
-function recognition(): Recognition | null {
+export function recognition(): Recognition | null {
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
   const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
   return Ctor ? new Ctor() : null
