@@ -949,3 +949,5 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .talk-why { color: #7A2FD0; }
 .talk-why.stuck { color: #B54708; }
 .ihead .fbtn.on { color: #FFF; font-size: 16px; font-weight: 700; }
+/* Подпись кольца — суть дела в две строки (core/meaning.ts) */
+.slab { white-space: normal; text-align: center; line-height: 1.22; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: clip; min-height: 2.44em; overflow-wrap: anywhere; }

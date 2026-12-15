@@ -4,6 +4,7 @@
 // Чистые функции: только данные и время, без интерфейса.
 
 import { dayDiff } from '../lib/format'
+import { ringLabel } from './meaning'
 import type { Data, Task } from '../types'
 import type { LineItem } from './line'
 import { buildZones } from './zones'
@@ -89,18 +90,9 @@ export function peopleWithDeals(d: D, now = new Date()): { id: string; n: number
     .sort((a, b) => b.n - a.n)
 }
 
-const VERB = /(ть|ться|ти)$/i
-const SMALL = new Set(['в', 'во', 'на', 'за', 'к', 'ко', 'с', 'со', 'у', 'о', 'об', 'для', 'по', 'до', 'от', 'из', 'и', 'а', 'не'])
-
-/** Короткая подпись под кольцом, до 10 знаков: без глагола в начале и без предлогов в конце. */
+/** Подпись под кольцом: суть дела в две строки (см. core/meaning.ts). */
 export function shortTitle(title: string): string {
-  const words = title.replace(/[«»"“”.,:;!?]/g, '').split(/\s+/).filter(Boolean)
-  while (words.length > 1 && VERB.test(words[0])) words.shift()
-  let out = words[0] ?? title
-  const next = words[1]
-  if (next && !SMALL.has(next.toLowerCase()) && (out + ' ' + next).length <= 11) out += ' ' + next
-  out = out.charAt(0).toUpperCase() + out.slice(1)
-  return out.length > 10 ? out.slice(0, 9).trimEnd() + '…' : out
+  return ringLabel(title)
 }
 
 /** Творительный падеж имени для «Дела с Диной». Неизвестное окончание — как есть. */

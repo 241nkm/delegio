@@ -3,13 +3,14 @@
 // На кольце один знак: синяя точка — ваш ход, жёлтый треугольник — застряло. Нет знака — всё идёт.
 
 import {
-  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, Mic, Bell, Check, Clock, Maximize2, Pencil, Send, UserPlus,
+  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Mic, Bell, Check, Clock, Maximize2, Pencil, Send, UserPlus,
   Plane, Plus, Presentation, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
 import { projectSteps } from '../core/line'
-import { involves, shortTitle, withName, type StoryFilter } from '../core/stories'
+import { involves, withName, type StoryFilter } from '../core/stories'
+import { ringLabel, topicOf } from '../core/meaning'
 import { quickAct, QUICK_LABEL } from '../core/zones'
 import { firstName, fmtDue, fmtShort, initials, plural } from '../lib/format'
 import { useStore } from '../store'
@@ -19,15 +20,18 @@ import { Picker } from './Assign'
 
 export const STORY_ICONS: Record<string, LucideIcon> = {
   work: Briefcase, home: HomeIcon, doc: FileText, cart: ShoppingCart, book: BookOpen, car: Car,
+  money: Wallet, phone: Phone, food: UtensilsCrossed, task: ListTodo,
   health: HeartPulse, trip: Plane, gift: Gift, slides: Presentation, store: StoreIcon, flag: Flag, people: Users, date: CalendarClock,
 }
 /** Яркие заливки внутри кольца: у каждой картинки свой градиент. */
 const ICON_BG: Record<string, string> = {
   work: 'linear-gradient(135deg,#3D5AFE,#00B8FF)', home: 'linear-gradient(135deg,#FF8A00,#FF3D71)', doc: 'linear-gradient(135deg,#00C6FF,#0072FF)',
-  cart: 'linear-gradient(135deg,#FF3CAC,#784BA0)', book: 'linear-gradient(135deg,#2B86C5,#784BA0)', car: 'linear-gradient(135deg,#5A5F73,#16161D)',
+  cart: 'linear-gradient(135deg,#FF3CAC,#784BA0)', book: 'linear-gradient(135deg,#2B86C5,#784BA0)', car: 'linear-gradient(135deg,#36D1DC,#5B86E5)',
   health: 'linear-gradient(135deg,#FF5F6D,#FFB347)', trip: 'linear-gradient(135deg,#00C9A7,#0081CF)', gift: 'linear-gradient(135deg,#F857A6,#FF5858)',
   slides: 'linear-gradient(135deg,#8E2DE2,#4A00E0)', store: 'linear-gradient(135deg,#11998E,#38D97D)', flag: 'linear-gradient(135deg,#4B3FF0,#B23CFF)',
   people: 'linear-gradient(135deg,#4B3FF0,#FF3CAC)', date: 'linear-gradient(135deg,#FF9A44,#FC6076)',
+  money: 'linear-gradient(135deg,#00B09B,#96C93D)', phone: 'linear-gradient(135deg,#43E97B,#38B2F9)', food: 'linear-gradient(135deg,#F7971E,#FF4E50)',
+  task: 'linear-gradient(135deg,#5B6CFF,#8E7CFF)',
 }
 export const faceBg = (color: string) => `linear-gradient(135deg, color-mix(in oklab, ${color} 70%, #FFF), ${color} 70%)`
 
@@ -42,12 +46,15 @@ function face(it: LineItem, s: S): { icon?: string; person?: Person } {
   const g = r.kind === 'goal' ? s.goals.find((x) => x.id === r.goalId) : undefined
   const own = r.kind === 'goal' ? g?.icon : t?.icon
   if (own && STORY_ICONS[own]) return { icon: own }
-  if (r.kind === 'memo') return { icon: 'date' }
-  if (r.kind === 'goal') return { icon: 'flag' }
+  if (r.kind === 'memo') return { icon: topicOf(r.title) ?? 'date' }
+  if (r.kind === 'goal') return { icon: topicOf(g?.title ?? r.title) ?? 'flag' }
   const p = t?.assigneeId ? s.people.find((x) => x.id === t.assigneeId) : undefined
   if (p) return { person: p }
+  // Своё дело: значок по смыслу («резина» → машина), иначе нейтральный значок дела, а не портфель сферы
+  const topic = topicOf(`${r.title} ${t?.notes ?? ''}`)
+  if (topic) return { icon: topic }
   const sp = s.spaces.find((x) => x.id === t?.spaceId)
-  return { icon: sp?.type === 'family' || /дом|семь/i.test(sp?.name ?? '') ? 'home' : 'work' }
+  return { icon: sp?.type === 'family' || /дом|семь/i.test(sp?.name ?? '') ? 'home' : 'task' }
 }
 
 /**
@@ -102,7 +109,7 @@ export function StoryStrip({ rings, more, s, onOpen, onAll, onAdd }: {
         return (
           <button key={r.id} role="listitem" className={`scell ${r.flag !== 'none' ? 'hot' : ''}`} onClick={() => onOpen(i)} aria-label={`${r.title}: ${state}, ${r.pct}%`}>
             <StoryRing it={it} s={s} />
-            <span className="slab">{shortTitle(r.title)}</span>
+            <span className="slab">{ringLabel(r.title)}</span>
           </button>
         )
       })}
