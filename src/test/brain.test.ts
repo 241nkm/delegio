@@ -128,3 +128,36 @@ describe('ассистент в интернете', () => {
     expect(sourcesBlock(src)).toContain('[2] Атомные привычки')
   })
 })
+
+import { readPlan, answersText } from '../ai/brain/goal'
+import { detectPlan } from '../ai/plans'
+
+describe('большая цель через ИИ', () => {
+  it('«разработать своё приложение» — это цель, а не дело', () => {
+    expect(detectPlan('Разработать своё приложение')?.archetype).toBe('product')
+    expect(detectPlan('Наладить работу отдела продаж')?.fit).toBe('generic')
+    expect(detectPlan('Собрать сына в школу')).toBeNull()
+  })
+  it('план модели становится каркасом с этапами и исполнителями', () => {
+    const bp = readPlan({
+      phases: ['Идея', 'Разработка', 'Запуск'],
+      steps: [
+        { title: 'Описать, для кого приложение и какую боль решает', phase: 0, days: 2, who: 'me' },
+        { title: 'Сделать анализ рынка и конкурентов', phase: 0, days: 3, who: 'ai' },
+        { title: 'Нарисовать макет экранов', phase: 1, days: 7, who: 'team' },
+        { title: 'Написать код первой версии', phase: 1, days: 30, who: 'team' },
+        { title: 'Позвонить юристу', phase: 2, days: 1, who: 'ai' },
+        { title: 'Опубликовать в App Store', phase: 2, days: 5, who: 'me' },
+      ],
+    })!
+    expect(bp.phases).toHaveLength(3)
+    expect(bp.steps.map((s) => s.who)).toEqual(['me', 'assistant', 'delegate', 'delegate', 'me', 'me'])
+    expect(bp.steps[2].role).toBe('designer')
+    expect(bp.steps[2].after).toEqual(['s0', 's1'])
+    expect(readPlan({ phases: ['x'], steps: [] })).toBeNull()
+  })
+  it('ответы уходят модели словами', () => {
+    const qs = [{ id: 'ai0', text: 'Для кого?', options: [{ id: 'o0', label: 'Для руководителей' }] }]
+    expect(answersText(qs, { ai0: ['o0', 'и для семей'] })).toBe('Для кого? Для руководителей, и для семей')
+  })
+})

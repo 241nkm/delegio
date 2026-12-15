@@ -2,9 +2,11 @@
 // Ассистент задаёт вопросы по одному, с готовыми вариантами; карта растёт под вопросами.
 // На карте у каждого шага есть исполнитель: «Сделаю я» (ассистент), «Вы» или человек из «Людей».
 
-import { useEffect, useMemo, useState } from 'react'
-import { archetypeById, buildPlan, questionsFor } from '../ai/plans'
-import { one, planStats, type Answers, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
+import { one, planStats, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
+import { brainReady } from '../ai/brain/engine'
+import { aiArchetype, aiPlan, aiQuestions } from '../ai/brain/goal'
 import { roleLabel } from '../ai/roles'
 import { firstName, fmtDate, fmtDue, fmtRange, plural } from '../lib/format'
 import { useStore, type FlowSeed } from '../store'
@@ -23,8 +25,12 @@ const INTRO: Record<string, string> = {
   manufacturing: 'Это большой проект. Соберу дорожную карту: этапы, сроки и кто что делает. Часть шагов возьму на себя сразу.',
   trip: 'Соберу поездку: подготовлю поиск билетов и дела до выезда.',
   cooking: 'Помогу приготовить: дам список продуктов и разложу всё по времени.',
-  generic: 'Готового плана для такой цели в моей базе пока нет. Соберу общий каркас по вашим ответам, а когда подключим ИИ, разложу её по существу.',
+  generic: 'Готового плана для такой цели в моей базе пока нет. Соберу общий каркас по вашим ответам. Чтобы я разложил её по существу, включите умного помощника в Настройках.',
+  ai: 'Сначала расспрошу о цели, потом разложу её на этапы и шаги. Думаю прямо на вашем устройстве.',
 }
+/** Цели, которые с умным помощником раскладывает модель: свои вопросы под цель и план по ответам.
+ * Для остальных видов (производство, поездка, готовка…) встроенные планы подробнее, их оставляем. */
+const AI_FIRST = new Set(['generic', 'product'])
 const BUILD = ['Раскладываю цель на этапы…', 'Ищу, что могу сделать сам…', 'Подбираю, кому поручить…', 'Ставлю сроки по календарю…']
 
 function applyOver(plan: Plan, over: Record<string, Over>): Plan {
@@ -53,7 +59,13 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [now] = useState(() => new Date())
   const [answers, setAnswers] = useState<Answers>({})
   const [idx, setIdx] = useState(0)
-  const [stage, setStage] = useState<'ask' | 'build' | 'map'>('ask')
+  // Цель без готового плана, а умный помощник включён: вопросы и план придумывает модель на устройстве
+  const [aiMode] = useState(() => AI_FIRST.has(seed.fit === 'generic' ? 'generic' : seed.archetype) && brainReady())
+  const [aiQs, setAiQs] = useState<PlanQuestion[] | null>(null)
+  const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
+  const bpRef = useRef<Blueprint | null>(null)
+  const skipped = useRef(false)
+  const [stage, setStage] = useState<'think' | 'ask' | 'build' | 'map'>(() => (aiMode ? 'think' : 'ask'))
   const [over, setOver] = useState<Record<string, Over>>({})
   const [shown, setShown] = useState(0)
   const [buildStep, setBuildStep] = useState(0)
@@ -66,15 +78,41 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [extra, setExtra] = useState<PlanStep[]>([])
 
   const ctx = useMemo<PlanContext>(() => ({ people, tasks, spaces, spaceId: seed.spaceId, settings, now }), [people, tasks, spaces, seed.spaceId, settings, now])
-  const arch = archetypeById(seed.archetype)
-  const questions = useMemo(() => questionsFor(seed.archetype, seed.title, answers, ctx), [seed, answers, ctx])
-  const base = useMemo(() => buildPlan(seed.archetype, seed.title, answers, ctx), [seed, answers, ctx])
+  const archId = aiQs ? 'ai' : seed.archetype
+  const arch = archetypeById(archId)
+  const questions = useMemo(() => questionsFor(archId, seed.title, answers, ctx), [archId, seed, answers, ctx])
+  // aiState в зависимостях: когда модель прислала план, карта пересобирается
+  const base = useMemo(() => buildPlan(archId, seed.title, answers, ctx), [archId, seed, answers, ctx, aiState]) // eslint-disable-line react-hooks/exhaustive-deps
   const plan = useMemo(() => {
     const p = applyOver({ ...base, steps: [...base.steps, ...extra] }, over)
     return { ...p, phases: p.phases.map((n, i) => names[i]?.trim() || n) }
   }, [base, over, extra, names])
   const stats = planStats(plan)
   const q = questions[idx]
+
+  // Модель придумывает вопросы под эту цель. Не вышло — обычные вопросы общего каркаса.
+  useEffect(() => {
+    if (!aiMode) return
+    let live = true
+    void aiQuestions(seed.title).then((qs) => {
+      if (!live || skipped.current) return
+      if (qs) {
+        DYNAMIC.set('ai', aiArchetype(qs, () => bpRef.current, archetypeById(seed.archetype)))
+        setAiQs(qs)
+      }
+      setStage('ask')
+    })
+    return () => { live = false }
+  }, [aiMode, seed.title, seed.archetype])
+  // После ответов модель раскладывает цель. Пока думает, карта не показывается.
+  useEffect(() => {
+    if (stage !== 'build' || !aiQs || aiState !== 'idle') return
+    setAiState('busy')
+    void aiPlan(seed.title, aiQs, answers).then((bp) => {
+      bpRef.current = bp
+      setAiState('done')
+    })
+  }, [stage, aiQs, aiState, seed.title, answers])
 
   // Вопросов нет — сразу собираем карту
   useEffect(() => { if (stage === 'ask' && !questions.length) setStage('build') }, [stage, questions.length])
@@ -86,8 +124,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     return () => clearInterval(id)
   }, [stage])
   useEffect(() => {
-    if (stage === 'build' && buildStep >= BUILD.length) { setShown(0); setStage('map') }
-  }, [stage, buildStep])
+    if (stage === 'build' && buildStep >= BUILD.length && (!aiQs || aiState === 'done')) { setShown(0); setStage('map') }
+  }, [stage, buildStep, aiQs, aiState])
   useEffect(() => {
     if (stage !== 'map' || shown >= plan.phases.length) return
     const id = setTimeout(() => setShown((n) => n + 1), shown === 0 ? 150 : 420)
@@ -100,7 +138,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     setAnswers(next)
     setFree('')
     setMulti([])
-    if (idx + 1 >= questionsFor(seed.archetype, seed.title, next, ctx).length) setStage('build')
+    if (idx + 1 >= questionsFor(archId, seed.title, next, ctx).length) setStage('build')
     else setIdx(idx + 1)
   }
   const backTo = (i: number) => {
@@ -197,7 +235,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                     const p = people.find((x) => x.id === st.assigneeId)
                     const kind = st.who === 'assistant' ? 'ai' : st.who === 'me' ? 'me' : p ? 'them' : 'gap'
                     const text = kind === 'ai' ? 'Сделаю я' : kind === 'me' ? 'Вы' : p ? `→ ${firstName(p.name)}` : 'Кому?'
-                    const sub = kind === 'ai' ? `Подготовлю сразу: ${st.prepared?.title ?? 'материал'}`
+                    const sub = kind === 'ai' ? (st.prepared ? `Подготовлю сразу: ${st.prepared.title}` : 'Сделаю основу на устройстве, когда нажмёте «Сделай основу» в шаге')
                       : kind === 'them' ? st.why ?? p?.role ?? ''
                       : kind === 'gap' ? (st.role ? `В «Людях» нет человека с навыком «${roleLabel(st.role)}». Пока дело на вас.` : 'Выберите человека из списка.')
                       : st.crit ? `Готово, когда: ${st.crit}` : st.sub?.length ? `${st.sub.length} ${plural(st.sub.length, ['шаг', 'шага', 'шагов'])} внутри` : st.note ?? ''
@@ -210,7 +248,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                           <div className={`ttl ${st.on ? '' : 'strike'}`}>{st.title}</div>
                           {sub && <div className="sub">{sub}</div>}
                         </button>
-                        <span className="due">{st.who === 'assistant' ? 'сразу' : fmtDue(st.dueAt, st.hasTime, now)}</span>
+                        <span className="due">{st.who === 'assistant' && st.prepared ? 'сразу' : fmtDue(st.dueAt, st.hasTime, now)}</span>
                         {open && (
                           <div className="more in">
                             <input className="inp" value={st.title} onChange={(e) => patch(st.key, { title: e.target.value })} aria-label="Название шага" autoFocus={st.key.startsWith('own-')} />
@@ -266,8 +304,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
       <button className="back" onClick={exit}>← Назад</button>
       <div className="bubble">{seed.raw}</div>
       <div className="said">
-        {INTRO[seed.fit === 'generic' ? 'generic' : seed.archetype] ?? 'Разложу на этапы и шаги со сроками. Часть возьму на себя, остальное предложу поручить.'}
-        {stage === 'ask' && questions.length > 0 && idx === 0 && ` Сначала ${questions.length} ${plural(questions.length, ['вопрос', 'вопроса', 'вопросов'])}: отвечайте нажатием.`}
+        {INTRO[aiMode ? 'ai' : seed.fit === 'generic' ? 'generic' : seed.archetype] ?? 'Разложу на этапы и шаги со сроками. Часть возьму на себя, остальное предложу поручить.'}
+        {stage === 'ask' && questions.length > 0 && idx === 0 && ` Сначала ${questions.length} ${plural(questions.length, ['вопрос', 'вопроса', 'вопросов'])}: отвечайте нажатием${q?.free === 'text' ? ' или своими словами' : ''}.`}
       </div>
       {asked.length > 0 && (
         <div className="qa" aria-label="Ваши ответы">
@@ -305,8 +343,14 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           </div>
         </div>
       )}
-      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{BUILD[Math.min(buildStep, BUILD.length - 1)]}</div>}
-      {stage === 'ask' && q && (
+      {stage === 'think' && (
+        <div className="in stack" style={{ gap: 10 }}>
+          <div className="blink" style={{ fontSize: 18, color: 'var(--text2)' }}>Думаю, что важно спросить именно об этой цели…</div>
+          <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => { skipped.current = true; setStage('ask') }}>Не ждать, задать общие вопросы</button>
+        </div>
+      )}
+      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{aiQs && buildStep >= BUILD.length ? 'Раскладываю цель на этапы и шаги на устройстве. На телефоне это до двух минут…' : BUILD[Math.min(buildStep, BUILD.length - 1)]}</div>}
+      {stage === 'ask' && q && !aiQs && (
         <div className="card draft" aria-label="Черновик карты">
           <div className="tiny muted" style={{ fontWeight: 600 }}>Черновик карты · {arch.label.toLowerCase()} · уточняется с каждым ответом</div>
           {base.phases.map((name, pi) => {

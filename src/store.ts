@@ -585,7 +585,7 @@ export const useStore = create<State>((set, get) => {
       const deadline = plan.deadline && plan.finish <= plan.deadline ? plan.deadline : plan.finish
       const goal: Goal = {
         id: goalId, spaceId: plan.spaceId, title: plan.title, deadline, phases: plan.phases,
-        archetype: plan.archetype, assumptions: [...plan.warnings, ...plan.assumptions], createdAt: iso(), madeBy: 'local',
+        archetype: plan.archetype, assumptions: [...plan.warnings, ...plan.assumptions], createdAt: iso(), madeBy: plan.archetype === 'ai' ? 'ai' : 'local',
         why: opts.raw && opts.raw !== plan.title ? `Вы сказали: «${opts.raw}»` : undefined,
       }
       const tasks: Task[] = on.map((x) => {

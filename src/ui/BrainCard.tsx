@@ -2,7 +2,7 @@
 // Показывает, потянет ли устройство, сколько скачивать, ход загрузки и как выключить.
 
 import { useEffect } from 'react'
-import { checkDevice, disable, enable, setWeb, useBrain, type Backend } from '../ai/brain/engine'
+import { checkDevice, disable, enable, removeModel, setWeb, useBrain, type Backend } from '../ai/brain/engine'
 import { fmtGb, MODELS, modelByKey, type ModelKey } from '../ai/brain/models'
 
 export function BrainCard() {
@@ -38,7 +38,7 @@ export function BrainCard() {
               )}
               {d.webgpu && MODELS.map((x) => (
                 <button key={x.key} className={b.prefs.backend === 'webllm' && b.prefs.model === x.key ? 'on' : ''} onClick={() => choose(x.key)}>
-                  {x.label}{d.recommend === x.key ? ' ★' : ''}
+                  {x.label} · {fmtGb(x.sizeGb)}{d.recommend === x.key ? ' ★' : ''}
                 </button>
               ))}
             </div>
@@ -68,6 +68,19 @@ export function BrainCard() {
       {b.status === 'ready' && on && (
         <>
           <div className="note ai">Работает{b.prefs.backend === 'webllm' ? `: Qwen 3.5, ${m.label.toLowerCase()}` : ': встроенный ИИ браузера'}. Новые дела я дополняю сам. Анализ, план, текст или конспект могу сделать сам: в карточке дела «Сделай основу».</div>
+          {b.prefs.backend === 'webllm' && d?.webgpu && (
+            <div className="field">
+              <span className="label">Сменить модель</span>
+              <div className="seg" role="group" aria-label="Сменить модель">
+                {MODELS.map((x) => (
+                  <button key={x.key} className={b.prefs.model === x.key ? 'on' : ''} onClick={() => { const old = b.prefs.model; if (x.key !== old) void enable({ model: x.key }).then((ok) => { if (ok) void removeModel(old) }) }}>
+                    {x.label} · {fmtGb(x.sizeGb)}
+                  </button>
+                ))}
+              </div>
+              <span className="small muted">Чем больше модель, тем умнее и тем дольше думает.{d.mobile ? ' На телефоне «Максимум» и «Профи» могут не поместиться в память: если страница перезагрузится, вернитесь к лёгкой или умной.' : ''}</span>
+            </div>
+          )}
           <label className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10 }}>
             <input type="checkbox" checked={b.prefs.web} onChange={(e) => setWeb(e.target.checked)} style={{ marginTop: 3 }} />
             <span className="small">Искать в интернете, когда делаю работу сам: Википедия и открытая библиотека книг. Уходит только поисковый запрос, например «рынок кофеен», а не ваши дела.</span>
