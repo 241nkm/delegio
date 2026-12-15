@@ -20,9 +20,16 @@ export interface CloudPrefs {
 }
 
 export interface CloudState {
+  /** Главный ключ (первый подключённый). */
   prefs: CloudPrefs | null
+  /** Ещё ключи других сервисов: работают вместе с главным и подменяют его, если он упёрся в лимит. */
+  team: CloudPrefs[]
+  /** Сервис упёрся в лимит: до этого времени его не спрашиваем. */
+  paused: Partial<Record<Provider, number>>
   /** Проверка ключа идёт. */
   checking: boolean
+  /** Что сейчас делает проверка: показываем живьём. */
+  step?: string
   error?: string
   /** Ответ сервиса как есть, для понимания причины. */
   detail?: string
@@ -105,12 +112,40 @@ function load(): CloudPrefs | null {
   }
 }
 
-export const useCloud = create<CloudState>(() => ({ prefs: load(), checking: false, pauseUntil: 0 }))
+const TEAM = 'delegio:cloud:team'
 
-export const cloudReady = () => {
-  const s = useCloud.getState()
-  return !!s.prefs?.key && !!(s.prefs.model || s.prefs.provider !== 'custom') && Date.now() >= s.pauseUntil
+function loadTeam(): CloudPrefs[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(TEAM) : null
+    const xs = raw ? (JSON.parse(raw) as CloudPrefs[]) : []
+    return Array.isArray(xs) ? xs.filter((p) => p?.key).map((p) => ({ ...{ heavyOnly: false, base: '', model: '' }, ...p })) : []
+  } catch {
+    return []
+  }
 }
+
+export const useCloud = create<CloudState>(() => ({ prefs: load(), team: loadTeam(), paused: {}, checking: false, pauseUntil: 0 }))
+
+/** Все подключённые ключи: главный первым. */
+export const allKeys = (s: CloudState = useCloud.getState()): CloudPrefs[] => [...(s.prefs ? [s.prefs] : []), ...s.team.filter((t) => t.provider !== s.prefs?.provider)]
+
+const usable = (p: CloudPrefs) => !!p.key && !!(p.model || p.provider !== 'custom') && Date.now() >= (useCloud.getState().paused[p.provider] ?? 0)
+
+export const cloudReady = () => allKeys().some(usable)
+
+/** Кто за что отвечает в связке. Быстрый Groq понимает дело на лету, Gemini и OpenRouter строят планы,
+ * второй по силе проверяет план за первым. */
+const FAST: Provider[] = ['groq', 'gemini', 'mistral', 'openrouter', 'deepseek', 'custom']
+const STRONG: Provider[] = ['gemini', 'openrouter', 'deepseek', 'mistral', 'groq', 'custom']
+
+export function routeOf(kind: 'fast' | 'heavy' | 'review'): CloudPrefs[] {
+  const order = kind === 'fast' ? FAST : STRONG
+  const xs = allKeys().filter(usable).sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider))
+  // Проверяющий — не тот, кто строил: второй в очереди
+  return kind === 'review' ? (xs.length > 1 ? [...xs.slice(1), xs[0]] : []) : xs
+}
+
+export const teamSize = () => allKeys().filter(usable).length
 
 export type CloudKind = 'auth' | 'disabled' | 'region' | 'nofree' | 'limit' | 'model' | 'cors' | 'net' | 'bad'
 
@@ -174,17 +209,32 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
+/** Модели, которые не приняли настройку «думать меньше»: больше её не шлём. */
+const noThinkCfg = new Set<string>()
+
 async function gemini(p: CloudPrefs, c: Call): Promise<string> {
-  const data = (await post(`${GEMINI}/models/${encodeURIComponent(p.model)}:generateContent`, { 'x-goog-api-key': p.key }, {
+  // Быстрые ответы (понять дело, подобрать фильмы) — с коротким размышлением, иначе ждать 20+ секунд
+  const think = c.fast && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}
+  const body = (cfg: object) => ({
     systemInstruction: { parts: [{ text: c.system }] },
     contents: [{ role: 'user', parts: [{ text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
-    generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}) },
-  }, c.timeoutMs)) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }
+    generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
+  })
+  const url = `${GEMINI}/models/${encodeURIComponent(p.model)}:generateContent`
+  let raw: unknown
+  try {
+    raw = await post(url, { 'x-goog-api-key': p.key }, body(think), c.timeoutMs)
+  } catch (e) {
+    if (!('thinkingConfig' in think) || !(e instanceof CloudError) || e.kind !== 'bad') throw e
+    noThinkCfg.add(p.model)
+    raw = await post(url, { 'x-goog-api-key': p.key }, body({}), c.timeoutMs)
+  }
+  const data = raw as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] }
   const text = (data.candidates?.[0]?.content?.parts ?? []).filter((x) => !x.thought).map((x) => x.text ?? '').join('')
   if (!text.trim() && !c.ping) throw new CloudError('empty', 'bad', 'Пустой ответ модели')
   return text
@@ -219,16 +269,21 @@ async function once(p: CloudPrefs, c: Call): Promise<string> {
   return p.provider === 'gemini' ? gemini(p, c) : openai(baseOf(p), p, c)
 }
 
-/** Спросить облако. Бросает CloudError; лимит ставит облако на паузу на минуту. */
-export async function cloudAsk(c: Call): Promise<string> {
-  const p = useCloud.getState().prefs
-  if (!p) throw new CloudError('off', 'auth')
-  try {
-    return await once(p, c)
-  } catch (e) {
-    if (e instanceof CloudError && e.kind === 'limit') useCloud.setState({ pauseUntil: Date.now() + 60_000 })
-    throw e
+/** Спросить облако. Идём по связке ключей: не ответил один (лимит, сбой, нет модели) — спрашиваем следующего.
+ * Бросает CloudError, если не ответил никто; лимит ставит этот сервис на паузу на минуту. */
+export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review' }): Promise<string> {
+  const route = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
+  if (!route.length) throw new CloudError('off', 'auth')
+  let last: unknown
+  for (const p of route) {
+    try {
+      return await once(p, c)
+    } catch (e) {
+      last = e
+      if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
+    }
   }
+  throw last
 }
 
 /** Модели Gemini, которые умеют отвечать текстом: сначала новые «flash», потом «lite», потом Gemma. */
@@ -271,7 +326,7 @@ const RANK: CloudKind[] = ['auth', 'disabled', 'region', 'cors', 'nofree', 'limi
 export async function connectCloud(input: { provider: Provider; key: string; model?: string; base?: string }): Promise<boolean> {
   const key = input.key.trim()
   if (!key) return false
-  useCloud.setState({ checking: true, error: undefined, detail: undefined })
+  useCloud.setState({ checking: true, error: undefined, detail: undefined, step: 'Проверяю ключ…' })
   const info = PROVIDERS.find((x) => x.id === input.provider)!
   const draft: CloudPrefs = { provider: input.provider, key, model: input.model?.trim() || info.model, base: input.base?.trim() ?? '', heavyOnly: useCloud.getState().prefs?.heavyOnly ?? false }
   try {
@@ -279,15 +334,17 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     // и почти всегда есть в бесплатном тарифе; потом в фоне пробуем модель посильнее.
     const listed = draft.provider === 'gemini' && !draft.model ? await geminiModels(key) : null
     const keyOk = !!listed
+    if (keyOk) useCloud.setState({ step: 'Ключ рабочий. Подбираю бесплатную модель…' })
     const tries = listed ? liteFirst(listed).slice(0, 6) : [draft.model]
     let last: CloudError | null = null
     const seen: CloudError[] = []
     for (const model of tries) {
       try {
+        if (keyOk) useCloud.setState({ step: `Пробую ${model}…` })
         await once({ ...draft, model }, { system: 'Ты проверка связи.', ...PING })
         const prefs = { ...draft, model }
-        localStorage.setItem(KEY, JSON.stringify(prefs))
-        useCloud.setState({ prefs, checking: false, error: undefined, detail: undefined, pauseUntil: 0 })
+        saveKey(prefs)
+        useCloud.setState({ checking: false, error: undefined, detail: undefined, pauseUntil: 0, step: undefined })
         if (listed) void upgradeGemini(prefs, listed)
         return true
       } catch (e) {
@@ -302,7 +359,7 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     throw seen.sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind))[0] ?? last ?? new CloudError('no model', 'model')
   } catch (e) {
     const err = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
-    useCloud.setState({ checking: false, error: human[err.kind], detail: err.detail || err.message })
+    useCloud.setState({ checking: false, error: human[err.kind], detail: err.detail || err.message, step: undefined })
     return false
   }
 }
@@ -319,19 +376,37 @@ async function upgradeGemini(p: CloudPrefs, listed: string[]) {
   for (const model of listed.filter((m) => /flash/.test(m) && !/lite/.test(m)).slice(0, 3)) {
     try {
       await once({ ...p, model }, { system: 'Ты проверка связи.', ...PING })
-      const cur = useCloud.getState().prefs
-      if (!cur || cur.key !== p.key) return
-      const prefs = { ...cur, model }
-      localStorage.setItem(KEY, JSON.stringify(prefs))
-      useCloud.setState({ prefs })
+      const cur = allKeys().find((x) => x.key === p.key)
+      if (!cur) return
+      saveKey({ ...cur, model })
       return
     } catch { /* остаёмся на lite */ }
   }
 }
 
-export function disconnectCloud() {
-  try { localStorage.removeItem(KEY) } catch { /* ничего */ }
-  useCloud.setState({ prefs: null, error: undefined, pauseUntil: 0 })
+/** Сохранить ключ: тот же сервис — заменяем, новый сервис — добавляем в связку. */
+function saveKey(p: CloudPrefs) {
+  const s = useCloud.getState()
+  if (!s.prefs || s.prefs.provider === p.provider) {
+    try { localStorage.setItem(KEY, JSON.stringify(p)) } catch { /* ничего */ }
+    useCloud.setState({ prefs: p })
+  } else {
+    const team = [...s.team.filter((t) => t.provider !== p.provider), p]
+    try { localStorage.setItem(TEAM, JSON.stringify(team)) } catch { /* ничего */ }
+    useCloud.setState({ team })
+  }
+}
+
+/** Отключить один сервис (или все, если не сказано какой). Главным становится следующий. */
+export function disconnectCloud(provider?: Provider) {
+  const s = useCloud.getState()
+  const rest = provider ? allKeys(s).filter((p) => p.provider !== provider) : []
+  const [prefs, ...team] = rest
+  try {
+    if (prefs) localStorage.setItem(KEY, JSON.stringify(prefs)); else localStorage.removeItem(KEY)
+    if (team.length) localStorage.setItem(TEAM, JSON.stringify(team)); else localStorage.removeItem(TEAM)
+  } catch { /* ничего */ }
+  useCloud.setState({ prefs: prefs ?? null, team, error: undefined, pauseUntil: 0, paused: {} })
 }
 
 export function setHeavyOnly(heavyOnly: boolean) {
@@ -343,3 +418,34 @@ export function setHeavyOnly(heavyOnly: boolean) {
 }
 
 export const providerOf = (p: CloudPrefs | null) => PROVIDERS.find((x) => x.id === p?.provider)
+
+/** Какой сервис по виду ключа. Только для выбора провайдера, ключ по префиксу не отвергаем. */
+export function providerByKey(key: string): Provider {
+  const k = key.trim()
+  if (/^sk-or-/i.test(k)) return 'openrouter'
+  if (/^gsk_/i.test(k)) return 'groq'
+  return 'gemini'
+}
+
+/** Похоже на целый ключ: длинная строка без пробелов. */
+export const looksLikeKey = (key: string) => /^[A-Za-z0-9._\-]{30,}$/.test(key.trim())
+
+/** Зачем этот сервис в связке, простыми словами. */
+export const ROLE_ABOUT: Partial<Record<Provider, string>> = {
+  gemini: 'Главный мозг: понимает дела, задаёт вопросы как специалист, строит планы',
+  groq: 'Самый быстрый: понимает новое дело за секунду, пока вы смотрите на экран',
+  openrouter: 'Десятки бесплатных моделей: проверяет планы за главным и подменяет его',
+  mistral: 'Европейский: проверяет планы и подменяет других, если у них кончился лимит',
+  deepseek: 'Очень умный, но платный: сильные планы и проверка',
+}
+
+/** Чем занят каждый подключённый сервис прямо сейчас. */
+export function teamRoles(): { p: CloudPrefs; does: string }[] {
+  const fast = routeOf('fast')[0]
+  const heavy = routeOf('heavy')[0]
+  const review = routeOf('review')[0]
+  return allKeys().map((p) => {
+    const xs = [fast === p && 'разбирает новые дела', heavy === p && 'строит планы', review === p && 'проверяет планы'].filter(Boolean) as string[]
+    return { p, does: xs.length ? xs.join(', ') : 'на подмене, если у других лимит' }
+  })
+}

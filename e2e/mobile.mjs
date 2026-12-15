@@ -40,6 +40,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   p.on('pageerror', (e) => errors.push(e.message))
   await p.goto(URL)
   await p.click('text=Сначала посмотреть на примере')
+  await p.click('text=Позже: пока без ИИ')
 
   // Главный экран: кольца сверху, лента записей, в конце «Вы всё посмотрели»
   const vh0 = p.viewportSize().height
@@ -222,6 +223,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   p.on('pageerror', (e) => errors.push(e.message))
   await p.goto(URL)
   await p.click('text=Сначала посмотреть на примере')
+  await p.click('text=Позже: пока без ИИ')
   const field = async () => (await p.locator('.compose .listening, #cmd').first().evaluate((el) => el.value ?? el.textContent)).replace('Слушаю…', '').trim()
   const live = () => p.evaluate(() => window.__mic.live)
 
@@ -241,7 +243,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   await p.click('.compose .rec-done')
   check(!(await p.locator('.listening').count()) && await live() === 0, '«Готово» заканчивает запись и выключает микрофон')
   // Дописать голосом
-  await p.click('.compose .pill:has-text("Дописать голосом")')
+  await p.click('.compose .pill:has-text("Уточнить голосом")')
   await p.evaluate(() => window.__say('и взять паспорт'))
   await p.click('.compose .rec-done')
   check(/15:00 и взять паспорт/i.test(await p.inputValue('#cmd')), `«Дописать голосом» добавляет к сказанному: «${await p.inputValue('#cmd')}»`)

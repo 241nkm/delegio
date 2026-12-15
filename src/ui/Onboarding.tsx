@@ -24,7 +24,7 @@ export function Onboarding() {
         <button className="btn dark big" type="submit" style={{ height: 54, fontSize: 17 }}>Создать профиль</button>
         <button className="btn line big" type="button" style={{ height: 54, fontSize: 16 }} onClick={() => start(true)}>Сначала посмотреть на примере</button>
       </form>
-      <p className="small muted">Профиль и дела хранятся на этом телефоне, внешний ИИ не используется. Вход с паролем, общие дела с командой и семьёй на разных телефонах появятся со следующим шагом, когда подключим сервер.</p>
+      <p className="small muted">Профиль и дела хранятся на этом телефоне. Дальше подключим бесплатный ИИ на вашем личном ключе. Вход с паролем, общие дела с командой и семьёй на разных телефонах появятся со следующим шагом, когда подключим сервер.</p>
     </main>
   )
 }

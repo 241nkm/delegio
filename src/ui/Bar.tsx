@@ -13,6 +13,7 @@ import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
 import { askJson, useSmart } from '../ai/brain/engine'
+import { doBase } from '../ai/brain/enhance'
 
 export interface Recognition {
   lang: string
@@ -85,6 +86,9 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const brainOn = useSmart()
   // Срок своей датой (ползунок) и полный список людей открываются по кнопке, а не облаком сразу
   const [picking, setPicking] = useState<'date' | 'who' | null>(null)
+  // Ответ на уточнение под дело («Электронная») и «сделай сразу» («Подобрать 5 книг»)
+  const [answer, setAnswer] = useState<string | null>(null)
+  const [assist, setAssist] = useState(true)
   const [think, setThink] = useState<{ title: string; b: BrainSense | null } | null>(null)
   const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -218,7 +222,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     if (!title || listening || !brainOn) return
     let live = true
     const id = window.setTimeout(() => {
-      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 160, timeoutMs: 25000 }).then((b) => { if (live) setThink({ title, b }) })
+      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 700, timeoutMs: 30000, fast: true }).then((b) => { if (live) setThink({ title, b }) })
     }, 700)
     return () => { live = false; window.clearTimeout(id) }
   }, [title, listening, brainOn])
@@ -256,8 +260,18 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     }
     // «3 раза в день»: на каждое время своё ежедневное напоминание
     const all = splitTimes(parse(raw))
+    const before = new Set(s.tasks.map((t) => t.id))
     for (const r of all) s.apply(r, raw)
     const first = all[0]
+    // Уточнение уходит в заметку дела, а то, что ассистент обещал сделать, он начинает сразу
+    if (first.kind === 'task' && (answer || sense?.help || (assist && sense?.assist && brainOn))) {
+      const made = useStore.getState().tasks.find((t) => !before.has(t.id))
+      if (made) {
+        if (answer && sense?.ask) s.updateTask(made.id, { notes: [made.notes, `${sense.ask.text.replace(/\?$/, '')}: ${answer}`].filter(Boolean).join('\n') })
+        if (sense?.help) s.updateTask(made.id, { prepared: { kind: 'list', title: sense.help.title, items: sense.help.items, note: 'Подобрал ассистент по своим знаниям. Рейтинги и наличие проверьте перед выбором.' } }, 'Ассистент подобрал варианты')
+        if (assist && sense?.assist && brainOn) void doBase(made.id)
+      }
+    }
     if (first.kind === 'task' && first.place && !useStore.getState().settings.places?.[first.place]) {
       const k = first.place
       s.say(`Записал. Чтобы напомнить ${PLACE_NEAR[k]}, отметьте, где ${k === 'home' ? 'дом' : 'работа'}: нажмите, когда будете там`, { label: k === 'home' ? 'Я сейчас дома' : 'Я на работе', run: () => { void rememberPlace(k) } })
@@ -271,6 +285,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     setWhen(null)
     setWho(null)
     setPicking(null)
+    setAnswer(null)
+    setAssist(true)
     onClose()
   }
 
@@ -358,12 +374,13 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
           ) : heard && !listening ? (
             <>
               <span className="heard">
-                <b>{project ? 'Проект' : heard.kind}</b>
-                {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text ? ` · ${heard.text}` : ''}
+                <b>{project ? 'Проект' : heard.kind === 'Дело' && sense?.delegate === false && !sense.deadline ? 'Для себя' : heard.kind}</b>
+                {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text && !(sense?.delegate === false && !sense.deadline && heard.text === 'вам · без срока') ? ` · ${heard.text}` : ''}
                 {!project && sense?.note && think?.title === title && <span className="sense-note">{sense.note}</span>}
-                {thinking && <span className="sense-think blink"> · думаю над делом…</span>}
+                {thinking && <span className="sense-think"><i className="dots" aria-hidden="true"><b /><b /><b /></i> думаю, чем помочь…</span>}
+                {!thinking && brainOn && think?.title === title && !think.b && <span className="sense-think">Помощник сейчас не ответил, записываю по правилам</span>}
               </span>
-              {recognition() && <button className="pill" onClick={() => mic({ append: true })}>+ Дописать голосом</button>}
+              {recognition() && <button className="pill" title="Добавить к записи подробности голосом" onClick={() => mic({ append: true })}>🎤 Уточнить голосом</button>}
             </>
           ) : !listening ? (
             examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
@@ -378,7 +395,28 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
       </div>
       {heard && !listening && !grp && bare?.kind === 'task' && !project && (
         <div className="sense">
-          {!bare.due && !bare.recur && !bare.place && sense && (
+          {sense?.help && (
+            <div className="shelp" aria-label={sense.help.title}>
+              <b>{sense.help.title}</b>
+              <ol>{sense.help.items.map((x) => <li key={x}>{x}</li>)}</ol>
+              <span className="tiny muted">Сохраню в деле. Рейтинги проверьте перед выбором</span>
+            </div>
+          )}
+          {sense?.ask && (
+            <div className="srow">
+              <span className="slbl ask">{sense.ask.text}</span>
+              {sense.ask.choices.map((c) => (
+                <button key={c} className={`pill ${answer === c ? 'on' : ''}`} aria-pressed={answer === c} onClick={() => setAnswer(answer === c ? null : c)}>{c}</button>
+              ))}
+            </div>
+          )}
+          {sense?.assist && brainOn && (
+            <div className="srow">
+              <button className={`pill assist ${assist ? 'on' : ''}`} aria-pressed={assist} onClick={() => setAssist((v) => !v)}>{assist ? '✓ ' : ''}{sense.assist}</button>
+              <span className="tiny muted">{assist ? 'сделаю сразу после записи' : 'нажмите, если нужно'}</span>
+            </div>
+          )}
+          {!bare.due && !bare.recur && !bare.place && sense?.deadline && (
             <div className="srow">
               <span className="slbl">Срок</span>
               {sense.when.map((w) => (
@@ -395,7 +433,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               <span className="slbl" style={{ minWidth: 92, textAlign: 'right' }}>{when === null ? 'выберите' : when === 0 ? 'сегодня' : fmtDate(addDays(new Date(), when).toISOString())}</span>
             </div>
           )}
-          {!bare.assigneeId && !bare.self && people.length > 0 && (
+          {!bare.assigneeId && !bare.self && people.length > 0 && sense?.delegate !== false && (
             <div className="srow">
               <span className="slbl">Кто</span>
               {(sense?.fit ?? []).map((c) => (
@@ -412,7 +450,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               ))}
             </div>
           )}
-          {canSplit && <button className="link split-link" onClick={split}>Разложить на шаги</button>}
+          {canSplit && !sense?.help && sense?.deadline !== false && <button className="link split-link" onClick={split}>Разложить на шаги</button>}
         </div>
       )}
       {heard && !listening && !grp && project && bare?.kind === 'task' ? (

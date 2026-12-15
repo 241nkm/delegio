@@ -15,6 +15,9 @@ import { Flow } from './ui/Flow'
 import { Memory, MemoSheet } from './ui/Memory'
 import { More, MORE } from './ui/More'
 import { Onboarding } from './ui/Onboarding'
+import { KeySetup, keySkipped, setKeySkipped } from './ui/KeySetup'
+import { prepareDue } from './ai/brain/enhance'
+import { allKeys, useCloud } from './ai/brain/cloud'
 import { People, PersonSheet } from './ui/People'
 import { Project, Projects } from './ui/Projects'
 import { TaskSheet } from './ui/TaskSheet'
@@ -73,6 +76,9 @@ export default function App() {
   const data = useStore()
   const a = useStore.getState
   const [menu, setMenu] = useState(false)
+  // Без ключа ИИ ассистент почти ничего не понимает: встречаем экраном подключения, пока человек не подключит или не отложит
+  const keys = useCloud((s) => allKeys(s).length)
+  const [setup, setSetup] = useState(() => !keys && !keySkipped())
   const [compose, setCompose] = useState<null | 'voice' | 'hold' | 'text'>(null)
   const closeCompose = useCallback(() => setCompose(null), [])
   // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним
@@ -109,7 +115,7 @@ export default function App() {
 
   // Фоновая работа ассистента: отложенные сообщения, напоминания, шаги плана, до которых дошла очередь
   useEffect(() => {
-    const beat = () => { a().tick(); void a().pollBot() }
+    const beat = () => { a().tick(); void a().pollBot(); prepareDue() }
     beat()
     const id = setInterval(beat, 5000)
     return () => clearInterval(id)
@@ -132,10 +138,16 @@ export default function App() {
       </main>
     )
   if (!onboarded) return <Onboarding />
+  if (setup) return <KeySetup onDone={() => setSetup(false)} />
 
   return (
     <div className="app">
 
+      {!keys && !ui.flow && (
+        <button className="keybar" onClick={() => { setKeySkipped(false); setSetup(true) }}>
+          <b>Ассистент работает без ИИ.</b> Подключите бесплатный ключ за минуту →
+        </button>
+      )}
       <main className={`main ${ui.flow ? 'nobar' : ''}`}>
         {ui.flow ? <Flow key={ui.flow.raw + ui.flow.archetype + (ui.flow.fromTaskId ?? '')} seed={ui.flow} />
           : ui.more && ui.more !== 'menu' ? <More view={ui.more} />

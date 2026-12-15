@@ -4,10 +4,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
-import { fmtAnswer, one, planStats, qDeadline, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
+import { fmtAnswer, one, planStats, qDeadline, qWhen, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
 import { cloudReady } from '../ai/brain/cloud'
 import { aiArchetype, aiPlan, aiQuestions } from '../ai/brain/goal'
+import { runAssistant } from '../ai/brain/enhance'
+import { offerFor } from '../ai/brain/executor'
 import { roleLabel } from '../ai/roles'
 import { parseDate, addDays } from '../ai/dates'
 import { noteRun } from '../ai/style'
@@ -80,7 +82,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [answers, setAnswers] = useState<Answers>({})
   const [idx, setIdx] = useState(0)
   // Цель без готового плана, а умный помощник включён: вопросы и план придумывает модель на устройстве
-  const [aiMode] = useState(() => AI_FIRST.has(seed.fit === 'generic' ? 'generic' : seed.archetype) && brainReady())
+  // С облачным ключом любую цель (завод, поездку, ремонт) ведёт ИИ: вопросы по сути и план под это дело, без шаблона
+  const [aiMode] = useState(() => cloudReady() || (AI_FIRST.has(seed.fit === 'generic' ? 'generic' : seed.archetype) && brainReady()))
   const [aiQs, setAiQs] = useState<PlanQuestion[] | null>(null)
   const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
   const bpRef = useRef<Blueprint | null>(null)
@@ -116,11 +119,13 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   useEffect(() => {
     if (!aiMode) return
     let live = true
-    void aiQuestions(seed.title).then((qs) => {
+    void aiQuestions(seed.title, undefined, seed.archetype !== 'generic' && seed.archetype !== 'buy' && seed.fit !== 'generic').then((qs) => {
       if (!live || skipped.current) return
       if (qs) {
         // Срок спрашиваем всегда сами (кнопки и ползунок), если его нет в словах
-        const all = parseDate(seed.title, new Date()).date ? qs : [...qs, qDeadline()]
+        const big = seed.archetype !== 'generic' && seed.archetype !== 'buy' && seed.fit !== 'generic'
+        const dl = big ? qWhen('К какому сроку хотите?', [['m6', 'За полгода'], ['y1', 'За год'], ['none', 'Скажите, как реально']]) : qDeadline()
+        const all = parseDate(seed.title, new Date()).date ? qs : [...qs, dl]
         DYNAMIC.set('ai', aiArchetype(all, () => bpRef.current, archetypeById(seed.archetype)))
         setAiQs(all)
       }
@@ -208,6 +213,11 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const optionsOf = (st: PlanStep): { list: OwnerOption[]; groups: Record<number, string> } => {
     const list: OwnerOption[] = []
     if (st.prepared) list.push({ id: 'ai', label: 'Сделаю я', hint: `Ассистент подготовит: ${st.prepared.title}`, on: st.who === 'assistant' })
+    // Умный помощник может взять любой шаг, который делается текстом: обзор, расчёт, план, письмо
+    else if (brainReady()) {
+      const o = offerFor(st.title)
+      list.push({ id: 'ai', label: 'Ассистент', hint: o ? `Сделаю ${o.what} сразу после запуска` : 'Сделаю всё, что можно за столом: обзор, расчёт, план, черновики', on: st.who === 'assistant' })
+    }
     list.push({ id: 'me', label: 'Вы', hint: 'Дело встанет в ваш план', on: st.who === 'me' })
     const groups: Record<number, string> = {}
     if (st.options.length) groups[list.length] = 'Подходят по профилю'
@@ -224,7 +234,10 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     const from = one(answers, 'from')
     if (seed.archetype === 'trip' && from && !s.settings.city) s.setSettings({ city: from })
     s.openGoal(goalId)
-    s.say(stats.ai ? `План запущен. Свои шаги я уже подготовил: ${stats.ai}` : 'План запущен')
+    // Шаги ассистента без готовой заготовки он делает сам, по одному, сразу после запуска
+    const todo = useStore.getState().tasks.filter((t) => t.goalId === goalId && t.by === 'assistant' && !t.prepared).map((t) => t.id)
+    if (todo.length && brainReady()) void runAssistant(todo)
+    s.say(todo.length && brainReady() ? `План запущен. Беру свои шаги в работу: ${todo.length}. Покажу результат в каждом` : stats.ai ? `План запущен. Свои шаги я уже подготовил: ${stats.ai}` : 'План запущен')
   }
   const exit = () => useStore.getState().closeFlow()
 
@@ -270,7 +283,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                     const p = people.find((x) => x.id === st.assigneeId)
                     const kind = st.who === 'assistant' ? 'ai' : st.who === 'me' ? 'me' : p ? 'them' : 'gap'
                     const text = kind === 'ai' ? 'Сделаю я' : kind === 'me' ? 'Вы' : p ? `→ ${firstName(p.name)}` : 'Кому?'
-                    const sub = kind === 'ai' ? (st.prepared ? `Подготовлю сразу: ${st.prepared.title}` : 'Сделаю основу, когда нажмёте «Сделай основу» в шаге')
+                    const sub = kind === 'ai' ? (st.prepared ? `Подготовлю сразу: ${st.prepared.title}` : (brainReady() ? 'Сделаю сам сразу после запуска плана' : 'Сделаю основу, когда нажмёте «Сделай основу» в шаге'))
                       : kind === 'them' ? st.why ?? p?.role ?? ''
                       : kind === 'gap' ? (st.role ? `В «Людях» нет человека с навыком «${roleLabel(st.role)}». Пока дело на вас.` : 'Выберите человека из списка.')
                       : st.crit ? `Готово, когда: ${st.crit}` : st.sub?.length ? `${st.sub.length} ${plural(st.sub.length, ['шаг', 'шага', 'шагов'])} внутри` : st.note ?? ''

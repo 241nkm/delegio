@@ -6,6 +6,7 @@
 import { deadlineOf, fmtAnswer, st, type Answers, type Archetype, type Blueprint, type PlanQuestion, type StepDef } from '../planner'
 import { roleOfText } from '../roles'
 import { askJson } from './engine'
+import { cloudReady, PROVIDERS, routeOf, teamSize } from './cloud'
 import { offerFor } from './executor'
 import { PLAN_EXAMPLES } from './persona'
 import { STYLE, styleOf, type Style } from '../style'
@@ -30,9 +31,10 @@ const Q_SCHEMA = {
   required: ['questions'],
 }
 
-function qSystem(style: Style): string {
-  const n = STYLE[style].questions
-  return `Ты — внимательный личный ассистент. Человек записал дело или цель и попросил разложить его на шаги. Прежде чем раскладывать, реши, чего тебе не хватает, чтобы шаги были точными именно для этого дела.
+function qSystem(style: Style, big = false): string {
+  const n = big ? Math.max(STYLE[style].questions, 4) : STYLE[style].questions
+  return `Ты — внимательный личный ассистент и опытный консультант именно в той области, о которой дело. Человек записал дело или цель и попросил разложить его на шаги. Прежде чем раскладывать, реши, чего тебе не хватает, чтобы шаги были точными именно для этого дела.
+Говори языком этой отрасли, как специалист, который в ней работал. Пример: «Построить завод стеклопакетов» — не «что есть по изделию», а «Какие стеклопакеты: однокамерные, двухкамерные, энергосберегающие?», «Какая мощность в месяц: до 5 000 м², 5–20 тыс. м², больше?», «Кому продавать: оконным компаниям, застройщикам, в розницу?», «Регион и есть ли участок или цех?».
 Задай от 0 до ${n} уточняющих вопросов, только тех, без ответа на которые план будет неточным. Если всё понятно, верни пустой список.
 Вопросы конкретные для этого дела, не общие. Примеры: «Купить сыну зимнюю куртку» — какой рост или размер, на маркетплейсе или в магазине, бюджет. «Поменять резину» — своя резина или покупать новую, в каком сервисе, нужна ли запись. «Разработать приложение» — для кого, что главное умеет, какие платформы.
 Не спрашивай про срок, его я спрошу сам. Не спрашивай «что неясно», «хватает ли денег, людей, времени».
@@ -42,8 +44,8 @@ ${STYLE[style].say}
 }
 
 /** Вопросы модели под это дело. [] — уточнять нечего; null — модель не ответила. */
-export async function aiQuestions(title: string, style: Style = styleOf()): Promise<PlanQuestion[] | null> {
-  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000, heavy: true })
+export async function aiQuestions(title: string, style: Style = styleOf(), big = false): Promise<PlanQuestion[] | null> {
+  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style, big), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000, heavy: true })
   if (!raw) return null
   const qs = (raw.questions ?? [])
     .map((q, i): PlanQuestion | null => {
@@ -54,7 +56,7 @@ export async function aiQuestions(title: string, style: Style = styleOf()): Prom
       return { id: `ai${i}`, text: text.endsWith('?') ? text : text + '?', options: opts.map((label, j) => ({ id: `o${j}`, label })), multi: !!q.multi, free: 'text', freeLabel: q.free ? 'Запишите или надиктуйте' : 'Или своими словами' }
     })
     .filter((q): q is PlanQuestion => !!q)
-    .slice(0, STYLE[style].questions)
+    .slice(0, big ? Math.max(STYLE[style].questions, 4) : STYLE[style].questions)
   return qs
 }
 
@@ -88,6 +90,7 @@ const P_SCHEMA = {
       },
     },
     assumptions: { type: 'array', items: { type: 'string' } },
+    realistic: { type: 'string' },
   },
   required: ['phases', 'steps'],
 }
@@ -97,17 +100,27 @@ function pSystem(style: Style): string {
 - Размер плана по делу: небольшое дело (покупка, ремонт машины, звонок, поездка в сервис) — 1–2 этапа и 3–6 шагов; большая цель (бизнес, приложение, переезд) — 3–5 этапов и 8–14 шагов.
 - phases: этапы по порядку, короткие названия.
 - steps: title — действие с глаголом, понятное без пояснений («Выбрать 2–3 куртки на маркетплейсе по росту 128»). Используй данные из ответов. phase — номер этапа с 0. days — сколько дней займёт шаг.
-- who: "ai" — шаг за столом текстом (анализ, сравнение, список требований, тексты): сделает ассистент; "team" — нужен специалист (мастер, разработчик, юрист, бухгалтер); "me" — решение или действие самого человека.
+- who: "ai" — шаг за компьютером текстом (обзор рынка, сравнение поставщиков и оборудования, расчёт затрат, бизнес-план, список требований, ТЗ, письма, тексты): ассистент сделает его сам сразу после запуска, отдавай ему всё такое; "team" — нужен специалист (мастер, разработчик, юрист, бухгалтер); "me" — решение или действие самого человека.
 - sub: 0–3 подпункта шага.
+- Сроки честные, как у опытного специалиста: учитывай поставку оборудования, разрешения, стройку, наём. Если человек хочет быстрее, чем реально, не подгоняй план под его срок.
+- realistic: если желаемый срок нереален, одна фраза: сколько это займёт на самом деле и почему («Реально 14–18 мес.: линия стеклопакетов идёт 4–6 мес., ещё монтаж и пусконаладка»). Иначе пусто.
 - assumptions: 0–2 допущения, которые ты сделал.
 ${STYLE[style].say}
 Пиши по-русски, без воды. Ответ JSON.`
 }
 
+type RawPlan = { title?: string; phases?: unknown[]; steps?: RawStep[]; assumptions?: unknown[]; realistic?: unknown }
+
+const REVIEW_SYSTEM = `Ты — придирчивый эксперт, проверяешь план, который составил коллега-ассистент. Исправь его:
+- сроки: реальные ли для этой отрасли (поставка оборудования, разрешения, наём)? Если человек хочет нереально быстро, заполни realistic одной фразой;
+- пропущенные важные шаги — добавь, лишние и повторы — убери;
+- who: шаги за компьютером (обзоры, расчёты, сравнения, тексты) — "ai", специалисты — "team", решения человека — "me".
+Верни исправленный план целиком в том же JSON. Пиши по-русски.`
+
 interface RawStep { title?: string; phase?: number; days?: number; who?: string; sub?: unknown[] }
 
 /** Переводит ответ модели в Blueprint. null — ответ негодный. */
-export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawStep[]; assumptions?: unknown[] } | null): Blueprint | null {
+export function readPlan(raw: RawPlan | null, o: { trustAi?: boolean } = {}): Blueprint | null {
   if (!raw) return null
   const phases = (raw.phases ?? []).map((p) => clean(p, 40)).filter((p) => p && CYR.test(p)).slice(0, 5)
   if (!phases.length) return null
@@ -117,10 +130,10 @@ export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawS
     const title = clean(s.title, 120)
     if (!title || !CYR.test(title)) continue
     const phase = Math.max(0, Math.min(phases.length - 1, Math.round(Number(s.phase) || 0)))
-    const days = Math.max(1, Math.min(45, Math.round(Number(s.days) || 3)))
+    const days = Math.max(1, Math.min(o.trustAi ? 240 : 45, Math.round(Number(s.days) || 3)))
     const sub = (s.sub ?? []).map((x) => clean(x, 100)).filter((x) => x && CYR.test(x)).slice(0, 3)
     // «ai» оставляем ассистенту, только если он правда умеет такую работу; иначе это дело владельца
-    const who = s.who === 'ai' && offerFor(title) ? 'ai' : s.who === 'team' ? (roleOfText(title) ?? 'manager') : 'me'
+    const who = s.who === 'ai' && (o.trustAi || offerFor(title)) ? 'ai' : s.who === 'team' ? (roleOfText(title) ?? 'manager') : 'me'
     const key = `s${i}`
     // Шаги одного этапа идут параллельно, этап начинается, когда закончен предыдущий
     const before = phase > 0 ? byPhase.slice(0, phase).reverse().find((x) => x.length) : undefined
@@ -128,12 +141,15 @@ export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawS
     byPhase[phase].push(key)
   }
   if (steps.length < 2) return null
-  const assumptions = (raw.assumptions ?? []).map((x) => clean(x, 200)).filter((x) => x && CYR.test(x)).slice(0, 3)
+  const real = clean(raw.realistic, 240)
+  const assumptions = [...(raw.assumptions ?? []).map((x) => clean(x, 200)).filter((x) => x && CYR.test(x)).slice(0, 3)]
   return {
     title: clean(raw.title, 80) || undefined,
     phases,
     steps,
     assumptions: [...assumptions, 'План разложил ИИ по вашим ответам. Шаги можно переименовать, убрать или добавить.'],
+    // Честный срок на виду: если желаемый нереален, говорим сразу, а не прячем в допущения
+    warnings: real && CYR.test(real) ? [real] : undefined,
   }
 }
 
@@ -141,7 +157,17 @@ export async function aiPlan(title: string, qs: PlanQuestion[], a: Answers, now 
   const due = deadlineOf(a.when?.[0] ?? '', now)
   const when = due ? `\nСрок: до ${due.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} (${Math.max(1, Math.round((due.getTime() - now.getTime()) / 864e5))} дн.)` : ''
   const user = `Дело: ${title}${when}\nОтветы человека:\n${answersText(qs.filter((q) => q.id !== 'when'), a) || 'уточнять не понадобилось'}`
-  const bp = readPlan(await askJson(pSystem(style), user, P_SCHEMA, { maxTokens: 1400, timeoutMs: 180000, heavy: true, examples: PLAN_EXAMPLES }))
+  const first = await askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2000, timeoutMs: 180000, heavy: true, examples: PLAN_EXAMPLES })
+  let raw = first
+  let checked = ''
+  // Несколько ключей: второй ИИ проверяет план за первым — сроки, пропуски, кто что делает
+  if (first && teamSize() > 1) {
+    const by = routeOf('review')[0]
+    const fixed = await askJson<RawPlan>(REVIEW_SYSTEM, `${user}\nПлан коллеги:\n${JSON.stringify(first)}`, P_SCHEMA, { maxTokens: 2000, timeoutMs: 120000, heavy: true, review: true })
+    if (fixed && readPlan(fixed)) { raw = fixed; checked = `План проверил второй ИИ (${PROVIDERS.find((x) => x.id === by?.provider)?.label ?? 'другой сервис'}).` }
+  }
+  const bp = readPlan(raw, { trustAi: cloudReady() })
+  if (bp && checked) bp.assumptions = [checked, ...(bp.assumptions ?? [])]
   return bp ? { ...bp, deadline: due } : null
 }
 

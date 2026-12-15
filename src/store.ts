@@ -605,6 +605,8 @@ export const useStore = create<State>((set, get) => {
       const tasks: Task[] = on.map((x) => {
         const p = x.who === 'delegate' ? person(x.assigneeId) : undefined
         const ai = x.who === 'assistant' && !!x.prepared
+        // Шаг ассистента без заготовки: он сделает его сам после запуска (runAssistant)
+        const mineLater = x.who === 'assistant' && !x.prepared
         const role = x.who === 'delegate' && !p && x.role ? `Некому поручить: в «Людях» нет человека с навыком «${roleName(x.role)}».` : ''
         return {
           id: ids.get(x.key)!, title: x.title, spaceId: plan.spaceId, status: ai ? 'done' : 'todo', priority: x.critical ? 1 : 2,
@@ -613,7 +615,7 @@ export const useStore = create<State>((set, get) => {
           checklist: x.sub?.map((text) => ({ id: uid(), text, done: false })),
           startAt: x.startAt, after: (x.after ?? []).map((k) => ids.get(k)).filter((v): v is string => !!v),
           createdAt: iso(), doneAt: ai ? iso() : undefined, source: 'ai',
-          assigneeId: p?.id, announced: p ? false : undefined, by: ai ? 'assistant' : undefined, prepared: x.prepared,
+          assigneeId: p?.id, announced: p ? false : undefined, by: ai || mineLater ? 'assistant' : undefined, prepared: x.prepared,
           history: [{ at: iso(), text: ai ? 'Подготовил ассистент' : p ? `Шаг плана. Исполнитель: ${p.name}${x.why ? ` (${x.why})` : ''}` : 'Шаг плана' }],
         } satisfies Task
       })

@@ -9,7 +9,7 @@ import type { Prepared, Task } from '../../types'
 import { fmtDue, uid } from '../../lib/format'
 import { sphereOf } from '../parser'
 import { askJson, askText, brainReady, useBrain } from './engine'
-import { execPrompt, liveBase, offerFor, preparedOf, readExec } from './executor'
+import { ANY_OFFER, execPrompt, liveBase, offerFor, preparedOf, readExec } from './executor'
 import { gather, queryOf, sourcesBlock, type Source } from './web'
 import { readTaskAnswer, SPACE_TYPE, TASK_SCHEMA, taskPrompt, type TaskBrainResult } from './task'
 
@@ -128,12 +128,12 @@ export function watchTasks() {
 /** Над каким делом ассистент сейчас работает и что уже написал: карточка показывает это вживую. */
 export const useWork = create<{ taskId: string | null; text: string }>(() => ({ taskId: null, text: '' }))
 
-export async function doBase(taskId: string): Promise<boolean> {
+export async function doBase(taskId: string, opt: { any?: boolean } = {}): Promise<boolean> {
   if (useWork.getState().taskId) return false
   seen.add(taskId)
   const s = useStore.getState()
   const t = s.tasks.find((x) => x.id === taskId)
-  const o = t && offerFor(t.title)
+  const o = t && (offerFor(t.title) ?? (opt.any ? ANY_OFFER : null))
   if (!t || !o || !brainReady()) return false
   useWork.setState({ taskId, text: '' })
   let sources: Source[] = []
@@ -161,4 +161,38 @@ export async function doBase(taskId: string): Promise<boolean> {
   }, `Ассистент сделал основу, примерно ${r.share}%`)
   now.say(`Сделал основу, примерно ${r.share}%: «${fresh.title}»`, { label: 'Открыть', run: () => useStore.getState().openTask(taskId) })
   return true
+}
+
+/** Шаги, которые человек отдал ассистенту: делаем по одному, пока занят — ждём. */
+export async function runAssistant(ids: string[]): Promise<void> {
+  for (const id of ids) {
+    for (let i = 0; i < 600 && useWork.getState().taskId; i++) await new Promise((r) => setTimeout(r, 500))
+    const t = useStore.getState().tasks.find((x) => x.id === id)
+    if (!t || t.prepared) continue
+    await doBase(id, { any: true }).catch(() => false)
+  }
+}
+
+// ───── К напоминанию дело уже подготовлено ─────
+
+const readied = new Set<string>()
+const PREP_AHEAD = 3 * 3600e3
+
+/**
+ * Дела, срок которых наступает в ближайшие 3 часа: ассистент заранее готовит по ним помощь
+ * (что сделать, материалы, черновик сообщения), чтобы к напоминанию всё было в деле.
+ * Работает, пока приложение открыто: без сервера браузер не может разбудить ИИ сам.
+ * Возвращает id дела, которое взял в работу, или null.
+ */
+export function prepareDue(now = Date.now()): string | null {
+  if (!brainReady() || useWork.getState().taskId) return null
+  const t = useStore.getState().tasks.find((x) =>
+    x.status !== 'done' && x.due && !x.prepared && !readied.has(x.id) && x.by !== 'assistant' &&
+    new Date(x.due).getTime() - now < PREP_AHEAD && new Date(x.due).getTime() > now - 3600e3)
+  if (!t) return null
+  readied.add(t.id)
+  seen.add(t.id)
+  if (offerFor(t.title)) void doBase(t.id)
+  else void helpWith(t.id, { quiet: true })
+  return t.id
 }

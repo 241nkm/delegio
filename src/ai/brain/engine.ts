@@ -339,6 +339,10 @@ export interface AskOpts {
   heavy?: boolean
   /** Примеры хороших ответов: только для облака, маленькой модели они мешают. */
   examples?: string
+  /** Нужен быстрый ответ, пока человек смотрит на экран. */
+  fast?: boolean
+  /** Проверка чужого ответа: идёт второму сервису связки. */
+  review?: boolean
 }
 
 /** Идти ли в облако с этим запросом. */
@@ -361,7 +365,7 @@ export async function askJson<T>(system: string, user: string, schema: object, o
   if (!brainReady()) return null
   if (useCloudFor(o)) {
     try {
-      const out = parseJson<T>(await cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000) }))
+      const out = parseJson<T>(await cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000), fast: o.fast, role: o.review ? 'review' : o.fast ? 'fast' : 'heavy' }))
       if (out) return out
     } catch { /* облако не ответило: ниже модель на устройстве */ }
   }

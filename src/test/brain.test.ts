@@ -298,3 +298,47 @@ describe('Облачный ИИ на своём ключе', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('Личное дело: без «Кто» и «Срок», вопрос и помощь под дело', () => {
+  const d = makeSeed()
+  const ctx = { people: d.people, tasks: [], spaceId: d.spaces[0].id, now: new Date(2026, 11, 15) }
+  it('книга: не поручаем, без срока, спрашиваем формат, предлагаем подобрать', () => {
+    const s = senseOf('Хочу прочитать очень интересную книгу про бизнес', ctx)
+    expect(s.delegate).toBe(false)
+    expect(s.deadline).toBe(false)
+    expect(s.fit).toEqual([])
+    expect(s.ask?.choices).toContain('Электронная')
+    expect(s.assist).toBe('Подобрать 5 книг')
+    expect(offerFor('Прочитать интересную книгу про бизнес')?.what).toMatch(/подборку/)
+  })
+  it('рабочее дело по-прежнему можно поручить и поставить срок', () => {
+    const s = senseOf('Подготовить договор поставки', ctx)
+    expect(s.delegate).toBe(true)
+    expect(s.deadline).toBe(true)
+  })
+  it('модель говорит «не поручать» — люди не предлагаются', () => {
+    const base = senseOf('Разобраться с налогами', ctx)
+    const m = mergeSense(base, { scale: 'task', days: 7, note: 'Личное дело', delegate: false, deadline: true, ask: { text: 'Какой налог?', choices: ['Имущество', 'Доход'] }, assist: 'Составить список' }, ctx, 'Разобраться с налогами')
+    expect(m.delegate).toBe(false)
+    expect(m.fit).toEqual([])
+    expect(m.ask?.choices).toEqual(['Имущество', 'Доход'])
+    expect(m.assist).toBe('Составить список')
+  })
+})
+
+describe('помощь сразу в «Понял так»', () => {
+  const ctx = { people: [], tasks: [], spaceId: 'home', now: new Date('2026-12-15T12:00:00') }
+  it('фильм ужасов: личное, без срока, модель подбирает фильмы', () => {
+    const t = 'Хочу посмотреть хороший фильм ужасов с рейтингом не меньше 8'
+    const base = senseOf(t, ctx)
+    expect(base.delegate).toBe(false)
+    expect(base.deadline).toBe(false)
+    const m = mergeSense(base, { scale: 'quick', days: 1, note: 'Подберу фильмы 8+', delegate: false, deadline: false, help: { title: 'Ужасы 8+', items: ['Нечто (1982) — IMDb 8.2', 'Сияние (1980) — IMDb 8.4', 'Чужой (1979) — IMDb 8.5'] }, assist: 'Подобрать фильмы' }, ctx, t)
+    expect(m.help?.items).toHaveLength(3)
+    expect(m.assist).toBeUndefined()
+  })
+  it('мусор вместо списка не показываем', () => {
+    const m = mergeSense(senseOf('Позвонить в банк', ctx), { help: { items: ['x', 5] } }, ctx, 'Позвонить в банк')
+    expect(m.help).toBeUndefined()
+  })
+})
