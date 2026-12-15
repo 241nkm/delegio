@@ -1,0 +1,253 @@
+// «Мозг» ассистента: бесплатная модель, которая работает на самом устройстве.
+// Два пути, оба без отправки текстов наружу:
+//   chrome — встроенный ИИ браузера (Chrome Prompt API), если он уже готов работать на русском;
+//   webllm — открытая модель Qwen 3.5, скачивается один раз в кэш браузера и считает на видеокарте.
+// Если ни один путь недоступен или модель выключена, ассистент работает по правилам, как раньше.
+// Настройка хранится отдельно от данных: модель привязана к устройству, а не к записям.
+
+import { create } from 'zustand'
+import { builtinLM, detect, RU, type DeviceInfo } from './device'
+import { modelByKey, modelId, type ModelKey } from './models'
+
+export type Backend = 'webllm' | 'chrome'
+export type BrainStatus = 'off' | 'loading' | 'ready' | 'error'
+
+export interface BrainPrefs {
+  on: boolean
+  backend: Backend
+  model: ModelKey
+}
+
+export interface BrainState {
+  status: BrainStatus
+  /** 0…1 во время загрузки. */
+  progress: number
+  /** Что сейчас происходит, для подписи под полосой. */
+  text: string
+  device: DeviceInfo | null
+  prefs: BrainPrefs
+  /** Модель занята ответом. */
+  busy: boolean
+  error?: string
+}
+
+const KEY = 'delegio:brain'
+const DEFAULT: BrainPrefs = { on: false, backend: 'webllm', model: 'lite' }
+
+function loadPrefs(): BrainPrefs {
+  try {
+    const raw = localStorage.getItem(KEY)
+    return raw ? { ...DEFAULT, ...JSON.parse(raw) } : DEFAULT
+  } catch {
+    return DEFAULT
+  }
+}
+function savePrefs(p: BrainPrefs) {
+  try { localStorage.setItem(KEY, JSON.stringify(p)) } catch { /* приватный режим: просто не запомним */ }
+}
+
+export const useBrain = create<BrainState>(() => ({ status: 'off', progress: 0, text: '', device: null, prefs: loadPrefs(), busy: false }))
+
+const set = (p: Partial<BrainState>) => useBrain.setState(p)
+
+// ───── Двигатели ─────
+
+interface Runner {
+  json(system: string, user: string, schema: object, maxTokens: number): Promise<string>
+  unload(): Promise<void>
+}
+
+type WebLLM = typeof import('@mlc-ai/web-llm')
+let webllm: Promise<WebLLM> | null = null
+const lib = () => (webllm ??= import('@mlc-ai/web-llm'))
+
+async function startWebLLM(key: ModelKey, f16: boolean): Promise<Runner> {
+  const w = await lib()
+  const id = modelId(modelByKey(key), f16)
+  const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+  const engine = await w.CreateWebWorkerMLCEngine(worker, id, {
+    initProgressCallback: (r) => set({ progress: r.progress, text: progressText(r.text, r.progress) }),
+  })
+  return {
+    async json(system, user, schema, maxTokens) {
+      const r = await engine.chat.completions.create({
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        temperature: 0.3,
+        max_tokens: maxTokens,
+        response_format: { type: 'json_object', schema: JSON.stringify(schema) },
+        extra_body: { enable_thinking: false },
+      })
+      return r.choices[0]?.message?.content ?? ''
+    },
+    async unload() {
+      await engine.unload()
+      worker.terminate()
+    },
+  }
+}
+
+interface LMSession {
+  prompt(text: string, o?: object): Promise<string>
+  clone(): Promise<LMSession>
+  destroy(): void
+}
+async function startChrome(system: string): Promise<Runner> {
+  const lm = builtinLM() as unknown as { create(o: object): Promise<LMSession> }
+  const base = await lm.create({
+    ...RU,
+    initialPrompts: [{ role: 'system', content: system }],
+    monitor(m: EventTarget) {
+      m.addEventListener('downloadprogress', (e) => {
+        const p = (e as unknown as { loaded: number }).loaded
+        set({ progress: p, text: progressText('', p) })
+      })
+    },
+  })
+  return {
+    async json(_system, user, schema) {
+      const s = await base.clone()
+      try {
+        return await s.prompt(user, { responseConstraint: schema })
+      } finally {
+        s.destroy()
+      }
+    },
+    async unload() {
+      base.destroy()
+    },
+  }
+}
+
+function progressText(raw: string, p: number): string {
+  if (/cache|кэш/i.test(raw) && p > 0.99) return 'Готовлю модель к работе…'
+  if (p >= 1) return 'Почти готово…'
+  return p > 0 ? `Загружаю модель: ${Math.round(p * 100)}%` : 'Готовлю загрузку…'
+}
+
+// ───── Управление ─────
+
+let runner: Runner | null = null
+let starting: Promise<boolean> | null = null
+/** Общая инструкция для встроенного ИИ Chrome: он хранит её в сессии. */
+export const BASE_SYSTEM = 'Ты — личный ассистент в приложении дел. Отвечай только по-русски, коротко и по делу.'
+
+export async function checkDevice(): Promise<DeviceInfo> {
+  const d = await detect()
+  const prefs = useBrain.getState().prefs
+  set({ device: d })
+  // Если человек ещё не включал помощника, ставим то, что подходит устройству:
+  // встроенный ИИ браузера (ничего не качать), иначе модель по силам устройства.
+  if (!prefs.on) {
+    const backend: Backend = d.builtin !== 'no' ? 'chrome' : 'webllm'
+    set({ prefs: { ...prefs, backend, model: d.recommend ?? prefs.model } })
+  }
+  return d
+}
+
+/** Включает модель. Первый раз скачивает её; дальше берёт из кэша браузера. */
+export function enable(p: Partial<BrainPrefs> = {}): Promise<boolean> {
+  const prefs = { ...useBrain.getState().prefs, ...p, on: true }
+  savePrefs(prefs)
+  set({ prefs })
+  return start()
+}
+
+function start(): Promise<boolean> {
+  if (starting) return starting
+  starting = (async () => {
+    const { prefs } = useBrain.getState()
+    const device = useBrain.getState().device ?? (await checkDevice())
+    set({ status: 'loading', progress: 0, text: 'Готовлю загрузку…', error: undefined })
+    try {
+      if (runner) { await runner.unload(); runner = null }
+      if (prefs.backend === 'chrome') {
+        if (device.builtin === 'no') throw new Error('Встроенный ИИ этого браузера недоступен на русском.')
+        runner = await startChrome(BASE_SYSTEM)
+      } else {
+        if (!device.webgpu) throw new Error(device.why ?? 'Нет WebGPU.')
+        runner = await startWebLLM(prefs.model, device.f16)
+      }
+      set({ status: 'ready', progress: 1, text: '' })
+      return true
+    } catch (e) {
+      runner = null
+      set({ status: 'error', error: humanError(e) })
+      return false
+    } finally {
+      starting = null
+    }
+  })()
+  return starting
+}
+
+function humanError(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e)
+  if (/quota|storage|space/i.test(m)) return 'Не хватило места на устройстве для модели. Освободите место или выберите лёгкую модель.'
+  if (/fetch|network|Failed to load/i.test(m)) return 'Не получилось скачать модель. Проверьте интернет и попробуйте ещё раз.'
+  if (/memory|OOM|device lost|allocate/i.test(m)) return 'Видеокарте не хватило памяти. Выберите модель полегче.'
+  return m.length > 160 ? m.slice(0, 160) + '…' : m
+}
+
+/** Выключает модель. remove — ещё и стереть скачанные файлы. */
+export async function disable(remove = false) {
+  const prefs = { ...useBrain.getState().prefs, on: false }
+  savePrefs(prefs)
+  set({ prefs, status: 'off', progress: 0, text: '' })
+  if (runner) { await runner.unload().catch(() => {}); runner = null }
+  if (remove && prefs.backend === 'webllm') {
+    const w = await lib()
+    const m = modelByKey(prefs.model)
+    await Promise.all([m.f16, m.f32].map((id) => w.deleteModelAllInfoInCache(id).catch(() => {})))
+  }
+}
+
+/** При запуске приложения: если модель была включена, поднять её из кэша, не мешая первому экрану. */
+export function boot() {
+  if (!useBrain.getState().prefs.on) return
+  const go = () => { void start() }
+  const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: object) => void }).requestIdleCallback
+  if (idle) idle(go, { timeout: 4000 })
+  else setTimeout(go, 1500)
+}
+
+export const brainReady = () => useBrain.getState().status === 'ready' && !!runner
+
+// Модель отвечает по одному запросу за раз: очередь, чтобы ответы не перемешались.
+let queue: Promise<unknown> = Promise.resolve()
+
+/** Спросить модель и получить JSON по схеме. null — модель недоступна, не ответила вовремя или ответила мусором. */
+export function askJson<T>(system: string, user: string, schema: object, o: { maxTokens?: number; timeoutMs?: number } = {}): Promise<T | null> {
+  if (!brainReady()) return Promise.resolve(null)
+  const run = async (): Promise<T | null> => {
+    const r = runner
+    if (!r) return null
+    set({ busy: true })
+    try {
+      const out = await Promise.race([
+        r.json(system, user, schema, o.maxTokens ?? 500),
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error('timeout')), o.timeoutMs ?? 60000)),
+      ])
+      return parseJson<T>(out)
+    } catch {
+      return null
+    } finally {
+      set({ busy: false })
+    }
+  }
+  const p = queue.then(run, run)
+  queue = p.catch(() => {})
+  return p
+}
+
+/** Достаёт JSON из ответа: модели иногда оборачивают его в ```json … ``` или пишут лишнее вокруг. */
+export function parseJson<T>(raw: string): T | null {
+  const s = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim()
+  const a = s.indexOf('{')
+  const b = s.lastIndexOf('}')
+  if (a < 0 || b <= a) return null
+  try {
+    return JSON.parse(s.slice(a, b + 1)) as T
+  } catch {
+    return null
+  }
+}

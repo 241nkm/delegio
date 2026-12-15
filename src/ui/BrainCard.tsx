@@ -1,0 +1,79 @@
+// Настройка «Умный помощник»: бесплатная модель на самом устройстве.
+// Показывает, потянет ли устройство, сколько скачивать, ход загрузки и как выключить.
+
+import { useEffect } from 'react'
+import { checkDevice, disable, enable, useBrain, type Backend } from '../ai/brain/engine'
+import { fmtGb, MODELS, modelByKey, type ModelKey } from '../ai/brain/models'
+
+export function BrainCard() {
+  const b = useBrain()
+  useEffect(() => { if (!b.device) void checkDevice() }, [b.device])
+  const d = b.device
+  const m = modelByKey(b.prefs.model)
+  const choose = (model: ModelKey, backend: Backend = 'webllm') => useBrain.setState({ prefs: { ...b.prefs, model, backend } })
+  const on = b.prefs.on
+  const builtin = d?.builtin && d.builtin !== 'no'
+
+  return (
+    <div className="card pad stack" style={{ gap: 12 }} aria-label="Умный помощник">
+      <h2 className="sec-h">Умный помощник</h2>
+      <p className="small">
+        Бесплатно и навсегда. ИИ работает прямо на этом устройстве: ваши дела, имена и заметки никуда не отправляются.
+        Он подсказывает по каждому делу (рецепт и список покупок, шаги, что взять с собой), сам понимает, работа это или дом и насколько важно.
+      </p>
+
+      {!d && <p className="small muted">Проверяю, что умеет устройство…</p>}
+
+      {d && !d.webgpu && !builtin && (
+        <div className="note">{d.why} Без умного помощника всё работает как раньше, по правилам.</div>
+      )}
+
+      {d && (d.webgpu || builtin) && b.status !== 'ready' && b.status !== 'loading' && (
+        <>
+          <div className="field">
+            <span className="label">Модель</span>
+            <div className="seg" role="group" aria-label="Какую модель скачать">
+              {builtin && (
+                <button className={b.prefs.backend === 'chrome' ? 'on' : ''} onClick={() => choose(b.prefs.model, 'chrome')}>Встроенная в браузер</button>
+              )}
+              {d.webgpu && MODELS.map((x) => (
+                <button key={x.key} className={b.prefs.backend === 'webllm' && b.prefs.model === x.key ? 'on' : ''} onClick={() => choose(x.key)}>
+                  {x.label}{d.recommend === x.key ? ' ★' : ''}
+                </button>
+              ))}
+            </div>
+            <span className="small muted">
+              {b.prefs.backend === 'chrome'
+                ? 'ИИ, который уже встроен в ваш браузер. Ничего скачивать не нужно.'
+                : `Qwen 3.5, открытая модель. ${m.label}: ${m.fits}, загрузка около ${fmtGb(m.sizeGb)} один раз.${d.recommend === m.key ? ' Советую для этого устройства.' : ''}`}
+            </span>
+          </div>
+          {b.status === 'error' && <div className="note warn">{b.error}</div>}
+          <div className="row">
+            <button className="btn accent" onClick={() => void enable()}>
+              {b.prefs.backend === 'chrome' ? 'Включить' : `Включить и скачать ${fmtGb(m.sizeGb)}`}
+            </button>
+          </div>
+          {b.prefs.backend === 'webllm' && <span className="tiny muted">Лучше по Wi‑Fi. Модель останется в браузере, второй раз качать не придётся.</span>}
+        </>
+      )}
+
+      {b.status === 'loading' && (
+        <div className="stack" style={{ gap: 6 }} role="status" aria-live="polite">
+          <div className="pbar" aria-hidden="true"><span style={{ width: `${Math.round(b.progress * 100)}%` }} /></div>
+          <span className="small muted">{b.text || 'Загружаю…'} Можно пользоваться приложением, я включусь сам.</span>
+        </div>
+      )}
+
+      {b.status === 'ready' && on && (
+        <>
+          <div className="note ai">Работает{b.prefs.backend === 'webllm' ? `: Qwen 3.5, ${m.label.toLowerCase()}` : ': встроенный ИИ браузера'}. Новые дела я дополняю сам, а в карточке любого дела есть «Помоги с этим».</div>
+          <div className="row">
+            <button className="btn line" onClick={() => void disable()}>Выключить</button>
+            {b.prefs.backend === 'webllm' && <button className="btn line" onClick={() => void disable(true)}>Удалить с устройства</button>}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

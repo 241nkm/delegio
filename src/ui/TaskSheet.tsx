@@ -14,10 +14,11 @@ import { Check, OwnerLabel, SendButtons, Sheet, StageTrack, TaskRing, useNow, ty
 import { stageOf } from '../core/delegation'
 import { PLACE_NAME, PLACE_NEAR } from '../core/place'
 import { rememberPlace } from './Places'
+import { BrainHelp } from './BrainHelp'
 
 function preparedText(p: Prepared): string {
   if (p.kind === 'text') return p.text ?? ''
-  if (p.kind === 'list') return (p.items ?? []).map((x, i) => `${i + 1}. ${x}`).join('\n')
+  if (p.kind === 'list') return [(p.items ?? []).map((x, i) => `${i + 1}. ${x}`).join('\n'), p.text ?? ''].filter(Boolean).join('\n\n')
   return (p.links ?? []).map((l) => `${l.label}: ${l.url}`).join('\n')
 }
 
@@ -37,8 +38,8 @@ function PreparedBlock({ p, mine }: { p: Prepared; mine: boolean }) {
         <b>{mine ? 'Подготовил ассистент' : 'Помогу'}: {p.title}</b>
         {p.kind !== 'links' && <button className="btn line" onClick={copy}>Скопировать</button>}
       </div>
-      {p.text && <pre>{p.text}</pre>}
       {!!p.items?.length && <ol>{p.items.map((x) => <li key={x}>{x}</li>)}</ol>}
+      {p.text && <pre>{p.text}</pre>}
       {(p.links ?? []).map((l) => <a className="go" key={l.url} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}
       {p.note && <div className="tiny muted">{p.note}</div>}
     </div>
@@ -212,6 +213,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
       )}
 
       {t.prepared && <PreparedBlock p={t.prepared} mine={ai} />}
+      {!ai && !done && <BrainHelp task={t} />}
 
       {!ai && (full || !(fix || (d && !done))) && (
         <>

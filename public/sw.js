@@ -1,5 +1,6 @@
 // Офлайн-работа: приложение открывается без интернета. Страница берётся из сети, если она есть
 // (так обновления приходят сразу), иначе из кэша. Файлы сборки с хешем в имени берутся из кэша.
+// Чистим только свои старые кэши: в кэшах webllm/* лежит скачанная модель умного помощника.
 const CACHE = 'assistant-v4'
 
 self.addEventListener('install', (e) => {
@@ -7,7 +8,7 @@ self.addEventListener('install', (e) => {
 })
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()))
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('assistant-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()))
 })
 
 self.addEventListener('fetch', (e) => {
