@@ -259,6 +259,10 @@ describe('Облачный ИИ на своём ключе', () => {
     expect(classify(400, g(400, 'User location is not supported for the API use.', 'FAILED_PRECONDITION')).kind).toBe('region')
     expect(classify(403, g(403, 'Generative Language API has not been used in project 1 before or it is disabled.', 'PERMISSION_DENIED', 'SERVICE_DISABLED')).kind).toBe('disabled')
     expect(classify(429, g(429, 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0', 'RESOURCE_EXHAUSTED')).kind).toBe('nofree')
+    // Mistral: { detail: "Invalid API Key" } — причину видно человеку
+    const m = classify(401, JSON.stringify({ detail: 'Invalid API Key' }))
+    expect(m.kind).toBe('auth')
+    expect(m.detail).toBe('Invalid API Key')
     expect(classify(429, g(429, 'Resource has been exhausted', 'RESOURCE_EXHAUSTED')).kind).toBe('limit')
     expect(classify(404, g(404, 'models/gemini-x is not found for API version v1beta', 'NOT_FOUND')).kind).toBe('model')
   })
