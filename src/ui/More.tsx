@@ -13,6 +13,7 @@ import type { Autonomy, SpaceType, Task } from '../types'
 import { Check, SendButtons, StageMark, Tag, useNow } from './kit'
 import { PlacesCard } from './Places'
 import { stageOf } from '../core/delegation'
+import { BrainCard } from './BrainCard'
 
 export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['tasks', 'Все дела'],
@@ -446,6 +447,7 @@ function Settings() {
       </div>
       <PlacesCard />
 
+      <BrainCard />
       <BotCard />
       <NotifyCard />
 
@@ -463,7 +465,7 @@ function Settings() {
 
       <div className="card pad stack" style={{ gap: 10 }}>
         <h2 className="sec-h">Что умеет эта версия</h2>
-        <p className="small">Я работаю на вашем устройстве, без внешнего ИИ и без платы за запросы. Строка разбирает фразы по правилам: кому, когда, что. Кольца показывают ход каждого дела, знаки в них считаются по срокам и ответам людей. Telegram-бот отправляет поручения и принимает ответы, пока приложение открыто.</p>
+        <p className="small">Я работаю на вашем устройстве, без внешнего ИИ и без платы за запросы. Умный помощник выше тоже работает прямо на устройстве. Строка разбирает фразы по правилам: кому, когда, что. Кольца показывают ход каждого дела, знаки в них считаются по срокам и ответам людей. Telegram-бот отправляет поручения и принимает ответы, пока приложение открыто.</p>
         <p className="small">Чего пока нет: работы при закрытом приложении (для неё нужен небольшой сервер), WhatsApp без вашего нажатия «Отправить» и разбора сложных целей по существу. Большую цель раскладываю по встроенной базе типовых планов.</p>
       </div>
 

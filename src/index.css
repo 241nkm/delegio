@@ -569,3 +569,7 @@ body { background: #F6F6F8; }
 .tmeta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: -6px; }
 .tmeta-gap { width: 6px; }
 .tmeta .pill.imp.on { background: #D9480F; border-color: #D9480F; color: #fff; }
+
+/* Полоса загрузки модели умного помощника */
+.pbar { height: 8px; border-radius: 6px; background: var(--soft); overflow: hidden; }
+.pbar span { display: block; height: 100%; background: var(--accent); border-radius: 6px; transition: width .3s; }

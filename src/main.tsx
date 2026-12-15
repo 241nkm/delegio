@@ -3,12 +3,18 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/onest'
 import './index.css'
 import App from './App.tsx'
+import { boot } from './ai/brain/engine'
+import { watchTasks } from './ai/brain/enhance'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,
 )
+
+// Умный помощник: если он был включён, поднимаем модель из кэша, когда первый экран уже открыт
+watchTasks()
+boot()
 
 // Офлайн и установка на экран телефона: только в собранной версии, чтобы не мешать разработке
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
