@@ -54,6 +54,7 @@ export function pick(info: Pick<DeviceInfo, 'webgpu' | 'maxBufferMb' | 'ramGb' |
   if (!info.webgpu) return null
   const ram = info.ramGb ?? (info.mobile ? 4 : 8)
   if (info.mobile) return ram >= 8 && info.maxBufferMb >= 1024 ? 'smart' : 'lite'
+  // «Профи» (5,5 ГБ) сами не советуем: браузер не говорит, сколько у видеокарты памяти. Его выбирают вручную.
   if (ram >= 8 && info.maxBufferMb >= 2048) return 'max'
   return ram >= 4 ? 'smart' : 'lite'
 }

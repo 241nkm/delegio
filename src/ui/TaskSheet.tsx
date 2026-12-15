@@ -212,7 +212,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {t.prepared && <PreparedBlock p={t.prepared} mine={ai} />}
+      {t.prepared && <PreparedBlock p={t.prepared} mine={ai || /^основа/.test(t.prepared.title)} />}
       {!ai && !done && <BrainHelp task={t} />}
 
       {!ai && (full || !(fix || (d && !done))) && (

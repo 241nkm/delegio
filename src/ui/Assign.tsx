@@ -9,6 +9,9 @@ import { initials } from '../lib/format'
 import { channelName, useStore } from '../store'
 import type { Task } from '../types'
 import { Sheet, useNow } from './kit'
+import { offerFor } from '../ai/brain/executor'
+import { doBase } from '../ai/brain/enhance'
+import { useBrain } from '../ai/brain/engine'
 
 export function AssignSlot({ task: t }: { task: Task }) {
   const [open, setOpen] = useState(false)
@@ -33,6 +36,15 @@ function Picker({ task: t, onClose }: { task: Task; onClose: () => void }) {
   const botOn = useStore((s) => !!s.settings.tgToken)
   const [name, setName] = useState('')
   const a = useStore.getState
+  const offer = offerFor(t.title)
+  const brainOn = useBrain((s) => s.status === 'ready')
+  const byAi = () => {
+    a().setAssignee(t.id, undefined)
+    onClose()
+    a().openTask(t.id)
+    if (brainOn) void doBase(t.id)
+    else a().openMore('settings')
+  }
   const cands = candidates(roleOfText(t.title), { people, tasks, spaceId: t.spaceId, now }, t.title)
   const rest = people.filter((p) => !cands.some((c) => c.person.id === p.id))
   const load = (id: string) => tasks.filter((x) => x.assigneeId === id && x.status !== 'done').length
@@ -65,7 +77,13 @@ function Picker({ task: t, onClose }: { task: Task; onClose: () => void }) {
           <span className="apick-c mine"><UserRound size={18} /></span>
           <span className="apick-t"><b>Сделаю сам</b><span>дело остаётся в вашей линии</span></span>
         </button>
-        {cands.map((c, i) => <Opt key={c.person.id} id={c.person.id} hint={c.why} best={i === 0 && !t.assigneeId} />)}
+        {offer && (
+          <button className="apick best" onClick={byAi}>
+            <span className="apick-c ai">А</span>
+            <span className="apick-t"><b>Ассистент сделает основу</b><span>{offer.what}, примерно {offer.share}%{brainOn ? ' · сразу, на устройстве' : ' · включите умного помощника'}</span></span>
+          </button>
+        )}
+        {cands.map((c, i) => <Opt key={c.person.id} id={c.person.id} hint={c.why} best={i === 0 && !t.assigneeId && !offer} />)}
         {rest.map((p) => <Opt key={p.id} id={p.id} hint={`${p.role || 'без роли'} · открытых дел ${load(p.id)}`} />)}
       </div>
       <form className="row" onSubmit={(e) => { e.preventDefault(); const n = name.trim(); if (!n || !a().roomForPerson()) return; const p = a().addPerson({ name: n }); pick(p.id) }}>

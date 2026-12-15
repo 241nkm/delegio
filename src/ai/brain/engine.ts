@@ -54,6 +54,8 @@ const set = (p: Partial<BrainState>) => useBrain.setState(p)
 
 interface Runner {
   json(system: string, user: string, schema: object, maxTokens: number): Promise<string>
+  /** Свободный текст по кусочкам: onDelta получает всё, что написано к этому моменту. */
+  text(system: string, user: string, maxTokens: number, onDelta: (sofar: string) => void): Promise<string>
   unload(): Promise<void>
 }
 
@@ -79,6 +81,21 @@ async function startWebLLM(key: ModelKey, f16: boolean): Promise<Runner> {
       })
       return r.choices[0]?.message?.content ?? ''
     },
+    async text(system, user, maxTokens, onDelta) {
+      const chunks = await engine.chat.completions.create({
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        temperature: 0.5,
+        max_tokens: maxTokens,
+        stream: true,
+        extra_body: { enable_thinking: false },
+      })
+      let out = ''
+      for await (const c of chunks) {
+        out += c.choices[0]?.delta?.content ?? ''
+        onDelta(out)
+      }
+      return out
+    },
     async unload() {
       await engine.unload()
       worker.terminate()
@@ -88,6 +105,7 @@ async function startWebLLM(key: ModelKey, f16: boolean): Promise<Runner> {
 
 interface LMSession {
   prompt(text: string, o?: object): Promise<string>
+  promptStreaming(text: string, o?: object): AsyncIterable<string>
   clone(): Promise<LMSession>
   destroy(): void
 }
@@ -108,6 +126,20 @@ async function startChrome(system: string): Promise<Runner> {
       const s = await base.clone()
       try {
         return await s.prompt(user, { responseConstraint: schema })
+      } finally {
+        s.destroy()
+      }
+    },
+    async text(system, user, _maxTokens, onDelta) {
+      const s = await base.clone()
+      try {
+        let out = ''
+        for await (const c of s.promptStreaming(`${system}\n\n${user}`)) {
+          // В Chrome куски бывают и приращениями, и целым текстом: берём то, что длиннее.
+          out = c.startsWith(out) ? c : out + c
+          onDelta(out)
+        }
+        return out
       } finally {
         s.destroy()
       }
@@ -228,6 +260,29 @@ export function askJson<T>(system: string, user: string, schema: object, o: { ma
         new Promise<string>((_, rej) => setTimeout(() => rej(new Error('timeout')), o.timeoutMs ?? 60000)),
       ])
       return parseJson<T>(out)
+    } catch {
+      return null
+    } finally {
+      set({ busy: false })
+    }
+  }
+  const p = queue.then(run, run)
+  queue = p.catch(() => {})
+  return p
+}
+
+/** Попросить модель написать текст. onDelta показывает текст по мере написания. null — не получилось. */
+export function askText(system: string, user: string, o: { maxTokens?: number; timeoutMs?: number; onDelta?: (s: string) => void } = {}): Promise<string | null> {
+  if (!brainReady()) return Promise.resolve(null)
+  const run = async (): Promise<string | null> => {
+    const r = runner
+    if (!r) return null
+    set({ busy: true })
+    try {
+      return await Promise.race([
+        r.text(system, user, o.maxTokens ?? 900, o.onDelta ?? (() => {})),
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error('timeout')), o.timeoutMs ?? 180000)),
+      ])
     } catch {
       return null
     } finally {
