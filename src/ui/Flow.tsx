@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
 import { fmtAnswer, one, planStats, qDeadline, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
+import { cloudReady } from '../ai/brain/cloud'
 import { aiArchetype, aiPlan, aiQuestions } from '../ai/brain/goal'
 import { roleLabel } from '../ai/roles'
 import { parseDate, addDays } from '../ai/dates'
@@ -28,7 +29,7 @@ const INTRO: Record<string, string> = {
   trip: 'Соберу поездку: подготовлю поиск билетов и дела до выезда.',
   cooking: 'Помогу приготовить: дам список продуктов и разложу всё по времени.',
   generic: 'Готового плана для такой цели в моей базе пока нет. Соберу общий каркас по вашим ответам. Чтобы я разложил её по существу, включите умного помощника в Настройках.',
-  ai: 'Сначала уточню то, без чего план будет неточным, потом разложу по шагам. Думаю прямо на вашем устройстве.',
+  ai: 'Сначала уточню то, без чего план будет неточным, потом разложу по шагам. Думаю сам, без шаблонов.',
   buy: 'Разложу покупку на шаги. Пара вопросов, чтобы шаги были про вашу покупку, а не общие.',
 }
 /** Цели, которые с умным помощником раскладывает модель: свои вопросы под цель и план по ответам.
@@ -269,7 +270,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                     const p = people.find((x) => x.id === st.assigneeId)
                     const kind = st.who === 'assistant' ? 'ai' : st.who === 'me' ? 'me' : p ? 'them' : 'gap'
                     const text = kind === 'ai' ? 'Сделаю я' : kind === 'me' ? 'Вы' : p ? `→ ${firstName(p.name)}` : 'Кому?'
-                    const sub = kind === 'ai' ? (st.prepared ? `Подготовлю сразу: ${st.prepared.title}` : 'Сделаю основу на устройстве, когда нажмёте «Сделай основу» в шаге')
+                    const sub = kind === 'ai' ? (st.prepared ? `Подготовлю сразу: ${st.prepared.title}` : 'Сделаю основу, когда нажмёте «Сделай основу» в шаге')
                       : kind === 'them' ? st.why ?? p?.role ?? ''
                       : kind === 'gap' ? (st.role ? `В «Людях» нет человека с навыком «${roleLabel(st.role)}». Пока дело на вас.` : 'Выберите человека из списка.')
                       : st.crit ? `Готово, когда: ${st.crit}` : st.sub?.length ? `${st.sub.length} ${plural(st.sub.length, ['шаг', 'шага', 'шагов'])} внутри` : st.note ?? ''
@@ -318,7 +319,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                 {showWhy && <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text2)' }}>{plan.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>}
               </div>
             )}
-            <p className="tiny muted">{aiQs && bpRef.current ? 'План разложил ИИ на вашем устройстве по вашим ответам.' : brainReady() ? 'План собран на вашем устройстве по базе типовых планов.' : 'План собран по базе типовых планов. Включите умного помощника в Настройках, и я буду раскладывать по смыслу и задавать вопросы под каждое дело.'}</p>
+            <p className="tiny muted">{aiQs && bpRef.current ? 'План разложил ИИ по вашим ответам.' : brainReady() ? 'План собран на вашем устройстве по базе типовых планов.' : 'План собран по базе типовых планов. Включите умного помощника в Настройках, и я буду раскладывать по смыслу и задавать вопросы под каждое дело.'}</p>
             <div className="launch">
               <span>
                 {stats.ai > 0 ? `Начну сразу: ${stats.ai}. ` : `План из ${stats.total} ${plural(stats.total, ['дела', 'дел', 'дел'])} готов. `}
@@ -384,7 +385,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => { skipped.current = true; setStage('ask') }}>Не ждать, задать общие вопросы</button>
         </div>
       )}
-      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{aiQs && buildStep >= BUILD.length ? 'Раскладываю цель на этапы и шаги на устройстве. На телефоне это до двух минут…' : BUILD[Math.min(buildStep, BUILD.length - 1)]}</div>}
+      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{aiQs && buildStep >= BUILD.length ? (cloudReady() ? 'Раскладываю на этапы и шаги, обычно 10–30 секунд…' : 'Раскладываю цель на этапы и шаги на устройстве. На телефоне это до двух минут…') : BUILD[Math.min(buildStep, BUILD.length - 1)]}</div>}
       {stage === 'ask' && q && !aiQs && (
         <div className="card draft" aria-label="Черновик карты">
           <div className="tiny muted" style={{ fontWeight: 600 }}>Черновик карты · {arch.label.toLowerCase()} · уточняется с каждым ответом</div>

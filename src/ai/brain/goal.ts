@@ -7,6 +7,7 @@ import { deadlineOf, fmtAnswer, st, type Answers, type Archetype, type Blueprint
 import { roleOfText } from '../roles'
 import { askJson } from './engine'
 import { offerFor } from './executor'
+import { PLAN_EXAMPLES } from './persona'
 import { STYLE, styleOf, type Style } from '../style'
 
 const CYR = /[а-яё]/i
@@ -42,7 +43,7 @@ ${STYLE[style].say}
 
 /** Вопросы модели под это дело. [] — уточнять нечего; null — модель не ответила. */
 export async function aiQuestions(title: string, style: Style = styleOf()): Promise<PlanQuestion[] | null> {
-  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000 })
+  const raw = await askJson<{ questions?: { text?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 500, timeoutMs: 90000, heavy: true })
   if (!raw) return null
   const qs = (raw.questions ?? [])
     .map((q, i): PlanQuestion | null => {
@@ -132,7 +133,7 @@ export function readPlan(raw: { title?: string; phases?: unknown[]; steps?: RawS
     title: clean(raw.title, 80) || undefined,
     phases,
     steps,
-    assumptions: [...assumptions, 'План разложил ИИ на вашем устройстве по вашим ответам. Шаги можно переименовать, убрать или добавить.'],
+    assumptions: [...assumptions, 'План разложил ИИ по вашим ответам. Шаги можно переименовать, убрать или добавить.'],
   }
 }
 
@@ -140,7 +141,7 @@ export async function aiPlan(title: string, qs: PlanQuestion[], a: Answers, now 
   const due = deadlineOf(a.when?.[0] ?? '', now)
   const when = due ? `\nСрок: до ${due.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })} (${Math.max(1, Math.round((due.getTime() - now.getTime()) / 864e5))} дн.)` : ''
   const user = `Дело: ${title}${when}\nОтветы человека:\n${answersText(qs.filter((q) => q.id !== 'when'), a) || 'уточнять не понадобилось'}`
-  const bp = readPlan(await askJson(pSystem(style), user, P_SCHEMA, { maxTokens: 1400, timeoutMs: 180000 }))
+  const bp = readPlan(await askJson(pSystem(style), user, P_SCHEMA, { maxTokens: 1400, timeoutMs: 180000, heavy: true, examples: PLAN_EXAMPLES }))
   return bp ? { ...bp, deadline: due } : null
 }
 

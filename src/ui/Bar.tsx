@@ -12,7 +12,7 @@ import { PLACE_NEAR } from '../core/place'
 import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
-import { askJson, useBrain } from '../ai/brain/engine'
+import { askJson, useSmart } from '../ai/brain/engine'
 
 export interface Recognition {
   lang: string
@@ -82,7 +82,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const [who, setWho] = useState<string | null>(null)
   const people = useStore((s) => s.people)
   const tasks = useStore((s) => s.tasks)
-  const brainOn = useBrain((s) => s.status === 'ready')
+  const brainOn = useSmart()
   // Срок своей датой (ползунок) и полный список людей открываются по кнопке, а не облаком сразу
   const [picking, setPicking] = useState<'date' | 'who' | null>(null)
   const [think, setThink] = useState<{ title: string; b: BrainSense | null } | null>(null)

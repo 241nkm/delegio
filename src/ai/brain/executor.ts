@@ -108,7 +108,7 @@ export function preparedOf(o: Offer, r: ExecResult, sources: { title: string; ur
     title: `основа примерно на ${r.share}%`,
     text: r.base,
     links: links.length ? links : undefined,
-    note: `Ассистент сделал примерно ${r.share}% работы прямо на вашем устройстве. Это основа: проверьте и доделайте.`
+    note: `Ассистент сделал примерно ${r.share}% работы. Это основа: проверьте и доделайте.`
       + (found.length ? ' Опирался на источники выше: в интернет ушёл только поисковый запрос.' : o.fresh ? ' Свежих цифр у модели нет, ссылки поиска выше.' : ''),
   }
 }

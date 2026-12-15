@@ -8,6 +8,8 @@
 import { create } from 'zustand'
 import { builtinLM, detect, RU, type DeviceInfo } from './device'
 import { modelByKey, modelId, type ModelKey } from './models'
+import { cloudAsk, cloudReady, useCloud } from './cloud'
+import { contextLine, PERSONA } from './persona'
 
 export type Backend = 'webllm' | 'chrome'
 export type BrainStatus = 'off' | 'loading' | 'ready' | 'error'
@@ -258,14 +260,55 @@ export function setWeb(web: boolean) {
   set({ prefs })
 }
 
-export const brainReady = () => useBrain.getState().status === 'ready' && !!runner
+const localReady = () => useBrain.getState().status === 'ready' && !!runner
+/** Для экранов: умный помощник работает (облако или устройство). */
+export function useSmart(): boolean {
+  const local = useBrain((s) => s.status === 'ready')
+  const cloud = useCloud((s) => !!s.prefs?.key)
+  return local || cloud
+}
+
+/** Есть чем думать: облако на своём ключе или модель на устройстве. */
+export const brainReady = () => localReady() || cloudReady()
+
+export interface AskOpts {
+  maxTokens?: number
+  timeoutMs?: number
+  /** Сложный разбор (вопросы под цель, план, работа за человека): в облако, даже если простое считаем на устройстве. */
+  heavy?: boolean
+  /** Примеры хороших ответов: только для облака, маленькой модели они мешают. */
+  examples?: string
+}
+
+/** Идти ли в облако с этим запросом. */
+function useCloudFor(o: AskOpts): boolean {
+  if (!cloudReady()) return false
+  const p = useCloud.getState().prefs
+  return !(p?.heavyOnly && !o.heavy && localReady())
+}
+
+function cloudSystem(system: string, o: AskOpts, schema?: object): string {
+  return [PERSONA, contextLine(), 'Задача:', system, o.examples ?? '', schema ? `Ответ — один JSON-объект по этой схеме: ${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n')
+}
 
 // Модель отвечает по одному запросу за раз: очередь, чтобы ответы не перемешались.
 let queue: Promise<unknown> = Promise.resolve()
 
-/** Спросить модель и получить JSON по схеме. null — модель недоступна, не ответила вовремя или ответила мусором. */
-export function askJson<T>(system: string, user: string, schema: object, o: { maxTokens?: number; timeoutMs?: number } = {}): Promise<T | null> {
-  if (!brainReady()) return Promise.resolve(null)
+/** Спросить модель и получить JSON по схеме. null — модель недоступна, не ответила вовремя или ответила мусором.
+ * Сначала облако на своём ключе (если подключено), при сбое — модель на устройстве. */
+export async function askJson<T>(system: string, user: string, schema: object, o: AskOpts = {}): Promise<T | null> {
+  if (!brainReady()) return null
+  if (useCloudFor(o)) {
+    try {
+      const out = parseJson<T>(await cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000) }))
+      if (out) return out
+    } catch { /* облако не ответило: ниже модель на устройстве */ }
+  }
+  return localJson<T>(system, user, schema, o)
+}
+
+function localJson<T>(system: string, user: string, schema: object, o: AskOpts): Promise<T | null> {
+  if (!localReady()) return Promise.resolve(null)
   const run = async (): Promise<T | null> => {
     const r = runner
     if (!r) return null
@@ -288,8 +331,17 @@ export function askJson<T>(system: string, user: string, schema: object, o: { ma
 }
 
 /** Попросить модель написать текст. onDelta показывает текст по мере написания. null — не получилось. */
-export function askText(system: string, user: string, o: { maxTokens?: number; timeoutMs?: number; onDelta?: (s: string) => void } = {}): Promise<string | null> {
-  if (!brainReady()) return Promise.resolve(null)
+export async function askText(system: string, user: string, o: AskOpts & { onDelta?: (s: string) => void } = {}): Promise<string | null> {
+  if (!brainReady()) return null
+  if (useCloudFor({ ...o, heavy: o.heavy ?? true })) {
+    try {
+      set({ busy: true })
+      const out = await cloudAsk({ system: cloudSystem(system, o), user, json: false, maxTokens: o.maxTokens ?? 900, timeoutMs: 90000 })
+      o.onDelta?.(out)
+      return out
+    } catch { /* ниже модель на устройстве */ } finally { set({ busy: false }) }
+  }
+  if (!localReady()) return null
   const run = async (): Promise<string | null> => {
     const r = runner
     if (!r) return null

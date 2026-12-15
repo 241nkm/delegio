@@ -4,7 +4,8 @@
 // Без умного помощника тихо предлагаем его включить.
 
 import { useState } from 'react'
-import { useBrain } from '../ai/brain/engine'
+import { useBrain, useSmart } from '../ai/brain/engine'
+import { useCloud } from '../ai/brain/cloud'
 import { doBase, hasRealHelp, helpWith, useWork } from '../ai/brain/enhance'
 import { offerFor } from '../ai/brain/executor'
 import { useStore } from '../store'
@@ -12,7 +13,10 @@ import type { Task } from '../types'
 
 export function BrainHelp({ task: t }: { task: Task }) {
   const status = useBrain((s) => s.status)
-  const supported = useBrain((s) => !s.device || s.device.webgpu || s.device.builtin !== 'no')
+  const smart = useSmart()
+  const cloud = useCloud((s) => !!s.prefs?.key)
+  // С облаком на своём ключе помощник работает на любом устройстве
+  const supported = true
   const work = useWork()
   const [busy, setBusy] = useState(false)
   const offer = offerFor(t.title)
@@ -23,14 +27,14 @@ export function BrainHelp({ task: t }: { task: Task }) {
   if (work.taskId === t.id) {
     return (
       <div className="prep ai-live" role="status" aria-live="polite">
-        <b>Делаю основу на устройстве…</b>
+        <b>{cloud ? 'Делаю основу…' : 'Делаю основу на устройстве…'}</b>
         <pre>{work.text || 'Думаю…'}</pre>
-        <span className="tiny muted">На телефоне это занимает до минуты. Можно закрыть карточку, я допишу сам.</span>
+        <span className="tiny muted">{cloud ? 'Обычно 10–30 секунд.' : 'На телефоне это занимает до минуты.'} {' '}Можно закрыть карточку, я допишу сам.</span>
       </div>
     )
   }
 
-  if (status === 'ready') {
+  if (smart) {
     if (offer) {
       return (
         <div className={based ? 'row' : 'offer'}>
@@ -49,7 +53,7 @@ export function BrainHelp({ task: t }: { task: Task }) {
     return (
       <div className="row" style={{ alignItems: 'center' }}>
         <button className="btn line" onClick={() => void go()} disabled={busy || !!work.taskId} aria-busy={busy}>
-          {busy ? 'Думаю на устройстве…' : real ? 'Подсказать иначе' : 'Помоги с этим'}
+          {busy ? (cloud ? 'Думаю…' : 'Думаю на устройстве…') : real ? 'Подсказать иначе' : 'Помоги с этим'}
         </button>
         {busy && <span className="tiny muted">обычно 5–15 секунд</span>}
       </div>
@@ -60,7 +64,7 @@ export function BrainHelp({ task: t }: { task: Task }) {
   if (offer) {
     return (
       <div className="offer">
-        <span className="small"><b>Это я могу сделать сам:</b> {offer.what}, примерно {offer.share}% работы. Нужен бесплатный умный помощник на устройстве.</span>
+        <span className="small"><b>Это я могу сделать сам:</b> {offer.what}, примерно {offer.share}% работы. Нужен бесплатный умный помощник: на устройстве или облачный на своём ключе.</span>
         <button className="btn line" onClick={settings}>Включить</button>
       </div>
     )
