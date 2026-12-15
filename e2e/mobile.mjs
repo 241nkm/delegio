@@ -47,7 +47,7 @@ for (const name of ['iPhone 13', 'Pixel 7']) {
   const strip = await p.locator('.strip .scell').nth(1).boundingBox()
   check(strip && strip.y + strip.height < vh0 / 3, `Кольца дел сверху, на первом экране (низ ${Math.round(strip?.y + strip?.height)} px)`)
   check(await p.locator('.strip .scell').count() >= 4, 'В ленте колец несколько дел')
-  check(await p.locator('.post').count() > 0, 'Под кольцами — записи: ответы людей и сделанное')
+  check(await p.locator('.dcard').count() > 0, 'Под кольцами — карточки дел: ответы людей и сделанное')
   check(/Вы всё посмотрели/.test(await p.locator('.fend').innerText()), 'Лента конечная: в конце «Вы всё посмотрели»')
   await p.locator('.strip .scell').nth(1).click()
   check(await p.locator('.sheet .sbars').isVisible(), 'Касание кольца открывает дело с полосками, как в историях')
