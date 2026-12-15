@@ -1,8 +1,9 @@
 // Настройка «Умный помощник»: бесплатная модель на самом устройстве.
 // Показывает, потянет ли устройство, сколько скачивать, ход загрузки и как выключить.
 
-import { useEffect } from 'react'
-import { checkDevice, disable, downsize, enable, isPhone, removeModel, setWeb, TOO_BIG_FOR_PHONE, useBrain, type Backend } from '../ai/brain/engine'
+import { useEffect, useState } from 'react'
+import { checkDevice, disable, downsize, enable, isIOS, isPhone, removeModel, setWeb, TOO_BIG_FOR_PHONE, tooBigHere, useBrain, type Backend } from '../ai/brain/engine'
+import { useCloud } from '../ai/brain/cloud'
 import { fmtGb, MODELS, modelByKey, type ModelKey } from '../ai/brain/models'
 
 export function BrainCard() {
@@ -15,7 +16,12 @@ export function BrainCard() {
   const builtin = d?.builtin && d.builtin !== 'no'
   // На телефоне «Максимум» и «Профи» не помещаются в память: браузер закрывает приложение
   const phone = d?.mobile || isPhone()
-  const tooBig = (k: ModelKey) => phone && TOO_BIG_FOR_PHONE.includes(k)
+  const tooBig = (k: ModelKey) => tooBigHere(k) || (phone && TOO_BIG_FOR_PHONE.includes(k))
+  const ios = isIOS()
+  const cloudOn = useCloud((x) => !!x.prefs?.key)
+  const [anyway, setAnyway] = useState(false)
+  // На iPhone с облачным ключом модель на устройстве не нужна: не предлагаем её, чтобы не занимать память
+  const skipLocal = ios && cloudOn && !anyway && b.status !== 'ready' && b.status !== 'loading' && !b.crashed
   const smaller: ModelKey = d?.recommend && !tooBig(d.recommend) ? d.recommend : 'lite'
   // Выбранная раньше модель на телефоне слишком большая: в выборе сразу стоит подходящая
   useEffect(() => { if (!b.crashed && b.status !== 'ready' && b.status !== 'loading' && tooBig(b.prefs.model)) choose(smaller) }, [b.crashed, b.status, b.prefs.model, smaller]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -45,7 +51,14 @@ export function BrainCard() {
         </div>
       )}
 
-      {d && (d.webgpu || builtin) && b.status !== 'ready' && b.status !== 'loading' && !b.crashed && (
+      {skipLocal && (
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="note ai">Облачный ИИ подключён, поэтому модель на iPhone не нужна: она занимает память, а думает слабее.</div>
+          <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setAnyway(true)}>Всё равно включить лёгкую модель (600 МБ)</button>
+        </div>
+      )}
+
+      {!skipLocal && d && (d.webgpu || builtin) && b.status !== 'ready' && b.status !== 'loading' && !b.crashed && (
         <>
           <div className="field">
             <span className="label">Модель</span>
@@ -95,7 +108,7 @@ export function BrainCard() {
                   </button>
                 ))}
               </div>
-              <span className="small muted">Чем больше модель, тем умнее и тем дольше думает.{phone ? ' «Максимум» и «Профи» на телефоне не помещаются в память, поэтому их здесь нет. Для больших целей подключите облачный ИИ ниже.' : ''}</span>
+              <span className="small muted">Чем больше модель, тем умнее и тем дольше думает.{ios ? ' На iPhone в память помещается только лёгкая модель. Для больших целей подключите облачный ИИ ниже.' : phone ? ' «Максимум» и «Профи» на телефоне не помещаются в память, поэтому их здесь нет. Для больших целей подключите облачный ИИ ниже.' : ''}</span>
             </div>
           )}
           <label className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10 }}>

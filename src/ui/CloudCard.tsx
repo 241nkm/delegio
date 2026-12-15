@@ -60,7 +60,8 @@ export function CloudCard() {
           )}
           <div className="field">
             <label htmlFor="c-key">Ключ</label>
-            <input id="c-key" className="inp" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Вставьте ключ" autoComplete="off" spellCheck={false} />
+            {/* Не type=password: iPhone подставляет туда сохранённые пароли вместо ключа */}
+            <input id="c-key" name="ai-api-key" className="inp" type="text" inputMode="text" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Вставьте ключ" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} data-1p-ignore data-lpignore="true" style={{ fontFamily: 'ui-monospace, monospace', fontSize: 14 }} />
           </div>
           {c.error && <div className="note warn">{c.error}{c.detail && <span className="tiny" style={{ display: 'block', marginTop: 6, opacity: 0.8, wordBreak: 'break-word' }}>Ответ сервиса: {c.detail}</span>}</div>}
           <div className="row" style={{ alignItems: 'center' }}>

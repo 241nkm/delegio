@@ -207,8 +207,17 @@ export function isPhone(): boolean {
   const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } }
   return nav.userAgentData?.mobile ?? (/Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1))
 }
+/** iPhone и iPad: Safari даёт странице меньше памяти, чем Android. */
+export function isIOS(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+}
 /** Модели, которые не помещаются в память телефона. */
 export const TOO_BIG_FOR_PHONE: ModelKey[] = ['max', 'pro']
+/** На iPhone не выдерживает даже «Умная» 1,3 ГБ: остаётся только лёгкая. */
+export function tooBigHere(k: ModelKey): boolean {
+  return (isIOS() && k !== 'lite') || (isPhone() && TOO_BIG_FOR_PHONE.includes(k))
+}
 
 export const CRASH_TEXT = 'Прошлый раз приложение закрылось, пока загружалась модель: похоже, ей не хватило памяти. Я не стал загружать её снова. Выберите модель меньше или удалите эту, чтобы освободить место.'
 
@@ -294,7 +303,7 @@ export function boot() {
   if (!prefs.on) { unmark(); return }
   // Прошлая загрузка оборвалась (приложение вылетело) или на телефоне включена слишком большая модель:
   // не грузим сами, иначе вылет повторится при каждом запуске
-  const crashed = prefs.backend === 'webllm' ? crashedOn() ?? (isPhone() && TOO_BIG_FOR_PHONE.includes(prefs.model) ? prefs.model : null) : null
+  const crashed = prefs.backend === 'webllm' ? crashedOn() ?? (tooBigHere(prefs.model) ? prefs.model : null) : null
   if (crashed) {
     unmark()
     set({ status: 'error', error: CRASH_TEXT, crashed: prefs.model })
