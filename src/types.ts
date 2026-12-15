@@ -87,6 +87,20 @@ export interface Task {
   promise?: { text: string; at: string; due?: string }
   /** Картинка в кольце ленты, если владелец выбрал сам (ключ из STORY_ICONS). Пусто — лицо исполнителя или значок сферы. */
   icon?: string
+  /** Своё фото дела в кольце: маленькая сжатая картинка (data URL). Важнее значка. */
+  photo?: string
+  /** Фото, видео и файлы по делу. Сами файлы лежат на устройстве (lib/media.ts, IndexedDB), здесь — ссылки. */
+  media?: MediaRef[]
+}
+
+export interface MediaRef {
+  id: string
+  kind: 'image' | 'video' | 'file'
+  name: string
+  size: number
+  at: string
+  /** Маленькое превью для ленты и кольца (data URL), у видео и файлов может не быть. */
+  thumb?: string
 }
 
 export type PlaceKey = 'home' | 'work'
@@ -127,6 +141,10 @@ export interface Person {
   /** Когда ассистент последний раз подсказывал владельцу похвалить этого ребёнка: не чаще раза в неделю. */
   praisedAt?: string
   color: string
+  /** Фото человека (маленькое, data URL). Позже — из его профиля в приложении. */
+  photo?: string
+  /** Логин человека в приложении: по нему отправим приглашение, когда заработает связь приложений. */
+  login?: string
 }
 
 export interface Message {
