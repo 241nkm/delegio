@@ -94,7 +94,7 @@ function GroupSheet({ g, fresh, onClose }: { g: Group; fresh: boolean; onClose: 
                 const on = g.memberIds.includes(p.id)
                 return (
                   <button key={p.id} className={`fperson ${on ? 'on' : 'off'}`} aria-pressed={on} onClick={() => s.toggleMember(g.id, p.id)} aria-label={`${p.name}: ${on ? 'в группе' : 'не в группе'}`}>
-                    <span className="fp-av" style={{ background: faceBg(p.color) }}>{initials(p.name)}{on && <b>✓</b>}</span>
+                    <span className="fp-av" style={{ background: faceBg(p.color) }}>{p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}{on && <b>✓</b>}</span>
                     <span className="fp-n">{firstName(p.name)}</span>
                   </button>
                 )

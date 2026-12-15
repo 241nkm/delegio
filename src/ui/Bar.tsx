@@ -14,7 +14,7 @@ import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
 import { askJson, useBrain } from '../ai/brain/engine'
 
-interface Recognition {
+export interface Recognition {
   lang: string
   interimResults: boolean
   continuous: boolean
@@ -26,7 +26,7 @@ interface Recognition {
   abort?(): void
 }
 
-function recognition(): Recognition | null {
+export function recognition(): Recognition | null {
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
   const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
   return Ctor ? new Ctor() : null
@@ -67,7 +67,8 @@ function describe(r: ParseResult, s: State): { kind: string; text: string } {
 }
 
 /** Лист нового дела: открывается большой кнопкой внизу. voice — сразу слушать голос. */
-export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void }) {
+/** held — большую кнопку нажали и держат: отпустили — запись закончена. */
+export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: boolean; onClose: () => void }) {
   const tab = useStore((s) => s.ui.tab)
   const more = useStore((s) => s.ui.more)
   const prefill = useStore((s) => s.ui.prefill)
@@ -89,18 +90,102 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
   const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  // Микрофон гасим сами: на телефонах распознавание иногда не заканчивается само,
-  // и браузер держит микрофон включённым (оранжевый значок сверху), а лист пишет «Слушаю».
-  const hush = (hard = false) => {
-    window.clearTimeout(timer.current)
+  // Запись идёт, пока человек сам её не закончит: паузы на подумать её не обрывают.
+  // Телефон сам завершает распознавание после короткой тишины, поэтому мы тихо перезапускаем его
+  // и дописываем к уже сказанному. Заканчивает запись «Готово», отпущенная кнопка (если держали)
+  // или долгая тишина: 12 секунд в начале, 10 секунд после последнего слова.
+  const active = useRef(false)
+  const said = useRef({ base: '', done: '' })
+  const [hold, setHold] = useState<null | 'hold' | 'locked'>(null)
+  const holdRef = useRef<{ y: number; at: number } | null>(null)
+  const pressed = useRef(false)
+  const join = (...xs: string[]) => xs.map((x) => x.trim()).filter(Boolean).join(' ')
+  const stopRec = (hard: boolean) => {
     const r = rec.current
     rec.current = null
-    if (r) {
-      r.onresult = null; r.onerror = null; r.onend = null
-      try { if (hard && r.abort) r.abort(); else r.stop() } catch { /* уже остановлен */ }
-      if (!hard) window.setTimeout(() => { try { r.abort?.() } catch { /* уже остановлен */ } }, 1200)
-    }
+    if (!r) return
+    r.onresult = null; r.onerror = null; r.onend = null
+    try { if (hard && r.abort) r.abort(); else r.stop() } catch { /* уже остановлен */ }
+    if (!hard) window.setTimeout(() => { try { r.abort?.() } catch { /* уже остановлен */ } }, 1200)
+  }
+  /** Закончить запись. Сказанное остаётся в поле: его можно поправить, дописать или отправить. */
+  const hush = (hard = false) => {
+    window.clearTimeout(timer.current)
+    active.current = false
+    holdRef.current = null
+    setHold(null)
+    stopRec(hard)
     setListening(false)
+  }
+  const quiet = (ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { if (active.current && !holdRef.current) hush() }, ms) }
+
+  const listen = () => {
+    const r = recognition()
+    if (!r) { hush(true); return }
+    rec.current = r
+    r.lang = 'ru-RU'
+    r.interimResults = true
+    r.continuous = true
+    let mine = ''
+    r.onresult = (e) => {
+      let fin = ''
+      let all = ''
+      for (let i = 0; i < e.results.length; i++) {
+        all += e.results[i][0].transcript
+        if (e.results[i].isFinal) fin = all
+      }
+      mine = fin
+      setText(join(said.current.base, said.current.done, all))
+      quiet(10000)
+    }
+    r.onerror = (e) => {
+      if (e.error === 'aborted' || e.error === 'no-speech') return // перезапустим в onend
+      hush(true)
+      useStore.getState().say(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Нет доступа к микрофону. Разрешите его в браузере или наберите текстом' : 'Связь с распознаванием прервалась. Сказанное сохранил: допишите голосом или текстом')
+    }
+    r.onend = () => {
+      said.current.done = join(said.current.done, mine)
+      if (rec.current !== r) return
+      rec.current = null
+      // Телефон закончил сам, а человек ещё говорит или думает: продолжаем слушать
+      if (active.current) window.setTimeout(() => { if (active.current && !rec.current) listen() }, 150)
+      else setListening(false)
+    }
+    try { r.start() } catch { hush(true) }
+  }
+
+  /** Начать запись. append — дописать к тому, что уже есть в поле. */
+  const mic = (opts: { append?: boolean; hold?: boolean } = {}) => {
+    if (listening && !opts.hold) { hush(); return }
+    stopRec(true)
+    if (!recognition()) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
+    said.current = { base: opts.append ? text : '', done: '' }
+    if (!opts.append) setText('')
+    active.current = true
+    setListening(true)
+    if (opts.hold) { holdRef.current = { y: -1, at: Date.now() }; setHold('hold') }
+    listen()
+    quiet(12000)
+  }
+
+  // Как в мессенджерах: держите кнопку и говорите, отпустили — запись закончена.
+  // Сдвинули палец вверх — запись закрепилась, можно говорить долго без пальца на экране.
+  const press = (e: { clientY: number }) => {
+    holdRef.current = { y: e.clientY, at: Date.now() }
+  }
+  const drag = (e: { clientY: number }) => {
+    const h = holdRef.current
+    if (!h || hold === 'locked') return
+    if (h.y < 0) h.y = e.clientY
+    if (h.y - e.clientY > 60) { holdRef.current = null; setHold('locked'); quiet(10000) }
+  }
+  const release = () => {
+    const h = holdRef.current
+    if (!h) return
+    holdRef.current = null
+    // Короткое нажатие — обычная запись до «Готово»; долгое удержание — отпустили, значит закончили
+    if (Date.now() - h.at < 400) { setHold(null); quiet(10000) }
+    else hush()
   }
 
   const parse = (raw: string, pick = true): ParseResult => {
@@ -209,49 +294,6 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
     return () => { document.removeEventListener('visibilitychange', away); hush(true) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mic = () => {
-    if (listening) { hush(); return }
-    hush(true)
-    const r = recognition()
-    if (!r) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
-    rec.current = r
-    r.lang = 'ru-RU'
-    r.interimResults = true
-    r.continuous = false
-    let final = ''
-    let all = ''
-    // Тишина: 8 секунд без слов в начале, 2,5 секунды после последнего слова — заканчиваем сами
-    const quiet = (ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { if (final.trim() || all.trim()) setText((final || all).trim()); hush() }, ms) }
-    r.onresult = (e) => {
-      all = ''
-      let done = true
-      for (let i = 0; i < e.results.length; i++) {
-        all += e.results[i][0].transcript
-        if (e.results[i].isFinal) final = all
-        else done = false
-      }
-      setText(all)
-      // Фраза закончена: больше не слушаем, показываем, как понял
-      if (done && final.trim()) { setText(final.trim()); hush() }
-      else quiet(2500)
-    }
-    r.onerror = (e) => {
-      if (e.error === 'aborted') { hush(true); return }
-      hush(true)
-      useStore.getState().say(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Нет доступа к микрофону. Разрешите его в браузере или наберите текстом' : 'Не расслышал. Повторите или наберите текстом')
-    }
-    r.onend = () => {
-      window.clearTimeout(timer.current)
-      rec.current = null
-      setListening(false)
-      // Сказанное не уходит сразу: человек видит, как ассистент понял фразу, и подтверждает одной кнопкой
-      if (final.trim()) setText(final.trim())
-    }
-    setText('')
-    setListening(true)
-    try { r.start(); quiet(8000) } catch { hush(true) }
-  }
-
   const examples = more === 'money' ? ['Потратил 2500 на продукты', 'Получил 150 000 зарплата']
     : more === 'calendar' ? ['Встреча с банком завтра в 15:00', 'Созвон с командой в пятницу в 11:00']
     : tab === 'people' && !more ? [introExample, ...(someone ? [`Запомни, что ${firstName(someone)} в отпуске до 20-го`] : [])]
@@ -261,8 +303,18 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
   // Открыли большой кнопкой: сразу слушаем (жест пользователя ещё действует), иначе ставим курсор в поле
   useLayoutEffect(() => {
     if (prefill !== null) return
-    if (voice && recognition()) mic()
-    else input.current?.focus()
+    if (voice && recognition() && !held) { mic(); return }
+    if (voice && recognition()) {
+      // Большую кнопку могли нажать и держать: тогда отпустили — закончили, повели вверх — закрепили
+      mic({ hold: true })
+      const up = () => release()
+      const move = (e: PointerEvent) => drag(e)
+      window.addEventListener('pointerup', up, { once: true })
+      window.addEventListener('pointercancel', up, { once: true })
+      window.addEventListener('pointermove', move)
+      return () => { window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); window.removeEventListener('pointermove', move) }
+    }
+    input.current?.focus()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && !heard.r.recur && !heard.r.place && heard.r.title.split(' ').length >= 3
@@ -292,24 +344,33 @@ export function Bar({ voice, onClose }: { voice: boolean; onClose: () => void })
               placeholder="Что, кому и когда"
             />
           )}
-          {/* Одна кнопка микрофона: если текст уже есть, она надиктовывает заново. Записывает большая кнопка внизу */}
-          <button className={`mic ${listening ? 'live' : ''}`} onClick={mic} aria-label={listening ? 'Остановить запись' : text.trim() ? 'Надиктовать заново' : 'Сказать голосом'} title={text.trim() && !listening ? 'Надиктовать заново' : undefined}><Mic size={22} strokeWidth={1.9} /></button>
+          {/* Одна кнопка микрофона, без стрелки: записывает большая кнопка внизу. Если текст уже есть, микрофон надиктовывает заново */}
+          <button className={`mic ${listening ? 'live' : ''}`} style={{ touchAction: 'none' }}
+            onPointerDown={(e) => { if (listening) return; pressed.current = true; e.currentTarget.setPointerCapture(e.pointerId); mic({ hold: true }); press(e) }}
+            onPointerMove={drag} onPointerUp={release} onPointerCancel={release}
+            onClick={() => { if (pressed.current) { pressed.current = false; return } if (listening) hush() }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (listening) hush(); else { mic(); setHold(null); holdRef.current = null } } }}
+            aria-label={listening ? 'Закончить запись' : text.trim() ? 'Надиктовать заново: нажмите или держите' : 'Сказать голосом: нажмите или держите'}><Mic size={22} strokeWidth={1.9} /></button>
         </div>
         <div className="under">
           {grp && !listening ? (
             <span className="heard"><b>Всей группе «{grp.group.name}»</b> · {grpCount} {plural(grpCount, ['человек', 'человека', 'человек'])} · {grpWhen}</span>
           ) : heard && !listening ? (
-            <span className="heard">
-              <b>{project ? 'Проект' : heard.kind}</b>
-              {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text ? ` · ${heard.text}` : ''}
-              {!project && sense?.note && think?.title === title && <span className="sense-note">{sense.note}</span>}
-              {thinking && <span className="sense-think blink"> · думаю над делом…</span>}
-            </span>
+            <>
+              <span className="heard">
+                <b>{project ? 'Проект' : heard.kind}</b>
+                {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text ? ` · ${heard.text}` : ''}
+                {!project && sense?.note && think?.title === title && <span className="sense-note">{sense.note}</span>}
+                {thinking && <span className="sense-think blink"> · думаю над делом…</span>}
+              </span>
+              {recognition() && <button className="pill" onClick={() => mic({ append: true })}>+ Дописать голосом</button>}
+            </>
           ) : !listening ? (
             examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
           ) : (
             <>
-              <span className="heard">Говорите. Когда закончите, покажу, как понял</span>
+              <span className="heard">{hold === 'hold' ? 'Говорите, пока держите. Отпустите, чтобы закончить, или сдвиньте вверх, чтобы не держать' : 'Говорите сколько нужно: паузы не обрывают запись. Когда закончите, нажмите «Готово»'}</span>
+              {hold !== 'hold' && <button className="btn accent rec-done" onClick={() => hush()}>Готово</button>}
               <button className="pill" onClick={() => { hush(true); setTimeout(() => input.current?.focus(), 50) }}>Набрать текстом</button>
             </>
           )}

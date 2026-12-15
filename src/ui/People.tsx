@@ -9,10 +9,15 @@ import { isOverdue, riskOf, sortTasks } from '../core/metrics'
 import { handoff, isPending, phoneDigits, telegramNick } from '../core/channels'
 import { inviteLink } from '../core/telegram'
 import { insightOf, nowOf, pulseOf, tasksOf, toneOf, trendMark, type Pulse } from '../core/pulse'
-import { dayDiff, firstName, fmtDue, fmtTime } from '../lib/format'
+import { dayDiff, firstName, fmtDue, fmtTime, initials } from '../lib/format'
 import { channelName, messageState, useStore } from '../store'
 import type { Autonomy, Channel, Person, Task } from '../types'
 import { GroupStrip } from './Groups'
+import { PersonIntake } from './PersonIntake'
+import { Camera, Mic } from 'lucide-react'
+import { PhotoPick } from './Media'
+import { faceBg } from './Story'
+import { RoleWheel } from './PersonIntake'
 import { buildStories } from '../core/stories'
 import { Ring, ringLabel, SendButtons, Sheet, Spark, useNow } from './kit'
 
@@ -95,6 +100,7 @@ export function People() {
     [people, tasks, now],
   )
   const me = useMemo(() => pulseOf(null, tasks, now), [tasks, now])
+  const [intake, setIntake] = useState(false)
   const toggle = (id: string) => useStore.setState((s) => ({ ui: { ...s.ui, focusPersonId: s.ui.focusPersonId === id ? null : id } }))
 
   return (
@@ -116,9 +122,10 @@ export function People() {
             } catch { a().say('Контакты недоступны. Добавьте человека вручную') }
           }}>Из контактов телефона</button>
         )}
-        <button className="btn line" onClick={() => { if (!a().roomForPerson()) return; const p = a().addPerson({ name: 'Новый человек' }); a().openPerson(p.id) }}>Добавить человека</button>
-        <span className="small muted">или расскажите о нём большой кнопкой внизу: «Лейла — моя сестра, юрист»</span>
+        <button className="btn big ik-open" onClick={() => setIntake(true)}><Mic size={20} /> Рассказать о человеке</button>
+        <button className="link muted" onClick={() => { if (!a().roomForPerson()) return; const p = a().addPerson({ name: 'Новый человек' }); a().openPerson(p.id) }}>Заполнить вручную</button>
       </div>
+      {intake && <PersonIntake onClose={() => setIntake(false)} />}
     </section>
   )
 }
@@ -218,6 +225,7 @@ export function PersonSheet({ person }: { person: Person }) {
   const [reply, setReply] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [skill, setSkill] = useState('')
+  const [hints, setHints] = useState(false)
   const chat = messages.filter((m) => m.personId === person.id).slice(-12)
   const via = handoff(person, '').via
   // Подсказка, каких данных не хватает, чтобы сообщение открывалось сразу в нужном чате
@@ -244,7 +252,10 @@ export function PersonSheet({ person }: { person: Person }) {
   return (
     <Sheet title="Профиль" onClose={() => a().openPerson(null)}>
       <div className="row" style={{ gap: 14, flexWrap: 'nowrap' }}>
-        <Ring pct={pulse.pct} tone={toneOf(pulse.pct)} label={ringLabel(person.name)} />
+        <PhotoPick className="pphoto" label={person.photo ? 'Сменить фото' : 'Добавить фото'} onPick={(url) => set({ photo: url })}>
+          {person.photo ? <img src={person.photo} alt="" /> : <span className="pphoto-ini" style={{ background: faceBg(person.color) }}>{initials(person.name)}</span>}
+          <span className="pphoto-cam"><Camera size={14} /></span>
+        </PhotoPick>
         <div className="grow">
           <input ref={nameRef} className="title-inp" value={person.name} onChange={(e) => set({ name: e.target.value })} aria-label="Имя" placeholder="Имя" />
           <div className="small muted">{pulse.pct === null
@@ -252,13 +263,14 @@ export function PersonSheet({ person }: { person: Person }) {
             : `Вовремя ${pulse.pct}% за 8 недель · в работе ${pulse.active}${pulse.planned ? ` · в планах ${pulse.planned}` : ''}${pulse.overdueNow ? ` · просрочено ${pulse.overdueNow}` : ''}`}</div>
         </div>
       </div>
+      <button className="btn big ik-save" onClick={() => { a().openPerson(null); a().prefill(`${firstName(person.name)}, `) }}>Поручить дело</button>
       <div className="note">{insightOf(pulse, person, tasks, now)}</div>
       <PulseChart pulse={pulse} />
 
       <div className="two">
         <div className="field">
           <label htmlFor="p-role">Кто это для вас</label>
-          <input id="p-role" className="inp" value={person.role} onChange={(e) => set({ role: e.target.value })} placeholder="Сестра, риелтор" />
+          <RoleWheel id="p-role" value={person.role} onChange={(role) => set({ role })} />
         </div>
         <div className="field">
           <label htmlFor="p-space">Где</label>
@@ -269,9 +281,9 @@ export function PersonSheet({ person }: { person: Person }) {
       </div>
 
       <div className="field">
-        <span className="label">Чем может помочь. По этим навыкам я подсказываю, кому поручить</span>
+        <span className="label">Чем может помочь{!hints && <button className="link" style={{ padding: '0 0 0 8px', fontSize: 13 }} onClick={() => setHints(true)}>подсказать</button>}</span>
         <div className="pills">
-          {[...SKILL_HINTS, ...custom].map((s) => {
+          {(hints ? [...SKILL_HINTS, ...custom] : person.skills).map((s) => {
             const on = person.skills.includes(s)
             return <button key={s} className={`pill ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => set({ skills: on ? person.skills.filter((x) => x !== s) : [...person.skills, s] })}>{s}</button>
           })}
@@ -293,6 +305,11 @@ export function PersonSheet({ person }: { person: Person }) {
           <label htmlFor="p-contact">Номер или ник</label>
           <input id="p-contact" className="inp" value={person.contact ?? ''} onChange={(e) => set({ contact: e.target.value })} placeholder="+7… или @ник" />
         </div>
+      </div>
+      <div className="field">
+        <label htmlFor="p-login">Логин в приложении</label>
+        <input id="p-login" className="inp" value={person.login ?? ''} onChange={(e) => set({ login: e.target.value.replace(/^@/, '').trim() || undefined })} placeholder="ник, который он сам придумал" autoCapitalize="off" autoCorrect="off" />
+        <span className="tiny muted">Когда заработает связь приложений, по логину придёт приглашение, и поручения будут видны у него в приложении.</span>
       </div>
       <div className="field">
         <span className="label">Обращение</span>

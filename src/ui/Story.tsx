@@ -3,7 +3,7 @@
 // На кольце один знак: синяя точка — ваш ход, жёлтый треугольник — застряло. Нет знака — всё идёт.
 
 import {
-  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Mic, Bell, Check, Clock, Maximize2, Pencil, Send, UserPlus,
+  BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Mic, Bell, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
   Plane, Plus, Presentation, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
@@ -17,6 +17,7 @@ import { useStore } from '../store'
 import type { Person } from '../types'
 import { Sheet } from './kit'
 import { Picker } from './Assign'
+import { MediaSection, PhotoPick } from './Media'
 
 export const STORY_ICONS: Record<string, LucideIcon> = {
   work: Briefcase, home: HomeIcon, doc: FileText, cart: ShoppingCart, book: BookOpen, car: Car,
@@ -40,16 +41,17 @@ type S = ReturnType<typeof useStore.getState>
 const C = (r: number) => 2 * Math.PI * r
 
 /** Что внутри кольца: своя картинка, лицо исполнителя или значок сферы. */
-function face(it: LineItem, s: S): { icon?: string; person?: Person } {
+function face(it: LineItem, s: S): { icon?: string; person?: Person; photo?: string } {
   const r = it.ring
   const t = r.taskId ? s.tasks.find((x) => x.id === r.taskId) : undefined
   const g = r.kind === 'goal' ? s.goals.find((x) => x.id === r.goalId) : undefined
   const own = r.kind === 'goal' ? g?.icon : t?.icon
+  if (t?.photo) return { photo: t.photo }
   if (own && STORY_ICONS[own]) return { icon: own }
   if (r.kind === 'memo') return { icon: topicOf(r.title) ?? 'date' }
   if (r.kind === 'goal') return { icon: topicOf(g?.title ?? r.title) ?? 'flag' }
   const p = t?.assigneeId ? s.people.find((x) => x.id === t.assigneeId) : undefined
-  if (p) return { person: p }
+  if (p) return { person: p, photo: p.photo }
   // Своё дело: значок по смыслу («резина» → машина), иначе нейтральный значок дела, а не портфель сферы
   const topic = topicOf(`${r.title} ${t?.notes ?? ''}`)
   if (topic) return { icon: topic }
@@ -80,7 +82,8 @@ export function StoryRing({ it, s, size = 84 }: { it: LineItem; s: S; size?: num
       )}
       <span className="sgap">
         <span className="sface" style={{ width: inner, height: inner, background: f.person ? faceBg(f.person.color) : ICON_BG[f.icon ?? 'work'] }}>
-          {f.person ? <span className="sini" style={{ fontSize: Math.round(inner * 0.32) }}>{initials(f.person.name)}</span>
+          {f.photo ? <img className="sphoto" src={f.photo} alt="" />
+            : f.person ? <span className="sini" style={{ fontSize: Math.round(inner * 0.32) }}>{initials(f.person.name)}</span>
             : Icon ? <Icon size={Math.round(inner * 0.42)} color="#FFF" strokeWidth={2} /> : null}
         </span>
       </span>
@@ -89,6 +92,15 @@ export function StoryRing({ it, s, size = 84 }: { it: LineItem; s: S; size?: num
           <svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.2l3.8 7H1.2z" fill="#FFF" /></svg>
         </span>
       )}
+    </span>
+  )
+}
+
+/** Лицо человека: фото, если есть, иначе инициалы на цветном градиенте. */
+export function Face({ p, size, className = '' }: { p: Person; size: number; className?: string }) {
+  return (
+    <span className={`face ${className}`} style={{ width: size, height: size, background: p.photo ? undefined : faceBg(p.color), fontSize: Math.round(size * 0.34) }}>
+      {p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}
     </span>
   )
 }
@@ -130,7 +142,7 @@ export function FilterButton({ f, s, onOpen, onReset }: { f: StoryFilter; s: S; 
     return (
       <span className="fbtn on">
         <button className="fbtn-main" onClick={onOpen} aria-label={`Фильтр: дела с ${p?.name ?? ''}. Сменить`}>
-          {p && <span className="fav" style={{ background: p.color }}>{initials(p.name)}</span>}
+          {p && <span className="fav" style={{ background: p.color }}>{p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}</span>}
           С {withName(firstName(p?.name ?? ''))}
         </button>
         <button className="fbtn-x" onClick={onReset} aria-label="Показать все дела"><X size={16} strokeWidth={2.4} /></button>
@@ -170,7 +182,7 @@ export function FilterSheet({ f, s, people, onPick, onClose }: {
         return (
           <button key={x.id} className={`fperson ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick({ kind: 'person', id: x.id })}
             aria-label={`${p.name}: ${x.n} ${plural(x.n, ['дело', 'дела', 'дел'])}`}>
-            <span className="fp-av" style={{ background: faceBg(p.color) }}>{initials(p.name)}<b>{x.n}</b></span>
+            <span className="fp-av" style={{ background: faceBg(p.color) }}>{p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}<b>{x.n}</b></span>
             <span className="fp-n">{firstName(p.name)}</span>
           </button>
         )
@@ -245,7 +257,7 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
             <li key={x.task.id} className={`tl-i ${st}`}>
               <span className="tl-dot" aria-hidden="true" />
               <span className="tl-t"><b>{x.task.title}</b><span>{q ? firstName(q.name) : 'Вы'}{x.task.due ? ` · ${fmtDue(x.task.due, false, now)}` : ''}</span></span>
-              {q && <span className="tl-av" style={{ background: q.color }}>{initials(q.name)}</span>}
+              {q && <span className="tl-av" style={{ background: q.color }}>{q.photo ? <img src={q.photo} alt="" /> : initials(q.name)}</span>}
             </li>
           )
         })}
@@ -268,7 +280,7 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
   const chat = t ? s.messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled').slice(-2) : []
   const pick = (key: string) => {
     if (g) s.updateGoal(g.id, { icon: key })
-    else if (t) s.updateTask(t.id, { icon: key })
+    else if (t) s.updateTask(t.id, { icon: key, photo: undefined })
     setPics(false)
   }
 
@@ -320,7 +332,7 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
         {t && (
           <div className="sacts" role="group" aria-label="Действия">
             <button className="sact" onClick={() => setAssign(true)}>
-              <span className="sact-i">{p ? <span className="sact-av" style={{ background: faceBg(p.color) }}>{initials(p.name)}</span> : <UserPlus size={22} />}</span>
+              <span className="sact-i">{p ? <span className="sact-av" style={{ background: faceBg(p.color) }}>{p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}</span> : <UserPlus size={22} />}</span>
               {p ? firstName(p.name) : 'Поручить'}
             </button>
             <button className={`sact ${dates ? 'on' : ''}`} onClick={() => setDates((v) => !v)} aria-expanded={dates}>
@@ -361,13 +373,17 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
           </section>
         )}
 
+        {t && <MediaSection task={t} />}
+
         {pics ? (
           <div className="spics" role="group" aria-label="Картинка в кольце">
+            {t && <PhotoPick className="spic photo" label="Своё фото в кольце" onPick={(url) => { s.updateTask(t.id, { photo: url }, 'Фото в кольце'); setPics(false) }}><Camera size={20} /></PhotoPick>}
+            {t?.photo && <button className="spic photo" aria-label="Убрать фото" onClick={() => { s.updateTask(t.id, { photo: undefined }); setPics(false) }}><X size={20} /></button>}
             {Object.entries(STORY_ICONS).map(([k, I]) => (
               <button key={k} className="spic" style={{ background: ICON_BG[k] }} onClick={() => pick(k)} aria-label={`Картинка: ${k}`}><I size={20} color="#FFF" /></button>
             ))}
           </div>
-        ) : (r.kind !== 'memo' && <button className="link muted" onClick={() => setPics(true)}>Сменить картинку в кольце</button>)}
+        ) : (r.kind !== 'memo' && <button className="link muted" onClick={() => setPics(true)}>Фото или значок в кольце</button>)}
 
         <div className="sfoot">
           {g && <button className="btn dark big" onClick={() => s.openGoal(g.id)}>Весь план</button>}

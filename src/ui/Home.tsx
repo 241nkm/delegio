@@ -453,7 +453,7 @@ function PostCard({ p, s, now }: { p: Post; s: ReturnType<typeof useStore.getSta
   return (
     <article className={`post ${p.kind}`}>
       <div className="post-h">
-        <span className={`post-av ${p.kind === 'reply' ? 'hot' : ''}`}><span style={{ background: person ? faceBg(person.color) : 'linear-gradient(135deg,#4B3FF0,#B23CFF)' }}>{person ? initials(person.name) : 'Я'}</span></span>
+        <span className={`post-av ${p.kind === 'reply' ? 'hot' : ''}`}><span style={{ background: person ? faceBg(person.color) : 'linear-gradient(135deg,#4B3FF0,#B23CFF)' }}>{person?.photo ? <img src={person.photo} alt="" /> : person ? initials(person.name) : 'Я'}</span></span>
         <span className="grow"><b>{person ? person.name : 'Вы'}</b><span>{sp ? sp.name : ''}{t?.goalId ? ` · ${s.goals.find((x) => x.id === t.goalId)?.title ?? ''}` : ''}</span></span>
       </div>
       <button className="post-m" style={p.kind === 'reply' ? { background: POST_BG[hash(p.id) % POST_BG.length] } : undefined} onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
