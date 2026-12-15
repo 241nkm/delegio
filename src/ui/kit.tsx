@@ -169,7 +169,7 @@ export interface OwnerOption {
  * Метка исполнителя: «Сделаю я» (ассистент), «Вы» или «→ Имя».
  * Нажатие на метку переключает по кругу, стрелка рядом открывает полный список людей.
  */
-export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups }: {
+export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups, onAdd }: {
   kind: 'ai' | 'me' | 'them' | 'gap'
   text: string
   /** Пояснение к метке, если короткого текста мало. */
@@ -179,12 +179,15 @@ export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups
   onPick?: (id: string) => void
   /** Подписи групп в списке: индекс первого пункта группы → заголовок. */
   groups?: Record<number, string>
+  /** Добавить нового человека прямо из списка и сразу поручить ему. */
+  onAdd?: (name: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [name, setName] = useState('')
   const wrap = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
-    const close = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false) }
+    const close = (e: MouseEvent | TouchEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false) }
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', esc)
@@ -198,6 +201,7 @@ export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups
       {options && onCycle && <button className="owner-more" onClick={() => setOpen((v) => !v)} aria-label="Выбрать исполнителя из списка" aria-expanded={open}>▾</button>}
       {open && options && (
         <div className="pop" role="menu">
+          <div className="pop-head">Кто делает?</div>
           {options.map((o, i) => (
             <div key={o.id}>
               {groups?.[i] && <div className="cap">{groups[i]}</div>}
@@ -207,6 +211,12 @@ export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups
               </button>
             </div>
           ))}
+          {onAdd && (
+            <form className="pop-add" onSubmit={(e) => { e.preventDefault(); if (name.trim()) { onAdd(name.trim()); setName(''); setOpen(false) } }}>
+              <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="Новый человек: имя" aria-label="Имя нового человека" />
+              <button className="btn dark" type="submit" disabled={!name.trim()}>Поручить</button>
+            </form>
+          )}
         </div>
       )}
     </div>

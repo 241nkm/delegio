@@ -98,6 +98,16 @@ export function Project({ goal }: { goal: Goal }) {
   const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const [adding, setAdding] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [newName, setNewName] = useState('')
+  const renamePhase = (from: string, to: string) => {
+    const name = to.trim()
+    setRenaming(null)
+    if (!name || name === from || goal.phases?.includes(name)) return
+    a().updateGoal(goal.id, { phases: (goal.phases ?? []).map((x) => (x === from ? name : x)) })
+    for (const t of list) if (t.phase === from) a().updateTask(t.id, { phase: name })
+    setToggled((m) => ({ ...m, [name]: true }))
+  }
 
   const phases = useMemo(() => {
     const names = goal.phases?.length ? [...goal.phases] : []
@@ -199,10 +209,17 @@ export function Project({ goal }: { goal: Goal }) {
             <div className="phase" key={ph.name}>
               <div className="rail" aria-hidden="true"><span className={`n ${all ? 'done' : i > current && current >= 0 ? 'wait' : ''}`}>{all ? <CheckIcon size={13} strokeWidth={3} /> : i + 1}</span></div>
               <div className="body">
-                <button className="head" onClick={() => setToggled((m) => ({ ...m, [ph.name]: !open }))} aria-expanded={open}>
-                  <h3>{ph.name}</h3>
-                  <span className="when">{done} из {ph.tasks.length}{from && to ? ` · ${fmtRange(from, to, now)}` : ''} {open ? '▴' : '▾'}</span>
-                </button>
+                {renaming === ph.name ? (
+                  <form className="row" style={{ paddingBottom: 6 }} onSubmit={(e) => { e.preventDefault(); renamePhase(ph.name, newName) }}>
+                    <input className="inp grow" style={{ flex: '1 1 180px' }} autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="Название этапа" />
+                    <button className="btn dark" type="submit">Сохранить</button>
+                  </form>
+                ) : (
+                  <button className="head" onClick={() => setToggled((m) => ({ ...m, [ph.name]: !open }))} aria-expanded={open}>
+                    <h3>{ph.name}</h3>
+                    <span className="when">{done} из {ph.tasks.length}{from && to ? ` · ${fmtRange(from, to, now)}` : ''} {open ? '▴' : '▾'}</span>
+                  </button>
+                )}
                 {open && ph.tasks.map((t) => {
                   const person = people.find((x) => x.id === t.assigneeId)
                   const kind = t.by === 'assistant' ? 'ai' : person ? 'them' : 'me'
@@ -213,7 +230,7 @@ export function Project({ goal }: { goal: Goal }) {
                     <div className="step" key={t.id}>
                       <Check on={t.status === 'done'} ai={t.by === 'assistant'} label={t.status === 'done' ? `Вернуть в работу: ${t.title}` : `Готово: ${t.title}`}
                         onClick={t.by === 'assistant' ? undefined : () => a().setStatus(t.id, t.status === 'done' ? 'todo' : 'done')} />
-                      <OwnerLabel kind={kind} text={text} options={o?.list} groups={o?.groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} />
+                      <OwnerLabel kind={kind} text={text} options={o?.list} groups={o?.groups} onPick={(id) => a().setAssignee(t.id, id === 'me' ? undefined : id)} onAdd={(n) => { const p = a().addPerson({ name: n }); a().setAssignee(t.id, p.id) }} />
                       <button className="mid" onClick={() => a().openTask(t.id)}>
                         <div className={`ttl ${t.status === 'done' && t.by !== 'assistant' ? 'strike' : ''}`}>{t.title}</div>
                         {state.text && <div className={`sub ${state.cls === 'bad' ? 'bad' : state.cls === 'mid' ? 'tone-mid' : state.cls === 'ok' ? 'ok' : ''}`}>{state.text}</div>}
@@ -229,7 +246,10 @@ export function Project({ goal }: { goal: Goal }) {
                     <button className="btn line" type="button" onClick={() => { setAdding(null); setDraft('') }}>Отмена</button>
                   </form>
                 ) : (
-                  <button className="link muted" onClick={() => { setAdding(ph.name); setDraft('') }}>+ Шаг</button>
+                  <span className="row" style={{ gap: 16 }}>
+                    <button className="link" onClick={() => { setAdding(ph.name); setDraft('') }}>+ Шаг</button>
+                    {goal.phases?.includes(ph.name) && <button className="link muted" onClick={() => { setRenaming(ph.name); setNewName(ph.name) }}>Переименовать этап</button>}
+                  </span>
                 ))}
               </div>
             </div>
