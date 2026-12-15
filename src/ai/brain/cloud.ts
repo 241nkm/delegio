@@ -48,7 +48,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'Google Gemini',
     about: 'Бесплатно, без карты, быстро и хорошо по-русски. Советую начать с него.',
     url: 'https://aistudio.google.com/apikey',
-    steps: ['Откройте страницу ключей Google AI Studio и войдите своим аккаунтом Google', 'Нажмите «Create API key» и согласитесь с условиями', 'Скопируйте ключ (начинается с AIza) и вставьте его ниже'],
+    steps: ['Откройте страницу ключей Google AI Studio и войдите своим аккаунтом Google', 'Нажмите «Create API key» и согласитесь с условиями', 'Скопируйте ключ (значок копирования рядом с ключом) и вставьте его ниже'],
     model: '',
   },
   {
@@ -138,7 +138,7 @@ export function classify(status: number, body: string): CloudError {
     : /SERVICE_DISABLED|has not been used in project|is disabled|API_DISABLED/i.test(all) ? 'disabled'
     : status === 429 && /limit:\s*0\b|free_tier|free tier/i.test(all) ? 'nofree'
     : status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(all) ? 'limit'
-    : status === 404 || /not found|is not supported for generateContent|NOT_FOUND|does not exist|model_not_found/i.test(all) ? 'model'
+    : status === 404 || /no longer available|not found|is not supported for generateContent|NOT_FOUND|does not exist|model_not_found/i.test(all) ? 'model'
     : status === 401 || status === 403 ? 'auth'
     : status >= 500 ? 'net'
     : 'bad'
@@ -240,7 +240,8 @@ export function geminiCandidates(names: string[]): string[] {
   return [...new Set(ok)].sort((a, b) => score(b) - score(a))
 }
 
-const FALLBACK_GEMINI = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest']
+// Запас, если список моделей не пришёл. 2.5 для новых ключей уже закрыта (404 «no longer available to new users»)
+const FALLBACK_GEMINI = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest']
 
 async function geminiModels(key: string): Promise<string[]> {
   let res: Response
@@ -273,7 +274,7 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
   const info = PROVIDERS.find((x) => x.id === input.provider)!
   const draft: CloudPrefs = { provider: input.provider, key, model: input.model?.trim() || info.model, base: input.base?.trim() ?? '', heavyOnly: useCloud.getState().prefs?.heavyOnly ?? false }
   try {
-    const tries = draft.provider === 'gemini' && !draft.model ? (await geminiModels(key)).slice(0, 8) : [draft.model]
+    const tries = draft.provider === 'gemini' && !draft.model ? (await geminiModels(key)).slice(0, 10) : [draft.model]
     let last: CloudError | null = null
     const seen: CloudError[] = []
     for (const model of tries) {
