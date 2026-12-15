@@ -12,6 +12,8 @@ export interface Article {
   at: string
   /** Тема, которая уходила наружу. */
   topic: string
+  /** Главный практический вопрос дела, на который отвечает статья. */
+  question?: string
   title: string
   lead: string
   paras: string[]
