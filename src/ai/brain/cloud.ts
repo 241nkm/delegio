@@ -216,7 +216,7 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string; /** Gemini ищет в Google (поиск Google внутри ответа). */ grounded?: boolean }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -228,6 +228,7 @@ async function gemini(p: CloudPrefs, c: Call): Promise<string> {
   const think = c.fast && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}
   const body = (cfg: object) => ({
     systemInstruction: { parts: [{ text: c.system }] },
+    ...(c.grounded ? { tools: [{ google_search: {} }] } : {}),
     contents: [{ role: 'user', parts: [...(c.image ? [{ inlineData: { mimeType: 'image/png', data: c.image } }] : []), { text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
     generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
@@ -349,16 +350,42 @@ async function timed(p: CloudPrefs, c: Call): Promise<string> {
 
 /** Если быстрый молчит дольше этого, параллельно спрашиваем следующего и берём первый ответ. */
 const HEDGE_MS = 2500
+/** DeepSeek главный и думает дольше Groq: запасного зовём, только если DeepSeek совсем завис. */
+const HEDGE_DEEPSEEK_MS = 9000
+
+/** Просьба найти что-то в интернете: свежие факты нужны из поиска, а не из памяти модели. */
+export const wantsSearch = (text: string) => /в\s+интернете|в\s+сети|загугл|погугл|поищи|найди|найти|узнай|свеж\S*\s+(?:данн|новост|цен)|актуальн/i.test(text)
+
+/** Gemini ищет в Google и коротко пересказывает найденное. Пусто, если Gemini нет или поиск не ответил. */
+async function searchFacts(query: string): Promise<string> {
+  const g = allKeys().filter(usable).find((p) => p.provider === 'gemini')
+  if (!g) return ''
+  try {
+    return (await once(g, {
+      system: 'Ты помощник по поиску. Найди в Google свежие точные факты по запросу и перескажи их по-русски коротко: цифры, названия, даты. Без вступлений.',
+      user: query, json: false, maxTokens: 700, timeoutMs: 20000, fast: true, grounded: true,
+    })).trim()
+  } catch { return '' }
+}
 
 /** Спросить облако. Идём по связке ключей: не ответил один (лимит, сбой, нет модели) — спрашиваем следующего.
  * Для быстрых ответов не ждём зависшего: через 2,5 с подключаем запасного и берём того, кто ответит первым.
  * Бросает CloudError, если не ответил никто; лимит ставит этот сервис на паузу на минуту. */
-export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review' }): Promise<string> {
+export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review'; search?: boolean }): Promise<string> {
   const route = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
   if (!route.length) throw new CloudError('off', 'auth')
+  // «Найди в интернете…»: сначала Gemini ищет в Google, потом главный ИИ (DeepSeek) отвечает по найденному
+  const search = c.role !== 'review' && (c.search ?? wantsSearch(c.user))
+  if (search && route[0].provider !== 'gemini') {
+    const facts = await searchFacts(c.user)
+    if (facts) c = { ...c, user: `${c.user}\n\nСвежие данные из поиска Google (опирайся на них, а не на память):\n${facts}` }
+  } else if (search && route[0].provider === 'gemini' && !c.json) {
+    c = { ...c, grounded: true }
+  }
+  const hedgeMs = route[0].provider === 'deepseek' ? HEDGE_DEEPSEEK_MS : HEDGE_MS
   if ((c.role ?? (c.fast ? 'fast' : 'heavy')) === 'fast' && route.length > 1 && !c.onDelta) {
     // Быстрый ответ: каждому не больше 12 с, запасной стартует, если первый молчит 2,5 с
-    const short = { ...c, timeoutMs: Math.min(c.timeoutMs, 12000) }
+    const short = { ...c, timeoutMs: Math.min(c.timeoutMs, route[0].provider === 'deepseek' ? 25000 : 12000) }
     return new Promise<string>((resolve, reject) => {
       let left = 2
       let done = false
@@ -368,7 +395,7 @@ export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review' })
       let second = false
       const start2 = () => { if (second || done) return; second = true; timed(route[1], short).then(win, fail) }
       timed(route[0], short).then(win, (e) => { start2(); fail(e) })
-      setTimeout(start2, HEDGE_MS)
+      setTimeout(start2, hedgeMs)
     }).catch(async (e) => {
       for (const p of route.slice(2)) { try { return await timed(p, c) } catch (x) { e = x } }
       throw e

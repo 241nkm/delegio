@@ -68,3 +68,23 @@ describe('DeepSeek — главный, Gemini — помощник', () => {
     expect(classify(402, JSON.stringify({ error: { message: 'Insufficient Balance' } })).kind).toBe('nofree')
   })
 })
+
+describe('«найди в интернете» при DeepSeek: Gemini ищет в Google, отвечает DeepSeek', () => {
+  afterEach(() => { vi.unstubAllGlobals(); useCloud.setState({ prefs: null, team: [], paused: {} }) })
+  it('факты из поиска уходят DeepSeek, Groq не перехватывает', async () => {
+    useCloud.setState({ prefs: key('gemini', 'gemini-3.5-flash'), team: [key('deepseek', 'deepseek-flash'), key('groq')], paused: {} })
+    const bodies: Record<string, string> = {}
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      const host = new URL(url).host
+      bodies[host] = String(init.body)
+      if (host.includes('googleapis')) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Самый быстрый серийный: Bugatti, 490 км/ч' }] } }] }), { status: 200 })
+      if (host.includes('deepseek')) { await new Promise((r) => setTimeout(r, 3000)); return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":1}' } }] }), { status: 200 }) }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"groq":1}' } }] }), { status: 200 })
+    }))
+    const out = await cloudAsk({ system: 's', user: 'Дело: найди в интернете самый быстрый автомобиль', json: true, maxTokens: 10, timeoutMs: 30000, fast: true, role: 'fast' })
+    expect(out).toBe('{"ok":1}')
+    expect(JSON.parse(bodies['generativelanguage.googleapis.com']).tools).toEqual([{ google_search: {} }])
+    expect(bodies['api.deepseek.com']).toContain('Bugatti')
+    expect(bodies['api.groq.com']).toBeUndefined()
+  })
+})
