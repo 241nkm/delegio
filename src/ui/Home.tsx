@@ -3,17 +3,18 @@
 // Один фильтр в шапке: все, сфера или человек («встретился с Диной — что с ней обсудить»).
 // «Все дела» — полный список по зонам (core/zones.ts): ваш ход, застряло, мои, идёт само, позже.
 
-import { Bell, Check, ChevronDown, Heart, ListChecks, MessageCircle, Plus, X } from 'lucide-react'
+import { Bell, Check, ChevronDown, Heart, ListChecks, MessageCircle, MoreHorizontal, Plus, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { buildFeed, type FeedAction } from '../core/feed'
 import { canNotify, notifyState } from '../core/notify'
 import type { LineItem } from '../core/line'
-import { buildRings, doneToday, type RingInfo } from '../core/rings'
+import { buildRings, taskRing, type RingInfo } from '../core/rings'
+import { stageOf } from '../core/delegation'
 import { buildZones, quickAct, QUICK_LABEL, type FlowGroup, type QuickAct } from '../core/zones'
-import { buildPosts, dayScore, type Post } from '../core/posts'
+import { buildDone, buildPosts, dayScore, doneCount, type Post } from '../core/posts'
 import { buildStories, peopleWithDeals, withName, type StoryFilter } from '../core/stories'
 import { FilterButton, FilterSheet, StorySheet, StoryStrip } from './Story'
-import { bornLine, DealBadge, StepList, stepsOf, WhoMark } from './DealCard'
+import { AddressLine, bornLine, DealBadge, span, StepList, stepsOf, WhoMark } from './DealCard'
 import { topicOf } from '../core/meaning'
 import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
@@ -37,7 +38,7 @@ function Row({ r, onOpen, slot, size = 46, cls = '' }: { r: RingInfo; onOpen: (r
   const task = useStore((s) => (r.taskId ? s.tasks.find((t) => t.id === r.taskId) : undefined))
   const canDone = !!task && task.status !== 'done' && r.kind === 'task'
   const canRemind = !!task?.assigneeId && task.status !== 'done' && r.kind === 'task'
-  const state = r.pct >= 100 ? 'готово' : r.flag === 'you' ? 'нужен ваш ход' : r.flag === 'stuck' ? 'застряло' : `идёт, ${r.pct}%`
+  const state = r.pct >= 100 ? 'готово' : r.flag === 'you' ? 'нужен ваш ход' : r.flag === 'stuck' ? 'застряло' : 'идёт'
 
   const down = (e: RPointerEvent) => {
     if (!canDone && !canRemind) return
@@ -275,6 +276,7 @@ export function Home() {
   const [list, setList] = useState(false)
   const [asked, setAsked] = useState(false)
   const [moreMine, setMoreMine] = useState(false)
+  const [tab, setTab] = useState<'work' | 'done'>('work')
 
   const deps = [s.tasks, s.goals, s.people, s.messages, s.memos, now]
   const st = useMemo(() => buildStories(s, now, filter), [...deps, filter]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -288,6 +290,7 @@ export function Home() {
     return group ? all.filter((p) => !!p.personId && group.memberIds.includes(p.personId)) : all
   }, [s.tasks, s.messages, s.people, now, person?.id, group]) // eslint-disable-line react-hooks/exhaustive-deps
   const score = useMemo(() => dayScore(s, now), [s.tasks, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const doneN = useMemo(() => doneCount(s, now), [s.tasks, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const hot = st.rings.filter((it) => it.ring.flag !== 'none').length
 
   if (list) return <AllDeals onBack={() => setList(false)} space={filter.kind === 'space' ? filter.id : null} />
@@ -357,7 +360,13 @@ export function Home() {
           </>
         )}
 
-        {posts.map((p) => (p.kind === 'work' ? <WorkPost key={p.id} taskId={p.taskId} s={s} now={now} /> : <PostCard key={p.id} p={p} s={s} now={now} />))}
+        {!focus && (
+          <div className="seg feed-tabs" role="tablist" aria-label="Лента">
+            <button role="tab" aria-selected={tab === 'work'} className={tab === 'work' ? 'on' : ''} onClick={() => setTab('work')}>В работе</button>
+            <button role="tab" aria-selected={tab === 'done'} className={tab === 'done' ? 'on' : ''} onClick={() => setTab('done')}>Исполненные{doneN ? ` · ${doneN}` : ''}</button>
+          </div>
+        )}
+        {tab === 'done' && !focus ? <DoneList s={s} now={now} /> : posts.map((p) => (p.kind === 'work' ? <WorkPost key={p.id} taskId={p.taskId} s={s} now={now} more={p.more} /> : <PostCard key={p.id} p={p} s={s} now={now} />))}
 
         {extra.length > 0 && !focus && extra.map((c) => (
           <div className="card dec in" key={c.id}>
@@ -425,12 +434,14 @@ function ago(iso: string, now: Date) {
   return h < 24 ? `${h} ч` : 'вчера'
 }
 
-/** Запись ленты: ответ человека или сделанное дело. Сердце — сказать «спасибо» исполнителю. */
+/** Карточка хода дела: адрес, кто делает, «Сейчас:» у исполнителя, последнее слово, шкала, и вмешаться прямо отсюда. */
 function PostCard({ p, s, now }: { p: Exclude<Post, { kind: 'work' }>; s: ReturnType<typeof useStore.getState>; now: Date }) {
   const person = p.personId ? s.people.find((x) => x.id === p.personId) : undefined
   const t = p.taskId ? s.tasks.find((x) => x.id === p.taskId) : undefined
+  const [writing, setWriting] = useState(false)
+  const [msg, setMsg] = useState('')
   const thanked = !!t && s.messages.some((m) => m.taskId === t.id && m.from === 'assistant' && m.text.includes('Спасибо') && m.at >= p.at)
-  const ring = useMemo(() => (t ? buildRings(s, now).find((r) => r.taskId === t.id) : undefined), [t, s, now])
+  const ring = useMemo(() => (t ? buildRings(s, now).find((r) => r.taskId === t.id) ?? taskRing(t, s, now) : undefined), [t, s, now])
   const act = ring && t ? quickAct({ ring } as LineItem, s) : null
   const name = person ? firstName(person.name) : 'Вы'
   const sp = s.spaces.find((x) => x.id === t?.spaceId)
@@ -443,47 +454,95 @@ function PostCard({ p, s, now }: { p: Exclude<Post, { kind: 'work' }>; s: Return
     else if (act === 'done') { a.setStatus(t.id, 'done'); a.say(`Готово: ${t.title}`) }
     else a.openTask(t.id)
   }
-  const verb = person ? (/[ая]$/i.test(name) ? 'сделала' : 'сделал') : 'сделано'
-  // Сделанное дело в кольца уже не попадает: рисуем полную зелёную шкалу
-  const shown: RingInfo | undefined = ring ?? (t ? { id: `done:${t.id}`, kind: 'task', title: t.title, pct: 100, flag: 'none', why: '', sub: '', taskId: t.id, mine: !t.assigneeId } : undefined)
-  const pct = Math.round(shown?.pct ?? 0)
-  const isDone = p.kind === 'done' || t?.status === 'done'
-  const state = isDone ? 'done' : shown?.flag ?? 'none'
-  const when = ago(p.at, now)
+  const pct = Math.round(ring?.pct ?? 0)
+  const state = ring?.flag ?? 'none'
+  const quote = p.kind === 'reply' ? { text: p.text, at: p.at } : p.quote
+  const qwhen = quote ? ago(quote.at, now) : ''
   const by = person ? 'person' : t?.by === 'assistant' ? 'assistant' : 'me'
-  const nowText = !t ? undefined : t.status === 'review' || act === 'accept' ? 'Проверить и принять — вы' : shown?.why ? shown.why : person ? `Делает ${name}` : 'Ваш ход'
-  const st0 = t ? stepsOf(t, nowText) : { steps: [], done: 0, total: 0 }
-  const count = t?.checklist?.length ? `${st0.done} из ${st0.total}` : `${pct}%`
+  // «Сейчас:» — состояние у исполнителя одной строкой
+  const stage = t && person ? stageOf(t, s, now) : null
+  const silent = t && person && stage?.stage === 'sent' ? (() => {
+    const out = s.messages.filter((m) => m.taskId === t.id && m.from === 'assistant' && (m.handed || m.via === 'bot')).at(-1)
+    return out && !quote ? ` · ${span(typeof out.handed === 'string' && out.handed !== 'old' ? out.handed : out.at, now)} без ответа` : ''
+  })() : ''
+  const nowText = !t ? undefined : t.status === 'review' || act === 'accept' ? `${name} сдал${/[ая]$/i.test(name) ? 'а' : ''} работу: проверьте и примите`
+    : ring?.flag === 'stuck' && ring.why ? ring.why
+    : stage ? `${stage.text.replace(/\. Мяч у исполнителя, я слежу за сроком$/, '')}${silent}` : ring?.why || 'Ваш ход'
+  const st0 = t ? stepsOf(t, undefined, 3) : { steps: [], done: 0, total: 0 }
+  const count = t?.checklist?.length ? `${st0.done} из ${st0.total}` : stage ? stage.short : ''
+  const send = () => { if (t && msg.trim()) { s.tell(t.id, msg.trim()); setMsg(''); setWriting(false) } }
   return (
     <article className={`dcard v8 s-${state}`}>
+      {t && <AddressLine t={t} goals={s.goals} tasks={s.tasks} spaceName={sp?.name} onOpen={(id: string) => s.openGoal(id)} />}
       <div className="dc-head">
         <WhoMark person={person} assistant={by === 'assistant'} />
         <span className="dc-hw">
           <b>{by === 'assistant' ? 'Ассистент' : person ? person.name : 'Вы'}</b>
-          <span>{t ? bornLine(t, now, by) : `${when}${when === 'сейчас' || when === 'вчера' ? '' : ' назад'}`}{sp ? ` · ${sp.name}` : ''}</span>
+          <span>{t ? bornLine(t, now, by) : `${qwhen}${qwhen === 'сейчас' || qwhen === 'вчера' ? '' : ' назад'}`}</span>
         </span>
         <DealBadge t={t} icon={t ? topicOf(t.title) : undefined} />
       </div>
       <button className="dc-main v8" onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
         <span className="dc-title">{t?.title ?? (p.kind === 'reply' ? p.text : '')}</span>
-        {shown && (
+        {t && nowText && <span className="dc-now"><b>Сейчас:</b> {nowText}</span>}
+        {t && quote && <span className="dc-quote v8"><small>{name} · {qwhen}{qwhen === 'сейчас' || qwhen === 'вчера' ? '' : ' назад'}</small>{quote.text}</span>}
+        {ring && t && (
           <>
-            <span className="dc-bar"><i style={{ width: `${Math.max(isDone ? 100 : pct, 3)}%` }} /></span>
-            <span className="dc-barl"><span>{isDone ? `${name} ${verb}` : count}</span>{t?.due && !isDone && <b>{fmtDue(t.due, t.hasTime, now)}</b>}</span>
+            <span className="dc-bar"><i style={{ width: `${Math.max(pct, 3)}%` }} /></span>
+            <span className="dc-barl"><span>{count}</span>{t.due && <b>{fmtDue(t.due, t.hasTime, now)}</b>}</span>
           </>
         )}
         <StepList steps={st0.steps} now={now} />
-        {p.kind === 'reply' && t && <span className="dc-quote v8"><small>{name} · {when}{when === 'сейчас' || when === 'вчера' ? '' : ' назад'}</small>{p.text}</span>}
+        {p.kind === 'progress' && p.more > 0 && <span className="dc-more">Ещё {p.more} по этому проекту</span>}
       </button>
-      {t && person && p.kind === 'reply' && !isDone && <PeopleReact t={t} person={person} since={p.at} />}
+      {t && person && quote && <PeopleReact t={t} person={person} since={quote.at} />}
+      {t && writing && (
+        <form className="dc-write" onSubmit={(e) => { e.preventDefault(); send() }}>
+          <input className="inp" autoFocus value={msg} onChange={(e) => setMsg(e.target.value)} placeholder={person ? `Написать ${name}` : 'Комментарий к делу'} aria-label="Сообщение исполнителю" />
+          <button className="btn dark" type="submit" disabled={!msg.trim()}>Отправить</button>
+        </form>
+      )}
       {t && (
         <div className="dc-acts">
-          {act && act !== 'open' && !isDone && <button className={`dc-cta ${act === 'accept' ? 'lime' : ''}`} onClick={runAct}>{QUICK_LABEL[act]}</button>}
-          {!isDone && !(person && p.kind === 'reply') && <button className="dc-btn" onClick={() => s.openTask(t.id)}><MessageCircle size={17} /> Ответить</button>}
+          {act && act !== 'open' && <button className={`dc-cta ${act === 'accept' ? 'lime' : ''}`} onClick={runAct}>{QUICK_LABEL[act]}</button>}
+          <button className="dc-btn" onClick={() => setWriting((v) => !v)} aria-expanded={writing}><MessageCircle size={17} /> Написать</button>
+          {person && act !== 'remind' && <button className="dc-btn" onClick={() => s.remind(t.id)}><Bell size={17} /> Напомнить</button>}
           {person && <button className={`dc-btn ic ${thanked ? 'on' : ''}`} disabled={thanked} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${name} спасибо`} onClick={() => s.tell(t.id, 'Спасибо!')}><Heart size={18} fill={thanked ? 'currentColor' : 'none'} /></button>}
+          <button className="dc-btn ic" aria-label="Подробнее: сменить исполнителя, срок, отметить сделанным" onClick={() => s.openTask(t.id)}><MoreHorizontal size={18} /></button>
         </div>
       )}
     </article>
+  )
+}
+
+/** «Исполненные» за неделю по дням; проект — одной строкой. Можно вернуть в работу. */
+function DoneList({ s, now }: { s: ReturnType<typeof useStore.getState>; now: Date }) {
+  const days = useMemo(() => buildDone(s, now), [s.tasks, s.goals, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const label = { today: 'Сегодня', yesterday: 'Вчера', week: 'На неделе' }
+  if (!days.length) return <div className="fend"><div className="fend-t">Пока ничего не исполнено</div><div className="fend-s">Сделанные дела будут здесь, а лента останется для того, что ещё в работе.</div></div>
+  return (
+    <>
+      {days.map((d) => (
+        <section className="ccard" key={d.day} aria-label={label[d.day]}>
+          <div className="cc-h">{label[d.day]} · {d.rows.reduce((n, r) => n + r.taskIds.length, 0)}</div>
+          {d.rows.map((r) => {
+            const p = s.people.find((x) => x.id === r.personId)
+            const t = s.tasks.find((x) => x.id === r.taskIds[0])
+            const marked = t?.history?.at(-1)?.text?.startsWith('Отмечено вами')
+            return (
+              <div className="done-row" key={r.id}>
+                <span className="done-ck" aria-hidden="true">✓</span>
+                <button className="grow done-t" onClick={() => (r.goalId ? s.openGoal(r.goalId) : s.openTask(r.taskIds[0]))}>
+                  <span className="crow-t">{r.title}</span>
+                  <span className="crow-s">{r.goalId ? `закрыто ${r.taskIds.length} ${plural(r.taskIds.length, ['шаг', 'шага', 'шагов'])}` : r.by === 'assistant' ? 'Ассистент' : p ? `${firstName(p.name)}${marked ? ' · отмечено вами' : ''}` : 'Вы'} · {fmtDue(r.at, true, now)}</span>
+                </button>
+                {!r.goalId && <button className="link muted" onClick={() => { s.setStatus(r.taskIds[0], 'todo'); s.say('Вернул в работу') }}>Вернуть</button>}
+              </div>
+            )
+          })}
+        </section>
+      ))}
+    </>
   )
 }
 
@@ -491,10 +550,8 @@ function PostCard({ p, s, now }: { p: Exclude<Post, { kind: 'work' }>; s: Return
 function AllDeals({ onBack, space }: { onBack: () => void; space: string | null }) {
   const now = useNow()
   const s = useStore()
-  const [showDone, setShowDone] = useState(false)
   const [showLater, setShowLater] = useState(false)
   const z = useMemo(() => buildZones(s, now, space), [s.tasks, s.goals, s.people, s.messages, s.memos, now, space]) // eslint-disable-line react-hooks/exhaustive-deps
-  const done = useMemo(() => doneToday(s, now), [s.tasks, s.people, s.messages, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const openRing = (r: RingInfo) => {
     if (r.memoId) s.openMemo(r.memoId)
     else if (r.taskId) s.openTask(r.taskId)
@@ -514,14 +571,6 @@ function AllDeals({ onBack, space }: { onBack: () => void; space: string | null 
             <span>Позже и без срока · {z.later.length}</span><span className="muted">{showLater ? 'Свернуть' : 'Показать'}</span>
           </button>
           {showLater && <div className="zcard">{z.later.map((it) => <Row key={it.ring.id} r={it.ring} onOpen={openRing} size={34} cls={it.ring.taskId ? 'has-slot' : ''} slot={it.ring.taskId ? <AssignSlot task={s.tasks.find((t) => t.id === it.ring.taskId)!} /> : undefined} />)}</div>}
-        </section>
-      )}
-      {done.length > 0 && (
-        <section aria-label="Сделано сегодня" className="zone">
-          <button className="zfold" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
-            <span className="ok">Готово сегодня · {done.length}</span><span className="muted">{showDone ? 'Свернуть' : 'Показать'}</span>
-          </button>
-          {showDone && <div className="zcard">{done.map((r) => <Row key={r.id} r={r} onOpen={openRing} size={34} />)}</div>}
         </section>
       )}
     </div>

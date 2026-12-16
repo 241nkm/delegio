@@ -1,5 +1,5 @@
 // Значок под каждое дело: ИИ рисует его сам, а не берёт из набора.
-// Кольцо сразу показывает встроенный значок; в фоне художник (Gemini, затем OpenRouter, затем Mistral)
+// Кольцо сразу показывает встроенный значок; в фоне художник (Gemini, затем OpenRouter, Mistral, любой другой ключ)
 // рисует чёрный линейный значок 32×32 для пачки новых дел. Фильтр (ai/glyph.ts) и проверка картинки
 // отбрасывают плохое; одинаковые дела берут уже нарисованное из кэша, лимит не тратится.
 // Наружу уходит только короткая тема дела без имён людей.
@@ -7,12 +7,15 @@
 import { useStore } from '../../store'
 import type { Goal, Task } from '../../types'
 import { cleanGlyph } from '../glyph'
-import { canDraw, drawAsk } from './cloud'
+import { canDraw, canSee, drawAsk } from './cloud'
 import { inBackground, parseJson } from './engine'
 
 const CACHE_KEY = 'delegio:glyphs'
-const BATCH = 8
-const tried = new Set<string>()
+const BATCH = 4
+/** Когда дело в последний раз ставили в очередь: неудачу повторяем через 10 минут, а не никогда. */
+const tried = new Map<string, number>()
+const RETRY_MS = 10 * 60e3
+const attempts = new Map<string, number>()
 const pending = new Map<string, { id: string; kind: 'task' | 'goal'; topic: string; important: boolean; force?: boolean }>()
 let timer: ReturnType<typeof setTimeout> | undefined
 let started = false
@@ -23,10 +26,11 @@ export const DRAW_SYSTEM = `Ты рисуешь значки для прилож
 - Только линии: каждая фигура без заливки, обводка задаётся снаружи (чёрная, толщина 1.6, скруглённые концы). Атрибуты fill, stroke, style, class не пиши.
 - Разрешены только path, circle, ellipse, rect, line, polyline, polygon. Без текста, букв, цифр, групп и градиентов.
 - 3–8 фигур. Один узнаваемый предмет плюс одна деталь именно этого дела: отчёт — лист со столбиками, договор — лист с подписью, купить хлеб — буханка с надрезами, покрасить машину — машина и брызги краски, торт на день рождения — торт со свечой.
-- Не повторяй один и тот же предмет для разных дел, если можно точнее.
-Ответ: {"icons":[{"id":"…","svg":"<path d=\\"…\\"/>…"}]} — в svg только сами фигуры, без тега <svg>.`
+- Каждый значок отличается от других: свой предмет и своя деталь. Не повторяй уже нарисованное из списка «Уже есть».
+- what — что нарисовано, 2–4 слова.
+Ответ: {"icons":[{"id":"…","what":"…","svg":"<path d=\\"…\\"/>…"}]} — в svg только сами фигуры, без тега <svg>.`
 
-type Cache = Record<string, { svg: string; at: number }>
+type Cache = Record<string, { svg: string; at: number; what?: string }>
 function loadCache(): Cache {
   try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}') as Cache } catch { return {} }
 }
@@ -112,18 +116,25 @@ function apply(kind: 'task' | 'goal', id: string, svg: string) {
   else s.updateTask(id, { glyph: svg })
 }
 
-async function drawBatch(list: { id: string; kind: 'task' | 'goal'; topic: string; important: boolean }[]) {
-  const raw = await drawAsk({ system: DRAW_SYSTEM, user: `Нарисуй значки для дел:\n${list.map((x) => `- id ${x.id}: ${x.topic}`).join('\n')}`, json: true, maxTokens: 300 * list.length, timeoutMs: 60000, fast: true })
-  const out = parseJson<{ icons?: { id?: string; svg?: string }[] }>(raw)
+type Item = { id: string; kind: 'task' | 'goal'; topic: string; important: boolean; force?: boolean }
+
+/** Рисует пачку. Возвращает дела, которые не получились: их повторим по одному. */
+async function drawBatch(list: Item[]): Promise<Item[]> {
+  const had = loadCache()
+  const seen = Object.values(had).sort((a, b) => b.at - a.at).map((x) => x.what).filter(Boolean).slice(0, 30)
+  const raw = await drawAsk({ system: DRAW_SYSTEM, user: `${seen.length ? `Уже есть: ${seen.join(', ')}.\n` : ''}Нарисуй значки для дел:\n${list.map((x) => `- id ${x.id}: ${x.topic}`).join('\n')}`, json: true, maxTokens: 450 * list.length, timeoutMs: 60000, fast: true })
+  const out = parseJson<{ icons?: { id?: string; svg?: string; what?: string }[] }>(raw)
   const cache = loadCache()
+  const failed: Item[] = []
   for (const x of list) {
-    const svg = cleanGlyph(out?.icons?.find((i) => i.id === x.id)?.svg)
-    if (!svg || !(await inkOk(svg))) continue
-    if (x.important && !(await looksRight(svg, x.topic))) continue
+    const got = out?.icons?.find((i) => i.id === x.id) ?? (list.length === 1 ? out?.icons?.[0] : undefined)
+    const svg = cleanGlyph(got?.svg)
+    if (!svg || !(await inkOk(svg)) || (x.important && canSee() && !(await looksRight(svg, x.topic)))) { failed.push(x); continue }
     apply(x.kind, x.id, svg)
-    cache[cacheKey(x.topic)] = { svg, at: Date.now() }
+    cache[cacheKey(x.topic)] = { svg, at: Date.now(), what: typeof got?.what === 'string' ? got.what.slice(0, 40) : undefined }
   }
   saveCache(cache)
+  return failed
 }
 
 function flush() {
@@ -131,8 +142,10 @@ function flush() {
   if (!pending.size || !canDraw()) return
   const list = [...pending.values()].slice(0, BATCH)
   for (const x of list) pending.delete(x.id)
-  void inBackground(() => drawBatch(list)).catch(() => { /* не нарисовали — останется встроенный значок */ }).finally(() => {
-    if (pending.size) timer = setTimeout(flush, 3000)
+  // Не вышло — каждое дело ещё раз по одному (один раз); дальше встроенный значок до попытки через 10 минут
+  const again = (xs: Item[]) => { for (const x of xs) { const n = attempts.get(x.id) ?? 0; if (n < 1) { attempts.set(x.id, n + 1); pending.set(x.id, x) } } }
+  void inBackground(() => drawBatch(list)).then((bad) => again(bad ?? [])).catch(() => again(list)).finally(() => {
+    if (pending.size && !timer) timer = setTimeout(flush, 1500)
   })
 }
 
@@ -145,11 +158,12 @@ export function requestGlyph(kind: 'task' | 'goal', item: Task | Goal, force = f
     if (hit && cleanGlyph(hit.svg)) { apply(kind, item.id, hit.svg); return }
   }
   pending.set(item.id, { id: item.id, kind, topic, important: kind === 'goal', force })
-  if (!timer) timer = setTimeout(flush, force ? 300 : 4000)
+  if (!timer) timer = setTimeout(flush, force ? 300 : 800)
 }
 
 function wants(t: Task): boolean {
-  return t.glyph === undefined && !t.photo && !t.goalId && t.status !== 'done' && !tried.has(t.id)
+  const at = tried.get(t.id)
+  return t.glyph === undefined && !t.photo && !t.goalId && t.status !== 'done' && (at === undefined || Date.now() - at > RETRY_MS)
 }
 
 /** Следим за делами: у нового дела без значка — заказываем рисунок. Уже нарисованные и выбранные вручную не трогаем. */
@@ -159,9 +173,13 @@ export function watchGlyphs() {
   const scan = () => {
     if (!canDraw()) return
     const s = useStore.getState()
-    for (const t of s.tasks) if (wants(t)) { tried.add(t.id); requestGlyph('task', t) }
-    for (const g of s.goals) if (g.glyph === undefined && !tried.has(g.id)) { tried.add(g.id); requestGlyph('goal', g) }
+    for (const t of s.tasks) if (wants(t)) { tried.set(t.id, Date.now()); attempts.delete(t.id); requestGlyph('task', t) }
+    for (const g of s.goals) {
+      const at = tried.get(g.id)
+      if (g.glyph === undefined && (at === undefined || Date.now() - at > RETRY_MS)) { tried.set(g.id, Date.now()); attempts.delete(g.id); requestGlyph('goal', g) }
+    }
   }
   useStore.subscribe((st, prev) => { if (st.tasks !== prev.tasks || st.goals !== prev.goals) scan() })
   setTimeout(scan, 2500)
+  setInterval(scan, RETRY_MS)
 }

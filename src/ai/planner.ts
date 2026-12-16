@@ -73,6 +73,10 @@ export interface Blueprint {
   eventDate?: Date
   events?: { title: string; start: Date; end: Date }[]
   warnings?: string[]
+  /** Короткое имя для кольца («Кафе»). */
+  short?: string
+  /** Сколько дней такое дело занимает у практиков: [от, до]. */
+  typicalDays?: [number, number]
 }
 
 export interface PlanContext {
@@ -118,6 +122,7 @@ export interface Plan {
   steps: PlanStep[]
   assumptions: string[]
   warnings: string[]
+  short?: string
   start: string
   finish: string
   deadline?: string
@@ -324,7 +329,7 @@ export function assemble(title: string, arch: Archetype, bp: Blueprint, ctx: Pla
 
   const finish = bp.eventDate ?? new Date(Math.max(start.getTime(), ...steps.map((s) => new Date(s.dueAt).getTime())))
   return {
-    title: bp.title ?? title, archetype: arch.id, label: arch.label, spaceId: ctx.spaceId, phases: bp.phases, steps, assumptions, warnings,
+    title: bp.title ?? title, short: bp.short, archetype: arch.id, label: arch.label, spaceId: ctx.spaceId, phases: bp.phases, steps, assumptions, warnings,
     start: start.toISOString(), finish: finish.toISOString(), deadline: bp.deadline?.toISOString(), gaps: [...gaps],
     events: (bp.events ?? []).map((e) => ({ title: e.title, start: e.start.toISOString(), end: e.end.toISOString() })),
   }

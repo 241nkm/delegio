@@ -142,6 +142,12 @@ interface Actions {
    * у каждого участника — свой шаг с тем же сроком; сообщения уходят всем, ответы видны по каждому.
    */
   sendToGroup(groupId: string, text: string): Goal | null
+  /** Отметить дело сделанным за исполнителя (он не ответил, но сделано). */
+  doneFor(taskId: string): void
+  /** Закрыть все открытые шаги проекта разом. */
+  closeGoal(goalId: string): void
+  /** Добавить человека в идущее дело: ему уходит то же поручение. */
+  addToGoal(goalId: string, personId: string): void
   /** Просто сообщить всем в группе, без дела: каждому готовится своё сообщение. Возвращает, скольким готово. */
   tellGroup(groupId: string, text: string): number
 
@@ -627,7 +633,8 @@ export const useStore = create<State>((set, get) => {
       const deadline = plan.deadline && plan.finish <= plan.deadline ? plan.deadline : plan.finish
       const goal: Goal = {
         id: goalId, spaceId: plan.spaceId, title: plan.title, deadline, phases: plan.phases,
-        archetype: plan.archetype, assumptions: [...plan.warnings, ...plan.assumptions], createdAt: iso(), madeBy: plan.archetype === 'ai' ? 'ai' : 'local',
+        archetype: plan.archetype, assumptions: plan.assumptions, createdAt: iso(), madeBy: plan.archetype === 'ai' ? 'ai' : 'local',
+        short: plan.short, advice: plan.warnings[0] ? { text: plan.warnings.join(' ') } : undefined,
         why: opts.raw && opts.raw !== plan.title ? `Вы сказали: «${opts.raw}»` : undefined,
       }
       const tasks: Task[] = on.map((x) => {
@@ -796,6 +803,24 @@ export const useStore = create<State>((set, get) => {
         set((st) => ({ messages: st.messages.map((m) => (m.state === 'scheduled' && m.sendAt && new Date(m.sendAt) <= now ? { ...m, state: 'sent' as const, at: now.toISOString(), sendAt: undefined } : m)) }))
       if (!s.settings.onboarded) return
       announceReady(24 * 3600e3)
+      // За час до срока исполнитель молчит — ассистент напоминает сам, один раз. Бот отправит сразу,
+      // без бота сообщение встанет готовым к отправке, а кольцо получит «ваш ход» и оповещение.
+      for (const t of get().tasks) {
+        if (!t.assigneeId || !t.due || !t.hasTime || t.status !== 'todo' || t.decision || t.announced === false || t.autoNudged) continue
+        const p = person(t.assigneeId)
+        if (!p || !canMessage(p) || p.autoNudge === false) continue
+        const about = get().messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled')
+        const first = about.find((m) => m.from === 'assistant')
+        if (!first || about.some((m) => m.from === 'them') || about.some((m) => isPending(m, now))) continue
+        const due = new Date(t.due).getTime()
+        const start = new Date(first.at).getTime()
+        const lead = due - start < 2 * 3600e3 ? (due - start) / 2 : 3600e3
+        const left = due - now.getTime()
+        if (left <= 0 || left > lead) continue
+        patchTask(t.id, { autoNudged: iso() }, `Напомнил сам за ${Math.max(1, Math.round(left / 60e3))} мин: ответа не было`)
+        const m = post(p.id, say.remind(p, t, ctxOf(p, t, now)), t.id)
+        log(t.spaceId, `${did(m)} напоминание перед сроком про «${t.title}»: ${p.name}.`, m?.id)
+      }
       // Лестница напоминаний: не чаще раза в сутки, не в тихие часы, не больше трёх подряд без ответа
       if (inQuietHours(now, s.settings)) return
       for (const t of get().tasks) {
@@ -982,7 +1007,7 @@ export const useStore = create<State>((set, get) => {
       const due = r.kind === 'task' && r.due ? r.due.toISOString() : r.kind === 'event' ? new Date(r.start).toISOString() : undefined
       const hasTime = r.kind === 'task' ? r.hasTime : r.kind === 'event'
       const spaceId = members.every((p) => p.spaceId === members[0].spaceId) ? members[0].spaceId : s.ui.spaceId
-      const goal: Goal = { id: uid(), spaceId, title: `${g.name}: ${what}`, deadline: due, brief: body, createdAt: iso(), madeBy: 'local' }
+      const goal: Goal = { id: uid(), spaceId, title: `${g.name}: ${what}`, short: what.split(/\s+/).slice(0, 2).join(' '), group: g.name, deadline: due, brief: body, createdAt: iso(), madeBy: 'local' }
       set((st) => ({ goals: [goal, ...st.goals] }))
       let sent = 0
       for (const p of members) {
@@ -996,6 +1021,28 @@ export const useStore = create<State>((set, get) => {
       get().say(`«${g.name}»: ${what}. Сообщения готовы для ${sent} из ${members.length}${left ? `, у ${left} нет контакта` : ''}. Ответы каждого — в кольце проекта`,
         { label: 'Сообщения', run: () => get().openMore('outbox') })
       return goal
+    },
+
+    doneFor: (taskId) => {
+      const t = task(taskId)
+      if (!t || t.status === 'done') return
+      const who = get().people.find((p) => p.id === t.assigneeId)
+      get().setStatus(taskId, 'done', who ? `Отмечено вами за ${firstName(who.name)}` : undefined)
+    },
+
+    closeGoal: (goalId) => {
+      for (const t of get().tasks.filter((x) => x.goalId === goalId && x.status !== 'done')) get().doneFor(t.id)
+    },
+
+    addToGoal: (goalId, personId) => {
+      const g = get().goals.find((x) => x.id === goalId)
+      const like = get().tasks.filter((x) => x.goalId === goalId).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))[0]
+      if (!g || !like) return
+      if (get().tasks.some((x) => x.goalId === goalId && x.assigneeId === personId && x.status !== 'done')) return
+      const t = get().addTask({ title: like.title, due: like.due, hasTime: like.hasTime, goalId, phase: like.phase, spaceId: like.spaceId, priority: like.priority })
+      get().setAssignee(t.id, personId)
+      const d = task(t.id)?.decision
+      if (d?.kind === 'draft') get().sendDraft(t.id, d.draft, 'quiet')
     },
 
     tellGroup: (groupId, text) => {

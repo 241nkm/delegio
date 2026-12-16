@@ -3,6 +3,7 @@
 
 import { Mic, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { TimeWheel } from './TimeWheel'
 import { addDays } from '../ai/dates'
 import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
 import { archetypeById, splitPlan } from '../ai/plans'
@@ -17,7 +18,8 @@ import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
 import { askJson, useSmart } from '../ai/brain/engine'
 import { doBase } from '../ai/brain/enhance'
-import { PROVIDERS, useLastCall } from '../ai/brain/cloud'
+import { cloudReady, PROVIDERS, useLastCall } from '../ai/brain/cloud'
+import { prefetchQuestions } from '../ai/brain/goal'
 
 export interface Recognition {
   lang: string
@@ -73,6 +75,9 @@ function describe(r: ParseResult, s: State): { kind: string; text: string } {
 
 /** Лист нового дела: открывается большой кнопкой внизу. voice — сразу слушать голос. */
 /** held — большую кнопку нажали и держат: отпустили — запись закончена. */
+/** «Напомни», «напомню», «напомнить», «напоминание», «не забыть» — в любом месте фразы: это напоминалка. */
+export const REMIND = /(^|\s)(напомн|напомин|не\s+забы)/i
+
 export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: boolean; onClose: () => void }) {
   const tab = useStore((s) => s.ui.tab)
   const more = useStore((s) => s.ui.more)
@@ -98,7 +103,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   useEffect(() => { setChosen(null) }, [think])
   // v8: точное время и место напоминания, путь дела (сам / поручить) и лист «Поручить»
   const [at, setAt] = useState<Date | null>(null)
-  const [atAuto, setAtAuto] = useState(false)
+  // Откуда время на колесе: из слов, предложено или выбрано рукой (рука главнее всего)
+  const [atSrc, setAtSrc] = useState<'words' | 'suggest' | 'manual' | null>(null)
   const [placeK, setPlaceK] = useState<PlaceKey | null>(null)
   const [route, setRoute] = useState<'self' | null>(null)
   const [deleg, setDeleg] = useState(false)
@@ -211,7 +217,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     const r = parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
     if (r.kind !== 'task' || !pick) return r
     const out = { ...r }
-    if (!r.due && at) { out.due = at; out.hasTime = true }
+    if (at) { out.due = at; out.hasTime = true }
     else if (!r.due && when !== null && when >= 0) { const d = addDays(new Date(), when); d.setHours(0, 0, 0, 0); out.due = d }
     if (!r.place && placeK) out.place = placeK
     const w = o.who ?? who
@@ -248,13 +254,25 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const thinking = brainOn && !!title && think?.title !== title
   // Пока ИИ думает, «Срок» и «Кто» не показываем: он сам решит, нужны ли они
   const project = sense?.scale === 'project' || bare?.kind === 'plan'
+  // Похоже на проект: вопросы плана начинаем готовить сразу, к «Разложить» они уже будут
+  useEffect(() => {
+    if (!project || listening || !cloudReady()) return
+    const raw = text.trim()
+    const id = window.setTimeout(() => {
+      const hit = splitPlan(raw)
+      void prefetchQuestions(hit.title, hit.archetype !== 'generic' && hit.archetype !== 'buy' && hit.fit !== 'generic')
+    }, 900)
+    return () => window.clearTimeout(id)
+  }, [project, listening, text])
   const split = () => {
     const s = useStore.getState()
     const raw = text.trim()
     const hit = splitPlan(raw)
     hush(true)
     s.startFlow({ raw, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: heard?.r.kind === 'task' ? heard.r.spaceId : s.ui.spaceId })
-    setText(''); setWhen(null); setWho(null); setPicking(null)
+    setText(''); setWhen(null); setWho(null); setPicking(null); setSpoke(false)
+    // Окно ввода закрываем совсем: иначе после «Запустить» оно вернулось бы с включённым микрофоном
+    onClose()
   }
 
   const grp = useMemo(() => groupHit(text, groups), [text, groups])
@@ -310,7 +328,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     setAnswer(null)
     setChosen(null)
     setAssist(true)
-    setAt(null); setAtAuto(false); setPlaceK(null); setRoute(null); setSpoke(false)
+    setAt(null); setAtSrc(null); setPlaceK(null); setRoute(null); setSpoke(false)
     onClose()
   }
 
@@ -360,23 +378,27 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   // v8: уровень дела. Напоминание — время сразу; дело — сам / поручить / карта; проект — карта советом
   const raw0 = text.trim()
   const remind = bare?.kind === 'task' && !project && !bare.assigneeId && !grp
-    && (/^(напомни|не\s+забы)/i.test(raw0) || !!bare.place || (sense?.scale === 'quick' && sense?.delegate === false))
+    && (REMIND.test(raw0) || !!bare.place || (sense?.scale === 'quick' && sense?.delegate === false))
   const times = useMemo(() => remindTimes(), [remind]) // eslint-disable-line react-hooks/exhaustive-deps
   const level: 'remind' | 'task' | 'project' | null = !bare || bare.kind !== 'task' || grp || listening ? null : project ? 'project' : remind ? 'remind' : bare.assigneeId ? null : 'task'
   const advice: 'self' | 'delegate' | 'map' = level === 'project' ? 'map' : sense?.delegate && (sense?.fit.length ?? 0) > 0 ? 'delegate' : 'self'
+  const placeShown: PlaceKey | null = bare?.kind === 'task' ? bare.place ?? placeK : null
+  // Колесо всегда на каком-то времени: из слов («завтра в 15:30»), иначе предложенное. Повернули рукой — не трогаем
+  const wordsAt = bare?.kind === 'task' && bare.due ? (() => { const d = new Date(bare.due); if (!bare.hasTime) d.setHours(9, 0, 0, 0); return d.getTime() })() : 0
   useEffect(() => {
-    if (level === 'remind' && bare?.kind === 'task' && !bare.due && !bare.place && !at) {
-      const s0 = times.find((x) => x.suggest) ?? times[0]
-      setAt(s0.at); setAtAuto(true)
-    } else if (level !== 'remind' && atAuto) { setAt(null); setAtAuto(false) }
-  }, [level]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (level !== 'remind') { if (at || atSrc) { setAt(null); setAtSrc(null) } return }
+    if (atSrc === 'manual') return
+    if (placeShown && !wordsAt) { if (at) { setAt(null); setAtSrc(null) } return }
+    if (wordsAt) { if (!at || at.getTime() !== wordsAt) { setAt(new Date(wordsAt)); setAtSrc('words') } return }
+    if (!at || atSrc === 'words') { const s0 = times.find((x) => x.suggest) ?? times[0]; setAt(s0.at); setAtSrc('suggest') }
+  }, [level, wordsAt, placeShown]) // eslint-disable-line react-hooks/exhaustive-deps
+  const pickAt = (d: Date | null) => { setAt(d); setAtSrc(d ? 'manual' : null); setSpoke(false) }
   // Сказал голосом и замолчал: через 3 секунды сохраняем напоминание как предложено. Любое касание отменяет
   useEffect(() => {
     if (level !== 'remind' || !spoke || listening || !(at || (bare?.kind === 'task' && (bare.due || bare.place)))) return
     const id = window.setTimeout(() => submit(), 3000)
     return () => window.clearTimeout(id)
   }, [level, spoke, listening, at, text]) // eslint-disable-line react-hooks/exhaustive-deps
-  const placeShown: PlaceKey | null = bare?.kind === 'task' ? bare.place ?? placeK : null
 
   const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && !heard.r.recur && !heard.r.place && heard.r.title.split(' ').length >= 3
 
@@ -443,29 +465,24 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
         <div className="sense">
           {level === 'remind' && (
             <div className="lv-block">
-              <div className="lv-kind"><span className="kind"><Bell size={14} strokeWidth={2} /> {placeShown ? 'Напоминание по месту' : 'Напоминание'}</span>{!placeShown && !bare.due && <span className="muted">когда напомнить?</span>}</div>
+              <div className="lv-kind"><span className="kind"><Bell size={14} strokeWidth={2} /> {placeShown ? 'Напоминание по месту' : 'Напоминание'}</span>{!placeShown && <span className="muted">{atSrc === 'words' ? 'время из ваших слов' : atSrc === 'suggest' ? 'предложил время' : 'когда напомнить?'}</span>}</div>
               <div className="chips">
                 {(['home', 'work'] as PlaceKey[]).filter((k) => !placeShown || k === placeShown).map((k) => (
                   <button key={k} className={`chip ${placeShown === k ? 'on' : ''}`} aria-pressed={placeShown === k} disabled={!!bare.place}
-                    onClick={() => { setPlaceK(placeK === k ? null : k); if (placeK !== k) { setAt(null); setAtAuto(false) } }}>
+                    onClick={() => { setPlaceK(placeK === k ? null : k); if (placeK !== k) { setAt(null); setAtSrc(null) } }}>
                     <MapPin size={16} strokeWidth={1.8} /> {k === 'home' ? (placeShown === 'home' ? 'По пути домой' : 'Когда буду дома') : 'На работе'}
                   </button>
                 ))}
-                {!bare.due && times.map((x) => (
+                {!placeShown && times.map((x) => (
                   <button key={x.label} className={`chip ${at && at.getTime() === x.at.getTime() ? 'on' : ''}`} aria-pressed={!!at && at.getTime() === x.at.getTime()}
-                    onClick={() => { setAt(at && at.getTime() === x.at.getTime() ? null : x.at); setAtAuto(false); if (!bare.place) setPlaceK(null) }}>{x.label}</button>
+                    onClick={() => { pickAt(x.at); if (!bare.place) setPlaceK(null) }}>{x.label}</button>
                 ))}
-                {!bare.due && (
-                  <label className={`chip ${at && !times.some((x) => x.at.getTime() === at.getTime()) ? 'on' : ''}`}>
-                    Другое время
-                    <input type="datetime-local" className="lv-dt" aria-label="Другое время" onChange={(e) => { const d = e.target.value ? new Date(e.target.value) : null; setAt(d && !isNaN(d.getTime()) ? d : null); setAtAuto(false) }} />
-                  </label>
-                )}
               </div>
+              {!placeShown && at && <TimeWheel value={at} onChange={(d) => { pickAt(d); if (!bare.place) setPlaceK(null) }} />}
               {placeShown ? (
                 <p className="lv-note">{placeKnown(placeShown) ? `Напомню, когда будете в 500 м ${placeShown === 'home' ? 'от дома' : 'от работы'}.` : `${placeShown === 'home' ? 'Дом' : 'Работа'} ещё не отмечен${placeShown === 'home' ? '' : 'а'}: после записи нажмите «${placeShown === 'home' ? 'Я сейчас дома' : 'Я на работе'}», когда будете там.`} В браузере сработает, пока сайт открыт; в приложении на телефоне — всегда.</p>
-              ) : at && atAuto ? (
-                <p className="lv-note">{spoke ? 'Можно ничего не нажимать: через 3 секунды сохраню так.' : 'Предложил время, когда вы обычно свободны. Можно выбрать другое.'}</p>
+              ) : spoke && at ? (
+                <p className="lv-note">Можно ничего не нажимать: через 3 секунды сохраню так.</p>
               ) : null}
             </div>
           )}
