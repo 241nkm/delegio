@@ -1,6 +1,6 @@
-// Статьи для ленты «Знания»: по делам в работе ассистент находит материал (Википедия, научные
-// работы OpenAlex), берёт фото с Wikimedia Commons с автором и лицензией. ИИ решает, нужна ли делу
-// статья, отбрасывает источники не по делу и пишет ответ на главный практический вопрос. Без ИИ статей нет.
+// «Подсказки от ассистента»: по делам в работе ассистент ищет свежие источники (Gemini с поиском Google,
+// не больше 5 в день; иначе Википедия и научные работы OpenAlex), отбрасывает лишнее и пишет свою выжимку
+// одного вида: ответ-заголовок, суть, 3 шага «В дело», цифра. Код проверяет, что каждая цифра есть в источниках.
 // Наружу уходит только тема без личного (core/learn.ts topicOf); всё отправленное записывается.
 // Статьи и настройки лежат на этом устройстве, в общие данные не попадают.
 
@@ -9,13 +9,14 @@ import { useStore } from '../../store'
 import { uid } from '../../lib/format'
 import { askedFor, candidates, LEARN_DEFAULT, minutesOf, nextCandidate, type Article, type Candidate, type LearnPrefs, type Sent } from '../../core/learn'
 import { askJson, brainReady } from './engine'
-import { cloudReady, providerOf, useCloud } from './cloud'
+import { cloudReady, freshSources, providerOf, useCloud } from './cloud'
+import { quotaOk } from './quota'
 import { useWork } from './enhance'
-import { commonsPhoto, science, sourcesBlock, wiki, wikiPage, type Source } from './web'
+import { science, sourcesBlock, wiki, type Source } from './web'
 
 const KEY = 'delegio:learn'
 /** Версия отбора статей: старые статьи прежнего отбора не показываем. */
-const VERSION = 2
+const VERSION = 3
 const KEEP = 120
 const SENT_KEEP = 200
 
@@ -24,7 +25,7 @@ interface Saved { list: Article[]; sent: Sent[]; prefs: LearnPrefs; v?: number }
 function load(): Saved {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Saved> | null
-    return { list: raw?.v === VERSION ? raw.list ?? [] : [], sent: raw?.sent ?? [], prefs: { ...LEARN_DEFAULT, ...raw?.prefs } }
+    return { list: raw?.v === VERSION ? raw.list ?? [] : (raw?.list ?? []).filter((a) => a.empty), sent: raw?.sent ?? [], prefs: { ...LEARN_DEFAULT, ...raw?.prefs } }
   } catch {
     return { list: [], sent: [], prefs: { ...LEARN_DEFAULT } }
   }
@@ -77,7 +78,7 @@ const P_SCHEMA = {
   required: ['worth', 'question', 'ru', 'en'],
 }
 
-const PLAN_SYSTEM = `Ты подбираешь экспертные статьи к делам человека. Статья нужна, только если знания реально помогут сделать это дело лучше: выбрать, проверить, не ошибиться, сэкономить.
+const PLAN_SYSTEM = `Ты подбираешь подсказки к делам человека. Подсказка нужна, только если знания реально помогут сделать это дело лучше: выбрать, проверить, не ошибиться, сэкономить.
 worth=false для рутины и того, где читать нечего: отчёт, звонок, встреча, покупка продуктов, уборка, «проверить договор» без сути, общие слова. Сомневаешься — false.
 question: главный практический вопрос, на который человеку нужен ответ сейчас, конкретно: «Шипы или фрикционные шины для города с оттепелями?», «Какие пункты договора поставки защищают покупателя?». Не «Что такое шины».
 ru: 1–3 запроса для поиска в русской Википедии — названия статей, где есть ответ (существительные, 1–4 слова): «Зимние шины», «Шипованная шина».
@@ -85,48 +86,62 @@ en: запрос по-английски для поиска научных ис
 
 const KEEP_SCHEMA = { type: 'object', properties: { keep: { type: 'array', items: { type: 'number' } } }, required: ['keep'] }
 
-interface Draft { title: string; lead: string; paras: string[]; fact?: { big: string; text: string }; forTask: string[]; useful: number }
+interface Draft {
+  title: string; lead: string; todo: string[]; fact?: { big: string; text: string }
+  important: string; how: string; mistakes: string; forYou: string; useful: number
+}
 
 const A_SCHEMA = {
   type: 'object',
   properties: {
     title: { type: 'string' },
     lead: { type: 'string' },
-    paras: { type: 'array', items: { type: 'string' } },
+    todo: { type: 'array', items: { type: 'string' } },
     fact: { type: 'object', properties: { big: { type: 'string' }, text: { type: 'string' } } },
-    forTask: { type: 'array', items: { type: 'string' } },
+    important: { type: 'string' },
+    how: { type: 'string' },
+    mistakes: { type: 'string' },
+    forYou: { type: 'string' },
     useful: { type: 'number' },
   },
-  required: ['title', 'lead', 'paras', 'forTask', 'useful'],
+  required: ['title', 'lead', 'todo', 'important', 'how', 'mistakes', 'forYou', 'useful'],
 }
 
-const ARTICLE_SYSTEM = `Ты эксперт и пишешь короткую статью для ленты в приложении дел. Читатель сейчас делает это дело и хочет решить его лучше. Статья отвечает на его практический вопрос, а не пересказывает энциклопедию.
+const HINT_SYSTEM = `Ты эксперт и пишешь подсказку для человека, который сейчас делает это дело. Подсказка отвечает на его практический вопрос своими словами, а не пересказывает энциклопедию.
 Правила:
-- Ответ на вопрос — в заголовке или первых строках. Заголовок до 90 знаков, цепляет: ответ, вопрос или неожиданный факт. Без кликбейта.
-- lead: 1–2 предложения — суть ответа.
-- paras: 3–5 абзацев по 2–3 коротких предложения: как выбрать или сделать, на что смотреть, частые ошибки. Простыми словами, по одной мысли на абзац, без истории понятия и определений.
-- Цифры, названия, исследования — только из источников, с номером [1]. Общие экспертные советы можно и без источника, но без выдуманных цифр, брендов и цен.
-- fact: одна цифра из источников крупно (big до 10 знаков) и пояснение в одну строку. Нет цифры в источниках — не заполняй.
-- forTask: 2–3 конкретных шага в этом деле, начиная с глагола: «Проверить дату выпуска на боковине».
-- useful: честно от 0 до 10, насколько статья поможет именно в этом деле. Если источники не про то и сказать по делу нечего — ставь меньше 5.
+- title: ответ на вопрос, до 80 знаков. Без кликбейта.
+- lead: одна фраза — суть ответа.
+- todo: ровно 3 шага в этом деле, каждый начинается с глагола: «Проверить дату выпуска на боковине».
+- fact: одна цифра из фактов источников крупно (big до 10 знаков) и пояснение в одну строку. Нет цифры — не заполняй.
+- important, how, mistakes: по 2–3 коротких предложения — что важно, как сделать, частые ошибки.
+- forYou: 1–2 предложения именно про это дело.
+- Пиши своими словами по минимум двум источникам, цитаты не длиннее 15 слов. Каждая цифра — только из источников. Ни брендов, ни цен, ни моделей, которых нет в источниках. Ссылок и адресов сайтов не пиши.
+- useful: честно от 0 до 10, насколько это поможет именно в этом деле. Нечего сказать по делу — меньше 5.
 - По-русски.`
 
 const MIN_USEFUL = 7
 
-function readDraft(r: Draft | null): Draft | null {
-  if (!r || typeof r.title !== 'string' || !Array.isArray(r.paras)) return null
-  const paras = r.paras.filter((x) => typeof x === 'string' && x.trim().length > 20).map((x) => x.trim()).slice(0, 6)
-  if (paras.length < 2 || r.title.trim().length < 8) return null
-  const forTask = (Array.isArray(r.forTask) ? r.forTask : []).filter((x) => typeof x === 'string' && x.trim().length > 4).map((x) => x.trim().replace(/\.$/, '')).slice(0, 3)
-  if (forTask.length < 1) return null
+export function readDraft(r: Draft | null): Draft | null {
+  if (!r || typeof r.title !== 'string' || !Array.isArray(r.todo)) return null
+  const title = r.title.trim()
+  if (title.length < 8 || title.length > 80) return null
+  const todo = r.todo.filter((x) => typeof x === 'string' && x.trim().length > 4).map((x) => x.trim().replace(/\.$/, ''))
+  if (todo.length < 3) return null
+  const str = (x: unknown, n: number) => (typeof x === 'string' ? x.trim().slice(0, n) : '')
   const fact = r.fact && typeof r.fact.big === 'string' && r.fact.big.trim() && r.fact.big.length <= 14 && typeof r.fact.text === 'string' && r.fact.text.trim() ? { big: r.fact.big.trim(), text: r.fact.text.trim() } : undefined
   const useful = Number(r.useful)
-  return { title: r.title.trim().slice(0, 120), lead: (r.lead ?? '').trim().slice(0, 300), paras, fact, forTask, useful: Number.isFinite(useful) ? useful : 0 }
+  const d: Draft = { title, lead: str(r.lead, 240), todo: todo.slice(0, 3), fact, important: str(r.important, 500), how: str(r.how, 500), mistakes: str(r.mistakes, 500), forYou: str(r.forYou, 300), useful: Number.isFinite(useful) ? useful : 0 }
+  if (!d.important || !d.how) return null
+  return d
 }
 
-async function photoFor(file?: string): Promise<Article['image']> {
-  if (!file) return undefined
-  return (await commonsPhoto(file).catch(() => null)) ?? undefined
+/** Каждая цифра подсказки должна встречаться в источниках (кроме годов источников и цифр из названия дела). */
+export function numbersOk(d: Draft, facts: string, allow = ''): boolean {
+  const norm = (x: string) => x.replace(',', '.')
+  const nums = (x: string) => (x.match(/\d+(?:[.,]\d+)?/g) ?? []).map(norm)
+  const known = new Set([...nums(facts), ...nums(allow)])
+  const text = [d.title, d.lead, ...d.todo, d.fact?.big ?? '', d.fact?.text ?? '', d.important, d.how, d.mistakes, d.forYou].join(' ')
+  return nums(text).every((n) => known.has(n) || /^(1|2|3)$/.test(n))
 }
 
 /** Как дело выглядит для статьи: тема без личного и кто делает. Имён и сумм тут нет. */
@@ -156,44 +171,62 @@ export async function makeArticle(c: Candidate, asked: string[] = []): Promise<A
   const where = aiWhere()
   // 1. Нужна ли статья и какой главный вопрос
   if (where) logSent(c.topic, where)
-  const plan = await askJson<Plan>(PLAN_SYSTEM, brief(c, asked), P_SCHEMA, { maxTokens: 260, heavy: true, background: true }).catch(() => null)
+  const plan = await askJson<Plan>(PLAN_SYSTEM, brief(c, asked), P_SCHEMA, { maxTokens: 260, fast: true, background: true, use: 'hint', avoid: ['gemini'] }).catch(() => null)
   if (!plan || plan.worth !== true || typeof plan.question !== 'string' || plan.question.trim().length < 8) return null
   const question = plan.question.trim().slice(0, 200)
   if (asked.some((q) => same(q, question))) return null
   const ru = (Array.isArray(plan.ru) ? plan.ru : []).filter((x) => typeof x === 'string' && x.trim().length > 2).map((x) => x.trim().slice(0, 60)).slice(0, 3)
   const en = typeof plan.en === 'string' ? plan.en.trim().slice(0, 80) : ''
-  // 2. Источники: статьи Википедии по названиям и научные работы
-  for (const q of ru) logSent(q, 'Википедия')
-  if (en) logSent(en, 'OpenAlex, научные работы')
-  const [pages, sci] = await Promise.all([
-    Promise.all(ru.map((q) => wiki(q, 'ru', 1, 1400).catch(() => [] as Source[]))).then((x) => x.flat()),
-    en ? science(en, 3).catch(() => [] as Source[]) : Promise.resolve([] as Source[]),
-  ])
+  // 2. Источники: свежий поиск Google через Gemini (если квота не нужна значкам), иначе Википедия и научные работы
+  let fresh: { title: string; domain: string; date?: string; facts: string[] }[] = []
+  if (quotaOk('search')) {
+    logSent(question, 'Gemini с поиском Google')
+    fresh = await freshSources(question).catch(() => [])
+  }
+  let sources: Source[] = fresh.map((x) => ({ title: x.title || x.domain, url: `https://${x.domain}`, text: x.facts.join(' '), from: 'science' as const }))
+  const dates = new Map(fresh.map((x) => [`https://${x.domain}`, x.date]))
+  if (sources.length < 2) {
+    for (const q of ru) logSent(q, 'Википедия')
+    if (en) logSent(en, 'OpenAlex, научные работы')
+    const [pages, sci] = await Promise.all([
+      Promise.all(ru.map((q) => wiki(q, 'ru', 1, 1400).catch(() => [] as Source[]))).then((x) => x.flat()),
+      en ? science(en, 3).catch(() => [] as Source[]) : Promise.resolve([] as Source[]),
+    ])
+    sources = [...sources, ...pages, ...sci]
+  }
   const seen = new Set<string>()
-  let sources = [...pages, ...sci].filter((x) => (seen.has(x.url) ? false : (seen.add(x.url), true))).slice(0, 6)
+  sources = sources.filter((x) => (seen.has(x.url) ? false : (seen.add(x.url), true))).slice(0, 6)
   // 3. Отбор: оставляем только то, что помогает ответить на вопрос
   if (sources.length) {
     if (where) logSent(`${question} + заголовки и начала найденных источников`, where)
     const list = sources.map((x, i) => `[${i + 1}] ${x.title}: ${x.text.slice(0, 300)}`).join('\n')
     const r = await askJson<{ keep: number[] }>(
       'Оставь только источники, которые прямо помогают ответить на практический вопрос. Общие определения, история понятия, другие значения слова, не та тема — выкинь. Верни номера подходящих. Ни один не подходит — пустой список.',
-      `Вопрос: ${question}\nИсточники:\n${list}`, KEEP_SCHEMA, { maxTokens: 80, fast: true, background: true },
+      `Вопрос: ${question}\nИсточники:\n${list}`, KEEP_SCHEMA, { maxTokens: 80, fast: true, background: true, use: 'hint', avoid: ['gemini'] },
     ).catch(() => null)
     const keep = new Set((r?.keep ?? []).filter((n) => Number.isInteger(n)).map((n) => n - 1))
     sources = sources.filter((_, i) => keep.has(i))
   }
-  // 4. Статья по вопросу; слабую не показываем
+  // 4. Своя выжимка; слабую или с цифрой не из источников не показываем
   if (where) logSent(`${question} + текст подходящих источников`, where)
   const user = [brief(c), `Главный вопрос: ${question}`, sources.length ? `Источники:\n${sourcesBlock(sources, 3600)}` : 'Подходящих источников не нашлось: пиши только то, в чём уверен как эксперт, без цифр и названий.'].join('\n')
-  const d = readDraft(await askJson<Draft>(ARTICLE_SYSTEM, user, A_SCHEMA, { maxTokens: 1400, heavy: true, quick: true, timeoutMs: 120000, background: true }).catch(() => null))
-  if (!d || d.useful < MIN_USEFUL + (sources.length ? 0 : 1)) return null
-  const wikiPick = sources.find((x) => x.from === 'wiki')
-  const page = wikiPick ? await wikiPage(wikiPick.title).catch(() => null) : null
-  const image = await photoFor(page?.image)
+  const d = readDraft(await askJson<Draft>(HINT_SYSTEM, user, A_SCHEMA, { maxTokens: 1400, quick: true, timeoutMs: 120000, background: true, use: 'hint', avoid: ['gemini'] }).catch(() => null))
+  if (!d) return null
+  const factsText = sources.map((x) => x.text).join(' ')
+  const noDigits = !/\d/.test([d.title, d.lead, ...d.todo, d.important, d.how, d.mistakes, d.forYou, d.fact?.big ?? ''].join(' '))
+  if (sources.length < 2 && !(noDigits && d.useful >= 8)) return null
+  if (d.useful < MIN_USEFUL) return null
+  if (!numbersOk(d, factsText, c.topic + ' ' + [...dates.values()].join(' '))) return null
+  const domains = [...new Set(sources.map((x) => { try { return new URL(x.url).hostname.replace(/^www\./, '') } catch { return '' } }).filter(Boolean))].slice(0, 4)
+  const month = [...dates.values()].filter((x): x is string => !!x).sort().at(-1)
+  const paras = [d.important, d.how, d.mistakes].filter(Boolean)
   return {
-    id: uid(), key: c.key, at: new Date().toISOString(), topic: c.topic, question, image,
+    id: uid(), key: c.key, at: new Date().toISOString(), topic: c.topic, question,
     sources: sources.map((x) => ({ title: x.title, url: x.url, from: x.from })),
-    title: d.title, lead: d.lead, paras: d.paras, fact: d.fact, forTask: d.forTask, minutes: minutesOf([d.lead, ...d.paras].join(' ')), by: 'ai',
+    title: d.title, lead: d.lead, paras, fact: d.fact, forTask: d.todo,
+    sections: { important: d.important, how: d.how, mistakes: d.mistakes, forYou: d.forYou },
+    domains, month,
+    minutes: minutesOf([d.lead, ...paras, d.forYou].join(' ')), by: 'ai',
   }
 }
 
