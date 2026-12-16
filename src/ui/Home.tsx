@@ -151,7 +151,7 @@ function Quick({ it, act, solid }: { it: LineItem; act: QuickAct; solid: boolean
     else if (act === 'remind') a.remind(t.id)
     else if (act === 'done') { a.setStatus(t.id, 'done'); a.say(`Готово: ${t.title}`) }
   }
-  return <button className={`qbtn ${solid ? 'solid' : ''} q-${it.ring.flag}`} onClick={run}>{QUICK_LABEL[act]}</button>
+  return <button className={`zqbtn ${solid ? 'solid' : ''} q-${it.ring.flag}`} onClick={run}>{QUICK_LABEL[act]}</button>
 }
 
 /** Зона пульта: заголовок с меткой и счётом, до трёх строк, остальное под «Ещё N». */

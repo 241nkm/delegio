@@ -612,10 +612,10 @@ body { background: #F6F6F8; }
 .zmore { width: 100%; min-height: 44px; border: 0; border-top: 1px solid var(--line2); background: var(--card); color: var(--accent-h); font-size: 14px; font-weight: 600; }
 .zfold { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 48px; padding: 12px 16px; border: 0; border-radius: 16px; background: var(--soft); color: var(--ink); font-size: 14px; font-weight: 600; }
 .zfold + .zcard { margin-top: 8px; }
-.qbtn { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); z-index: 2; max-width: 110px; overflow: hidden; text-overflow: ellipsis; height: 36px; padding: 0 14px; border-radius: 18px; border: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; background: var(--accent-soft); color: var(--accent-h); }
-.qbtn.solid { background: var(--accent); color: #FFF; }
-.qbtn.q-stuck { background: var(--card); color: var(--amber-ink); border: 1.5px solid var(--amber); }
-.qbtn.q-stuck.solid { background: var(--amber-soft); }
+.zqbtn { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); z-index: 2; max-width: 110px; overflow: hidden; text-overflow: ellipsis; height: 36px; padding: 0 14px; border-radius: 18px; border: 0; font-size: 13.5px; font-weight: 600; white-space: nowrap; background: var(--accent-soft); color: var(--accent-h); }
+.zqbtn.solid { background: var(--accent); color: #FFF; }
+.zqbtn.q-stuck { background: var(--card); color: var(--amber-ink); border: 1.5px solid var(--amber); }
+.zqbtn.q-stuck.solid { background: var(--amber-soft); }
 .grp + .grp { border-top: 1px solid var(--line2); }
 .grow-btn { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 62px; padding: 10px 14px; border: 0; background: var(--card); text-align: left; color: var(--ink); }
 .gav { flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; color: #FFF; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
@@ -1605,3 +1605,8 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .rd-from { border: 0; background: none; padding: 14px 0 4px; font-size: 12.5px; color: var(--muted); text-align: left; cursor: pointer; }
 .prof-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .prof-list li { display: flex; gap: 6px; align-items: center; }
+/* Поля новых блоков ленты — как у остальных карточек */
+.feed > .hsum, .feed > .fsec, .feed > .arow-box, .feed > .donerow { margin-left: 16px; margin-right: 16px; width: auto; }
+.feed > .hsum { margin-top: 14px; }
+.feed > .fsec { margin-top: 10px; }
+.trow-time { padding-left: 2px; }

@@ -61,7 +61,7 @@ export function DealChat({ taskId }: { taskId: string }) {
   const rows = useMemo<Row[]>(() => {
     if (!t) return []
     const msgs: Row[] = s.messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled').map((m) => ({ kind: 'msg', at: m.at, m }))
-    const sys: Row[] = (t.history ?? []).filter((h) => SYSTEM.test(h.text) && !/^Сообщение для/.test(h.text)).map((h) => ({ kind: 'sys', at: h.at, text: h.text }))
+    const sys: Row[] = (t.history ?? []).filter((h) => SYSTEM.test(h.text) && !/^Сообщение для/.test(h.text) && !/^[^:]{1,40}: «/.test(h.text)).map((h) => ({ kind: 'sys', at: h.at, text: h.text }))
     return [...msgs, ...sys].sort((a, b) => a.at.localeCompare(b.at))
   }, [t, s.messages])
 
@@ -150,7 +150,7 @@ export function DealChat({ taskId }: { taskId: string }) {
             const day = dayLabel(r.at, now)
             const sep = day !== lastDay ? <div className="ch-day" key={'d' + i}>{day}</div> : null
             lastDay = day
-            if (r.kind === 'sys') return [sep, <div key={'s' + i} className="ch-sys">Ассистент: {r.text.charAt(0).toLowerCase() + r.text.slice(1)} · {hm(r.at)}</div>]
+            if (r.kind === 'sys') return [sep, <div key={'s' + i} className="ch-sys">{r.text} · {hm(r.at)}</div>]
             const m = r.m
             const out = m.from === 'assistant'
             const state = out ? (m.sending ? 'отправляется' : m.via === 'bot' ? 'ушло через бота' : m.handed ? 'отправили вы' : 'не отправлено') : m.via === 'bot' ? 'Telegram' : 'записано вами'

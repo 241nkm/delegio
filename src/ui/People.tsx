@@ -120,7 +120,7 @@ export function People() {
   return (
     <section className="in" aria-label="Люди" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <h1 className="page-h">Люди</h1>
-      {people.length > 0 && <p className="hsum-t" style={{ margin: '0 2px 8px' }}>{sum.mark && <><Mark>{sum.mark}</Mark>{sum.rest ? ', ' : '.'}</>}{sum.mark ? lowerFirst(sum.rest) : sum.rest}</p>}
+      {people.length > 0 && <p className="hsum-t" style={{ margin: '0 2px 8px' }}>{sum.mark && <><Mark>{sum.mark}</Mark>{sum.rest ? ', ' : '.'}</>}{sum.rest}</p>}
       <GroupStrip />
       <p className="page-p" style={{ marginBottom: 12 }}>Процент — доля дел, сделанных вовремя, за 8 недель.</p>
       <Row id="me" person={null} pulse={me} open={focus === 'me'} onToggle={() => toggle('me')} />
@@ -419,8 +419,6 @@ export function PersonSheet({ person }: { person: Person }) {
     </Sheet>
   )
 }
-
-const lowerFirst = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s)
 
 /** «ждёт, примете ли отчёт · до 18:00» — что человек ждёт от вас. */
 function waitText(a: Attn): string {
