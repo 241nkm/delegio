@@ -33,6 +33,24 @@ export interface Recognition {
   abort?(): void
 }
 
+/** iPhone и iPad (включая iPad, который притворяется Mac). */
+export const isIOS = () => typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+
+/** Что сказать, если микрофон не дали: как разрешить насовсем, чтобы сайт не спрашивал каждый раз. */
+export function micDeniedText(): string {
+  const home = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone)
+  if (isIOS()) return home
+    ? 'Нет доступа к микрофону. Чтобы iPhone не спрашивал каждый раз: Настройки → Приложения → Safari → Микрофон → «Разрешить». Пока можно набрать текстом'
+    : 'Нет доступа к микрофону. Чтобы Safari не спрашивал каждый раз: нажмите «аА» в адресной строке → «Настройки веб-сайта» → Микрофон → «Разрешить»'
+  return 'Нет доступа к микрофону. Разрешите его для этого сайта: значок замка в адресной строке → Микрофон → «Разрешить»'
+}
+
+/** Есть ли голосовой ввод — без создания объекта распознавания (лишние объекты на iPhone дёргают микрофон). */
+export function hasSpeech(): boolean {
+  const w = typeof window !== 'undefined' ? (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }) : {}
+  return !!(w.SpeechRecognition ?? w.webkitSpeechRecognition)
+}
+
 export function recognition(): Recognition | null {
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition }
   const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
@@ -143,9 +161,13 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   }
   const quiet = (ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { if (active.current && !holdRef.current) hush() }, ms) }
 
-  const listen = () => {
-    const r = recognition()
+  // again — тихий перезапуск без нажатия (телефон сам закончил после паузы). Тот же объект распознавания:
+  // новый объект без нажатия на iPhone заново спрашивает микрофон или получает отказ, и запись «отваливалась».
+  const inst = useRef<Recognition | null>(null)
+  const listen = (again = false) => {
+    const r = again && inst.current ? inst.current : recognition()
     if (!r) { hush(true); return }
+    inst.current = r
     rec.current = r
     r.lang = 'ru-RU'
     r.interimResults = true
@@ -164,25 +186,28 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     }
     r.onerror = (e) => {
       if (e.error === 'aborted' || e.error === 'no-speech') return // перезапустим в onend
+      const denied = e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture'
+      // Перезапуск без нажатия не разрешили: это не отказ человека. Тихо заканчиваем, сказанное остаётся в поле
+      if (again && denied) { hush(); return }
       hush(true)
-      useStore.getState().say(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Нет доступа к микрофону. Разрешите его в браузере или наберите текстом' : 'Связь с распознаванием прервалась. Сказанное сохранил: допишите голосом или текстом')
+      useStore.getState().say(denied ? micDeniedText() : 'Связь с распознаванием прервалась. Сказанное сохранил: допишите голосом или текстом')
     }
     r.onend = () => {
       said.current.done = join(said.current.done, mine)
       if (rec.current !== r) return
       rec.current = null
       // Телефон закончил сам, а человек ещё говорит или думает: продолжаем слушать
-      if (active.current) window.setTimeout(() => { if (active.current && !rec.current) listen() }, 150)
+      if (active.current) window.setTimeout(() => { if (active.current && !rec.current) listen(true) }, 150)
       else setListening(false)
     }
-    try { r.start() } catch { hush(true) }
+    try { r.start() } catch { if (again) hush(); else hush(true) }
   }
 
   /** Начать запись. append — дописать к тому, что уже есть в поле. */
   const mic = (opts: { append?: boolean; hold?: boolean } = {}) => {
     if (listening && !opts.hold) { hush(); return }
     stopRec(true)
-    if (!recognition()) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
+    if (!hasSpeech()) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
     said.current = { base: opts.append ? text : '', done: '' }
     if (!opts.append) setText('')
     active.current = true
@@ -361,8 +386,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   // Открыли большой кнопкой: сразу слушаем (жест пользователя ещё действует), иначе ставим курсор в поле
   useLayoutEffect(() => {
     if (prefill !== null) return
-    if (voice && recognition() && !held) { mic(); return }
-    if (voice && recognition()) {
+    if (voice && hasSpeech() && !held) { mic(); return }
+    if (voice && hasSpeech()) {
       // Большую кнопку могли нажать и держать: тогда отпустили — закончили, повели вверх — закрепили
       mic({ hold: true })
       const up = () => release()
@@ -448,7 +473,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
                 {thinking && <span className="sense-think"><i className="dots" aria-hidden="true"><b /><b /><b /></i> думаю, чем помочь…</span>}
                 {!thinking && brainOn && think?.title === title && !think.b && <span className="sense-think">Помощник сейчас не ответил, записываю по правилам</span>}
               </span>
-              {recognition() && <button className="pill" title="Добавить к записи подробности голосом" onClick={() => mic({ append: true })}>🎤 Уточнить голосом</button>}
+              {hasSpeech() && <button className="pill" title="Добавить к записи подробности голосом" onClick={() => mic({ append: true })}>🎤 Уточнить голосом</button>}
             </>
           ) : !listening ? (
             examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
