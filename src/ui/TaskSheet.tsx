@@ -8,6 +8,7 @@ import { candidates, roleOfText } from '../ai/roles'
 import { isPending } from '../core/channels'
 import { isOverdue } from '../core/metrics'
 import { taskRing } from '../core/rings'
+import { goalActive, goalName } from '../core/projects'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
 import { channelName, useStore } from '../store'
 import type { Prepared, Task } from '../types'
@@ -330,6 +331,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
+      {full && !done && <MoveRow task={t} />}
+
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="row">
           {!ai && !(person && d?.kind === 'accept') && <button className={`btn ${person && !done ? 'line' : 'dark'}`} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
@@ -357,5 +360,21 @@ export function TaskSheet({ task: t }: { task: Task }) {
         {t.history.length > 3 && <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setAllHistory((v) => !v)}>{allHistory ? 'Свернуть' : `Вся история · ${t.history.length}`}</button>}
       </div>}
     </Sheet>
+  )
+}
+
+/** «Проект: …» — сменить проект дела или сделать его разовым. */
+function MoveRow({ task }: { task: Task }) {
+  const goals = useStore((s) => s.goals)
+  const list = goals.filter((g) => goalActive(g) || g.id === task.goalId)
+  if (!list.length) return null
+  return (
+    <label className="row tiny muted" style={{ gap: 8 }}>
+      Проект
+      <select className="input sm" value={task.goalId ?? ''} onChange={(e) => useStore.getState().moveTask(task.id, e.target.value || null)} aria-label="Сменить проект">
+        <option value="">Без проекта</option>
+        {list.map((g) => <option key={g.id} value={g.id}>{goalName(g)}</option>)}
+      </select>
+    </label>
   )
 }

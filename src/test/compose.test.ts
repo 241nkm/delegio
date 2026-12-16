@@ -30,4 +30,16 @@ describe('живые сообщения', () => {
   it('без приветствия в идущем разговоре', () => {
     expect(remind(base, t, { now: morning, greet: false })).toMatch(/^Катя, /)
   })
+  it('просьба первой строкой, проект — ниже', () => {
+    const m = assign(base, { ...t, goalId: 'g' }, S, { now: morning, greet: false, project: { title: 'День рождения мамы', first: true, mine: 1 } })
+    const [line1, ...rest] = m.split('\n')
+    expect(line1.toLowerCase()).toMatch(/торт/)
+    expect(line1).not.toMatch(/День рождения мамы/)
+    expect(rest.join('\n')).toMatch(/«День рождения мамы»/)
+  })
+  it('скрытое название проекта не уходит исполнителю', () => {
+    const m = assign(base, { ...t, goalId: 'g' }, S, { now: morning, greet: false, project: { first: true, mine: 2 } })
+    expect(m).not.toMatch(/проект/i)
+    expect(m.toLowerCase()).toMatch(/торт/)
+  })
 })

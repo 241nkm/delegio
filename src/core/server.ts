@@ -354,7 +354,9 @@ function outgoing(tasks: Task[], prev: Task[]) {
     if (old === t) continue
     if (!t.share || !old?.share) continue
     if (t.share.role === 'owner') {
-      if (t.status === 'done' && old.status !== 'done' && t.share.status !== 'done') void patchShared(t.id, { status: 'done' })
+      // Проект отменён: у исполнителя дело отменяется, а не «принято»
+      if (t.cancelled && !old.cancelled && t.share.status !== 'cancelled') void patchShared(t.id, { status: 'cancelled' })
+      else if (t.status === 'done' && old.status !== 'done' && t.share.status !== 'done') void patchShared(t.id, { status: 'done' })
       else if (t.status === 'doing' && old.status === 'review' && t.share.status === 'review') void patchShared(t.id, { status: 'doing', note: 'Нужно доработать' })
       else if (SHARED_FIELDS.some((k) => JSON.stringify(t[k]) !== JSON.stringify(old[k]))) void patchShared(t.id, { task: payload(t) })
       // Владелец передал дело другому человеку или взял себе: у прежнего исполнителя дело отменяется.

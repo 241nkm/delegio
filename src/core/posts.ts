@@ -74,7 +74,8 @@ export function buildPosts(d: D, now = new Date(), personId?: string): Post[] {
   const res: Post[] = []
   for (const p of sorted) {
     const g = p.kind === 'reply' ? undefined : p.goalId
-    if (!g) { res.push(p); continue }
+    // Решения не прячем в «ещё N»: каждое, где ждут вашего слова, — отдельной карточкой
+    if (!g || wait(p)) { res.push(p); continue }
     const head = byGoal.get(g)
     if (head) { if (head.kind !== 'reply') head.more = (head.more ?? 0) + 1; continue }
     byGoal.set(g, p)

@@ -1508,3 +1508,10 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .chip.sm { padding: 5px 10px; font-size: 13px; border-radius: 12px; border-width: 1px; }
 .chip.sm small { color: var(--muted); font-weight: 400; }
 .dump-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 4px; }
+
+/* Кольца: один знак «нужны вы» — чёрная точка (с цифрой, если решений несколько) */
+.sdot { position: absolute; top: 2px; right: 2px; width: 14px; height: 14px; border-radius: 50%; background: #0B0B0C; border: 2px solid #FFF; box-sizing: content-box; }
+.sdot.n { width: 16px; height: 16px; color: #FFF; font: 700 10px/16px var(--font); text-align: center; }
+.slab .hotline { font-weight: 700; color: var(--ink); }
+/* Подпись под кольцом: до двух строк по ширине кольца, без обрезки по числу знаков */
+.slab.two b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }

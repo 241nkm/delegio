@@ -16,7 +16,7 @@ import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
 import { canMessage, inQuietHours, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
 import { FREE, isUserAction, proGate, proNow, TRIAL_DAYS, type ProAction } from './core/plan'
-import { goalActive } from './core/projects'
+import { goalActive, goalName } from './core/projects'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
 import { makeEmpty, makeSeed } from './seed'
 import type { CalEvent, Channel, Data, Goal, Group, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
@@ -151,6 +151,17 @@ interface Actions {
   doneFor(taskId: string): void
   /** Закрыть все открытые шаги проекта разом. */
   closeGoal(goalId: string): void
+  /** Завершить проект: уходит в «Исполненные» одной строкой. Открытые шаги не трогаем. */
+  finishGoal(id: string): void
+  /** Отменить проект: открытые шаги отменяются (не «сделаны»), исполнителям — «отбой» черновиком. */
+  cancelGoal(id: string): void
+  /** В архив: из колец и «Всех дел» уходит, в «Проектах» — свёрнутый раздел «Архив». */
+  archiveGoal(id: string): void
+  reopenGoal(id: string): void
+  /** Ведущий проекта: проект целиком у человека. */
+  setGoalLead(id: string, personId?: string): void
+  /** Перенести дело в другой проект или сделать разовым. */
+  moveTask(taskId: string, goalId: string | null): void
   /** Добавить человека в идущее дело: ему уходит то же поручение. */
   addToGoal(goalId: string, personId: string): void
   /** Просто сообщить всем в группе, без дела: каждому готовится своё сообщение. Возвращает, скольким готово. */
@@ -282,11 +293,14 @@ export const useStore = create<State>((set, get) => {
     const greet = now.getTime() - last > 6 * 3600e3
     const g = t.goalId ? get().goals.find((x) => x.id === t.goalId) : undefined
     if (!g) return { now, greet }
-    const steps = get().tasks.filter((x) => x.goalId === g.id)
+    const steps = get().tasks.filter((x) => x.goalId === g.id && !x.recur)
     const ids = new Set(steps.filter((x) => x.id !== t.id).map((x) => x.id))
     const first = !msgs.some((m) => m.from === 'assistant' && m.taskId && ids.has(m.taskId))
     const mine = steps.filter((x) => x.assigneeId === p.id && x.status !== 'done').length
-    return { now, greet, project: { title: g.title, deadline: g.deadline, brief: say.briefOf(g), first, mine: Math.max(1, mine) } }
+    // Название проекта уходит наружу только с разрешения: по умолчанию «да» для работы и «нет» для семьи
+    const mode = g.shareTitle ?? (get().spaces.find((x) => x.id === g.spaceId)?.type === 'company' ? 'own' : 'hide')
+    const title = mode === 'own' ? goalName(g) : mode === 'alias' ? g.alias : undefined
+    return { now, greet, project: { title, deadline: g.deadline, brief: title ? say.briefOf(g) : undefined, first, mine: Math.max(1, mine) } }
   }
 
   /** Pro-действие: первое включает пробный месяц (действие выполняется), после пробного — экран «Тариф». */
@@ -1060,6 +1074,64 @@ export const useStore = create<State>((set, get) => {
       for (const t of get().tasks.filter((x) => x.goalId === goalId && x.status !== 'done')) get().doneFor(t.id)
     },
 
+    finishGoal: (id) => {
+      const g = get().goals.find((x) => x.id === id)
+      if (!g) return
+      const prev = { status: g.status, doneAt: g.doneAt }
+      set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'done' as const, doneAt: iso() } : x)), ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId } }))
+      get().say(`Проект «${g.short || g.title}» завершён`, { label: 'Отменить', run: () => set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, ...prev } : x)) })) })
+    },
+
+    cancelGoal: (id) => {
+      const s0 = get()
+      const g = s0.goals.find((x) => x.id === id)
+      if (!g) return
+      const snap = { tasks: s0.tasks, messages: s0.messages, goals: s0.goals }
+      const open = s0.tasks.filter((t) => t.goalId === id && t.status !== 'done')
+      const now = iso()
+      let told = 0
+      for (const t of open) {
+        const p = person(t.assigneeId)
+        const sent = !!p && s0.messages.some((m) => m.taskId === t.id && m.personId === p.id && m.from === 'assistant' && m.state === 'sent' && !!m.handed)
+        if (p && sent) { push({ personId: p.id, from: 'assistant', text: `${firstName(p.name)}, отбой по делу «${t.title}»: проект отменён, больше не нужно. Спасибо!`, state: 'sent', taskId: t.id }); told++ }
+      }
+      const ids = new Set(open.map((t) => t.id))
+      set((s) => ({
+        goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'cancelled' as const, doneAt: now } : x)),
+        tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, status: 'done' as const, doneAt: now, cancelled: now, decision: undefined, history: [...t.history, { at: now, text: 'Отменено вместе с проектом' }] } : t)),
+        messages: s.messages.map((m) => (m.taskId && ids.has(m.taskId) && isPending(m) && !/отбой/.test(m.text) ? { ...m, state: 'cancelled' as const } : m)),
+        ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId },
+      }))
+      get().say(`Проект «${g.short || g.title}» отменён${told ? `. «Отбой» готов для ${told} ${plural(told, ['человека', 'человек', 'человек'])}` : ''}`, { label: 'Отменить', run: () => set(snap) })
+    },
+
+    archiveGoal: (id) => {
+      const g = get().goals.find((x) => x.id === id)
+      if (!g) return
+      const prev = g.status
+      set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'archived' as const } : x)), ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId } }))
+      get().say(`«${g.short || g.title}» в архиве`, { label: 'Отменить', run: () => set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: prev } : x)) })) })
+    },
+
+    reopenGoal: (id) => set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'active' as const, doneAt: undefined } : x)) })),
+
+    setGoalLead: (id, personId) => {
+      if (personId && !gate('delegate')) return
+      set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, leadId: personId } : x)) }))
+    },
+
+    moveTask: (taskId, goalId) => {
+      const t = task(taskId)
+      if (!t || (t.goalId ?? null) === goalId) return
+      const from = t.goalId
+      const g = goalId ? get().goals.find((x) => x.id === goalId) : undefined
+      const p = person(t.assigneeId)
+      const told = !!p && get().messages.some((m) => m.taskId === taskId && m.from === 'assistant' && m.state === 'sent' && !!m.handed)
+      patchTask(taskId, { goalId: goalId ?? undefined, phase: undefined, ...(g ? { spaceId: g.spaceId } : {}) }, g ? `Перенесено в проект «${g.short || g.title}»` : 'Теперь без проекта')
+      if (told && p && g && !t.decision) patchTask(taskId, { decision: { kind: 'question', text: `Сообщить ${firstName(p.name)}, что дело теперь в «${g.short || g.title}»?` } })
+      get().say(g ? `Перенёс в «${g.short || g.title}»` : 'Теперь без проекта', { label: 'Отменить', run: () => patchTask(taskId, { goalId: from, decision: t.decision }) })
+    },
+
     addToGoal: (goalId, personId) => {
       if (!gate('delegate')) return
       const g = get().goals.find((x) => x.id === goalId)
@@ -1111,7 +1183,9 @@ export const useStore = create<State>((set, get) => {
     deleteTxn: (id) => set((s) => ({ txns: s.txns.filter((t) => t.id !== id) })),
 
     updateGoal: (id, patch) => set((s) => ({ goals: s.goals.map((g) => (g.id === id ? { ...g, ...patch, id } : g)) })),
-    deleteGoal: (id) =>
+    deleteGoal: (id) => {
+      // Проект со сделанными шагами не удаляем: он уходит в архив, иначе шаги молча стали бы «разовыми»
+      if (get().tasks.some((t) => t.goalId === id && t.status === 'done' && !t.cancelled)) { get().archiveGoal(id); return }
       set((s) => {
         const gone = new Set(s.tasks.filter((t) => t.goalId === id && t.status !== 'done').map((t) => t.id))
         return {
@@ -1121,7 +1195,8 @@ export const useStore = create<State>((set, get) => {
           memos: s.memos.map((m) => (m.taskId && gone.has(m.taskId) ? { ...m, taskId: undefined } : m)),
           ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId },
         }
-      }),
+      })
+    },
 
     addEvent: (e) => set((s) => ({ events: [...s.events, { id: uid(), ...e }] })),
     deleteEvent: (id) => set((s) => ({ events: s.events.filter((e) => e.id !== id) })),
