@@ -1,0 +1,51 @@
+# Сборка iPhone-приложения в облаке Expo (EAS) и отправка в TestFlight.
+# Запуск вручную: вкладка Actions → «iPhone: сборка в TestFlight» → Run workflow.
+# Нужны секреты репозитория: EXPO_TOKEN, ASC_API_KEY_P8, ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID (см. mobile/README.md).
+name: "iPhone: сборка в TestFlight"
+
+on:
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: Отправить в TestFlight после сборки
+        type: boolean
+        default: true
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Ключ App Store Connect
+        env:
+          P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          printf '%s' "$P8" > "$RUNNER_TEMP/asc.p8"
+          echo "EXPO_ASC_API_KEY_PATH=$RUNNER_TEMP/asc.p8" >> "$GITHUB_ENV"
+      - name: Проект в Expo (создаётся при первом запуске)
+        run: eas init --non-interactive --force
+      - name: Сборка
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          EXPO_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          EXPO_APPLE_TEAM_TYPE: INDIVIDUAL
+        run: eas build --platform ios --profile production --non-interactive ${{ inputs.submit && '--auto-submit' || '' }}

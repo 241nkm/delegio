@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+dist/
+dist-check/
+web-build/
+ios/
+android/
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.env*.local
