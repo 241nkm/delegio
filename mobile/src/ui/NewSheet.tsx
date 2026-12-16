@@ -1,8 +1,13 @@
-// Новое дело: одна строка (голос или текст) → «Понял так» → Сам / Поручить / Разложить на карту → срок → записать.
-import { ArrowRight, Calendar, Map, Mic, Square, User } from 'lucide-react-native'
+// Новое дело: одна строка (голос или текст) → «Понял так».
+// Напоминание («напомни», «напомню», «не забыть» в любом месте фразы) — сразу колесо времени: из слов, иначе предложенное.
+// Дело — Сам / Поручить / Разложить на карту → срок → записать. Как Bar.tsx на сайте.
+import { ArrowRight, Bell, Calendar, Map, Mic, Square, User } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { cloudReady } from '../../../src/ai/brain/cloud'
+import { prefetchQuestions } from '../../../src/ai/brain/goal'
 import { addDays } from '../../../src/ai/dates'
+import { splitPlan } from '../../../src/ai/plans'
 import { parsePhrase, splitTimes, type ParseResult } from '../../../src/ai/parser'
 import { senseOf } from '../../../src/ai/sense'
 import { groupHit, membersOf } from '../../../src/core/groups'
@@ -12,8 +17,25 @@ import { useStore, type State } from '../../../src/store'
 import { C, F } from '../theme'
 import { useVoice } from '../voice'
 import { Avatar, Btn, Chip, Sheet } from './kit'
+import { TimeWheel } from './TimeWheel'
 
 type Mode = 'self' | 'assign' | 'map'
+
+/** «Напомни», «напомню», «напоминание», «не забыть» — в любом месте фразы: это напоминалка. */
+export const REMIND = /(^|\s)(напомн|напомин|не\s+забы)/i
+
+const atDay = (base: Date, days: number, h: number, m = 0) => { const d = new Date(base); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d }
+/** Быстрое время: через час, вечер сегодня, завтра утром. Первое подходящее — совет. */
+function remindTimes(now = new Date()): { label: string; at: Date; suggest?: boolean }[] {
+  const h = now.getHours()
+  const inHour = new Date(now.getTime() + 60 * 60e3)
+  inHour.setMinutes(Math.ceil(inHour.getMinutes() / 5) * 5, 0, 0)
+  const out: { label: string; at: Date; suggest?: boolean }[] = [{ label: 'Через час', at: inHour }]
+  if (h < 17) out.push({ label: 'Сегодня в 18:00', at: atDay(now, 0, 18), suggest: true })
+  else if (h < 21) out.push({ label: `Сегодня в ${h + 2}:00`, at: atDay(now, 0, h + 2), suggest: true })
+  out.push({ label: 'Завтра утром', at: atDay(now, 1, 9), suggest: h >= 21 })
+  return out
+}
 
 function describe(r: ParseResult, s: State): { kind: string; text: string } {
   const name = (id?: string) => s.people.find((p) => p.id === id)?.name ?? ''
@@ -40,11 +62,15 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const [days, setDays] = useState<number | null | undefined>(undefined) // undefined — не выбрано, null — без срока
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
   const state = useStore()
-  const v = useVoice((said) => setText(said))
+  const [at, setAt] = useState<Date | null>(null)
+  // Откуда время на колесе: из слов, предложено или выбрано рукой (рука главнее всего)
+  const [atSrc, setAtSrc] = useState<'words' | 'suggest' | 'manual' | null>(null)
+  const [spoke, setSpoke] = useState(false)
+  const v = useVoice((said, final) => { setText(said); if (final) setSpoke(true) })
 
   useEffect(() => {
     if (!open) return
-    setText(''); setMode(null); setWho([]); setDays(undefined)
+    setText(''); setMode(null); setWho([]); setDays(undefined); setAt(null); setAtSrc(null); setSpoke(false)
     if (voice) void v.start()
     else setTimeout(() => input.current?.focus(), 350)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -61,6 +87,26 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const rec: Mode = project ? 'map' : sense?.fit.length && sense.delegate ? 'assign' : 'self'
   const chosen: Mode = mode ?? (r?.kind === 'task' && r.assigneeId ? 'assign' : rec)
 
+  // Напоминание: колесо всегда на каком-то времени. Из слов («завтра в 15:30»), иначе предложенное. Повернули рукой — не трогаем
+  const remind = r?.kind === 'task' && !project && !r.assigneeId && !grp && (REMIND.test(raw) || !!r.place || (sense?.scale === 'quick' && sense?.delegate === false))
+  const times = useMemo(() => remindTimes(), [remind]) // eslint-disable-line react-hooks/exhaustive-deps
+  const wordsAt = r?.kind === 'task' && r.due ? (() => { const d = new Date(r.due); if (!r.hasTime) d.setHours(9, 0, 0, 0); return d.getTime() })() : 0
+  const placeOnly = remind && r?.kind === 'task' && !!r.place && !wordsAt
+  useEffect(() => {
+    if (!remind || v.listening) { if (!remind && (at || atSrc)) { setAt(null); setAtSrc(null) } return }
+    if (atSrc === 'manual') return
+    if (placeOnly) { if (at) { setAt(null); setAtSrc(null) } return }
+    if (wordsAt) { if (!at || at.getTime() !== wordsAt) { setAt(new Date(wordsAt)); setAtSrc('words') } return }
+    if (!at || atSrc === 'words') { const s0 = times.find((x) => x.suggest) ?? times[0]; setAt(s0.at); setAtSrc('suggest') }
+  }, [remind, wordsAt, placeOnly, v.listening]) // eslint-disable-line react-hooks/exhaustive-deps
+  const pickAt = (d: Date) => { setAt(d); setAtSrc('manual'); setSpoke(false) }
+  // Похоже на проект: вопросы плана начинаем готовить сразу, к «Разложить» они уже будут
+  useEffect(() => {
+    if (!project || v.listening || !cloudReady() || !raw) return
+    const id = setTimeout(() => { const hit = splitPlan(raw); void prefetchQuestions(hit.title, hit.archetype !== 'generic' && hit.archetype !== 'buy' && hit.fit !== 'generic') }, 900)
+    return () => clearTimeout(id)
+  }, [project, v.listening, raw])
+
   const close = () => { v.stop(); onClose() }
 
   const submit = () => {
@@ -72,14 +118,23 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
     const base = parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
     const list: ParseResult[] = []
     if (base.kind === 'task') {
-      const due = base.due ?? (days != null ? (() => { const d = addDays(new Date(), days); d.setHours(0, 0, 0, 0); return d })() : undefined)
+      const due = remind && at ? at : base.due ?? (days != null ? (() => { const d = addDays(new Date(), days); d.setHours(0, 0, 0, 0); return d })() : undefined)
       const people = chosen === 'assign' ? (who.length ? who : base.assigneeId ? [base.assigneeId] : []) : []
       if (people.length > 1) for (const id of people) list.push(...splitTimes({ ...base, due, assigneeId: id }))
-      else list.push(...splitTimes({ ...base, due, assigneeId: chosen === 'self' ? undefined : people[0] }))
+      else list.push(...splitTimes({ ...base, due, hasTime: remind && at ? true : base.hasTime, assigneeId: remind || chosen === 'self' ? undefined : people[0] }))
     } else list.push(base)
     for (const x of list) s.apply(x, raw)
     onClose()
   }
+
+  // Сказал голосом и замолчал: через 3 секунды сохраняем напоминание как предложено. Касание колеса отменяет
+  const submitRef = useRef(submit)
+  submitRef.current = submit
+  useEffect(() => {
+    if (!open || !remind || !spoke || v.listening || !(at || placeOnly)) return
+    const id = setTimeout(() => submitRef.current(), 3000)
+    return () => clearTimeout(id)
+  }, [open, remind, spoke, v.listening, at, placeOnly])
 
   const mic = (
     <Pressable onPress={() => (v.listening ? v.stop() : void v.start())} style={[st.mic, v.listening && { backgroundColor: C.ink }]} accessibilityLabel={v.listening ? 'Остановить запись' : 'Сказать голосом'}>
@@ -103,12 +158,30 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
       )}
       {said && !grp && (
         <View style={st.undRow}>
-          <View style={st.kind}><Text style={st.kindT}>{said.kind}</Text></View>
+          <View style={st.kind}><Text style={st.kindT}>{remind ? 'Напоминание' : said.kind}</Text></View>
           <Text style={st.und} numberOfLines={2}>{said.text}</Text>
         </View>
       )}
 
-      {(isTask || r?.kind === 'plan') && (
+      {remind && (
+        <View style={{ marginTop: 16 }}>
+          <View style={st.rk}>
+            <Bell size={15} color={C.ink} />
+            <Text style={st.rkT}>{placeOnly ? 'Напоминание по месту' : 'Напоминание'}</Text>
+            {!placeOnly && <Text style={st.rkS}>{atSrc === 'words' ? 'время из ваших слов' : atSrc === 'suggest' ? 'предложил время' : 'когда напомнить?'}</Text>}
+          </View>
+          {!placeOnly && (
+            <View style={[st.chips, { marginTop: 10 }]}>
+              {times.map((x) => <Chip key={x.label} label={x.label} on={!!at && at.getTime() === x.at.getTime()} onPress={() => pickAt(x.at)} />)}
+            </View>
+          )}
+          {!placeOnly && at && <TimeWheel value={at} onChange={pickAt} />}
+          {placeOnly && r?.kind === 'task' && r.place && <Text style={[st.note, { marginTop: 8 }]}>Напомню {PLACE_NEAR[r.place]}.</Text>}
+          {spoke && !v.listening && at && <Text style={[st.note, { marginTop: 8 }]}>Можно ничего не нажимать: через 3 секунды сохраню так.</Text>}
+        </View>
+      )}
+
+      {(isTask || r?.kind === 'plan') && !remind && (
         <>
           <Text style={st.lbl}>{sense?.note ?? (sense?.scale === 'quick' ? 'Быстрое дело' : 'Как поступим?')}</Text>
           <View style={{ gap: 10 }}>
@@ -194,6 +267,9 @@ const st = StyleSheet.create({
   pp: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
   ppN: { fontFamily: F.semibold, fontSize: 15, color: C.ink },
   ppR: { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 1 },
+  rk: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rkT: { fontFamily: F.semibold, fontSize: 15, color: C.ink },
+  rkS: { fontFamily: F.regular, fontSize: 13, color: C.muted, marginLeft: 4 },
   sel: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: '#D2D2D7' },
   selOn: { backgroundColor: C.ink, borderColor: C.ink },
 })

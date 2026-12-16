@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar'
 import { useEffect, useMemo, useState } from 'react'
 import { View } from 'react-native'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { watchGlyphs } from '../../src/ai/brain/draw'
 import { watchTasks } from '../../src/ai/brain/enhance'
 import { prepareDue } from '../../src/ai/brain/enhance'
 import { outboxOf } from '../../src/core/channels'
@@ -38,7 +39,7 @@ function Main() {
 
   // Фоновая работа ассистента: напоминания исполнителям, шаги плана, ответы бота, подготовка по ключу ИИ
   useEffect(() => {
-    if (!started) { started = true; watchTasks() }
+    if (!started) { started = true; watchTasks(); watchGlyphs() }
     const a = useStore.getState
     const beat = () => { a().tick(); void a().pollBot(); prepareDue() }
     beat()
