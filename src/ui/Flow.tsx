@@ -297,13 +297,12 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                     const o = optionsOf(st)
                     const open = openKey === st.key
                     return (
-                      <div className={`step ${st.on ? '' : 'off'}`} key={st.key}>
-                        <OwnerLabel kind={kind} text={text} title={kind === 'gap' ? 'Некому поручить: выберите человека или оставьте дело себе' : undefined} options={st.on ? o.list : undefined} groups={o.groups} onPick={(id) => pick(st, id)} onAdd={(n) => addPerson(st, n)} />
+                      <div className={`step v8 k-${kind} ${st.on ? '' : 'off'} ${open ? 'open' : ''}`} key={st.key}>
                         <button className="mid" onClick={() => setOpenKey(open ? null : st.key)} aria-expanded={open}>
                           <div className={`ttl ${st.on ? '' : 'strike'}`}>{st.title}</div>
-                          {sub && <div className="sub">{sub}</div>}
+                          <div className="sub"><span className="due">{st.who === 'assistant' && st.prepared ? 'сразу' : `до ${fmtDue(st.dueAt, st.hasTime, now)}`}</span>{sub ? ` · ${sub}` : ''}</div>
                         </button>
-                        <span className="due">{st.who === 'assistant' && st.prepared ? 'сразу' : fmtDue(st.dueAt, st.hasTime, now)}</span>
+                        <OwnerLabel kind={kind} text={text} title={kind === 'gap' ? 'Некому поручить: выберите человека или оставьте дело себе' : undefined} options={st.on ? o.list : undefined} groups={o.groups} onPick={(id) => pick(st, id)} onAdd={(n) => addPerson(st, n)} />
                         {open && (
                           <div className="more in">
                             <input className="inp" value={st.title} onChange={(e) => patch(st.key, { title: e.target.value })} aria-label="Название шага" autoFocus={st.key.startsWith('own-')} />
@@ -324,7 +323,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                       </div>
                     )
                   })}
-                  <button className="link" onClick={() => addStep(pi)}>+ Добавить шаг</button>
+                  <button className="step-add" onClick={() => addStep(pi)}>+ Шаг в этап «{names[pi] ?? name}»</button>
                 </div>
               </div>
             )
@@ -345,7 +344,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                 {stats.ai > 0 ? `Начну сразу: ${stats.ai}. ` : `План из ${stats.total} ${plural(stats.total, ['дела', 'дел', 'дел'])} готов. `}
                 {stats.people > 0 ? `Поручения (${stats.people}) подготовлю и покажу вам перед отправкой.` : stats.ai > 0 ? 'Остальное поставлю в ваш план по дням.' : ''}
               </span>
-              <button className="btn white big" onClick={launch} disabled={!stats.total}>Запустить план</button>
+              <button className="btn lime big" onClick={launch} disabled={!stats.total}>Запустить</button>
             </div>
           </>
         )}

@@ -16,18 +16,11 @@ import { useStore } from '../store'
 import { doBase, useWork } from '../ai/brain/enhance'
 import { brainReady, useSmart } from '../ai/brain/engine'
 import { addToTask, learnMore, learnTick, patchArticle, setLearnPrefs, useLearn, type TickResult } from '../ai/brain/learn'
-import { StoryRing } from './Story'
+import { bornLine, DealBadge, StepList, WhoMark } from './DealCard'
+import { topicOf } from '../core/meaning'
 import { Sheet, useNow } from './kit'
 
 type S = ReturnType<typeof useStore.getState>
-
-function ago(iso: string, now: Date) {
-  const m = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 60000))
-  if (m < 1) return 'только что'
-  if (m < 60) return `${m} мин назад`
-  const h = Math.round(m / 60)
-  return h < 24 ? `${h} ч назад` : 'вчера'
-}
 
 function ringFor(t: Task, s: S, now: Date, pct: number, flag: RingInfo['flag']): LineItem {
   const r = buildRings(s, now).find((x) => x.taskId === t.id)
@@ -65,17 +58,16 @@ export function WorkPost({ taskId, s, now }: { taskId: string; s: S; now: Date }
     redo(h)
   }
   return (
-    <article className={`dcard wpost ${open ? 's-you' : ''}`} aria-label={`Ассистент: ${t.title}`}>
-      <button className="dc-main" onClick={() => (goal ? s.openGoal(goal.id) : s.openTask(t.id))} aria-label={`Открыть: ${t.title}`}>
-        <StoryRing it={item} s={s} size={60} chip={false} />
-        <span className="dc-body">
-          <span className="dc-who"><b>Ассистент</b> · {ago(w.at, now)}<span className="ptag proc">Процесс</span></span>
-          <span className="dc-title">{goal ? `${goal.title}: ${t.title}` : t.title}</span>
-          <span className="dc-prog">
-            <span className="dc-bar"><i style={{ width: `${Math.max(w.share, 3)}%` }} /></span>
-            <span className="dc-pct">{w.share}%</span>
-          </span>
-        </span>
+    <article className={`dcard v8 wpost ${open ? 's-you' : ''}`} aria-label={`Ассистент: ${t.title}`}>
+      <div className="dc-head">
+        <WhoMark assistant />
+        <span className="dc-hw"><b>Ассистент</b><span>{bornLine(t, now, 'assistant')}</span></span>
+        <DealBadge t={t} icon={topicOf(t.title)} />
+      </div>
+      <button className="dc-main v8" onClick={() => (goal ? s.openGoal(goal.id) : s.openTask(t.id))} aria-label={`Открыть: ${t.title}`}>
+        <span className="dc-title">{goal ? `${goal.title}: ${t.title}` : t.title}</span>
+        <span className="dc-bar"><i style={{ width: `${Math.max(w.share, 3)}%` }} /></span>
+        <span className="dc-barl"><span>Сделал {w.share}% работы</span>{open > 0 && <b>ждёт вашего выбора</b>}</span>
       </button>
       <div className="wp-body">
         {busy ? (
@@ -83,9 +75,7 @@ export function WorkPost({ taskId, s, now }: { taskId: string; s: S; now: Date }
         ) : (
           <>
             {w.steps.length > 0 && (
-              <ul className="wp-steps" aria-label="Что сделал">
-                {w.steps.map((x) => <li key={x}><Check size={15} strokeWidth={3} /> <span>{x}</span></li>)}
-              </ul>
+              <StepList steps={w.steps.map((x) => ({ text: x, state: 'done' as const }))} now={now} />
             )}
             {w.approach && <p className="wp-why"><b>Почему так:</b> {w.approach}</p>}
             {w.decisions.map((d) => <Choice key={d.id} d={d} onOk={() => setVerdict(d, 'ok')} onAlt={(a) => setVerdict(d, a)} />)}

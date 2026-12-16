@@ -87,6 +87,8 @@ export interface Task {
   promise?: { text: string; at: string; due?: string }
   /** Картинка в кольце ленты, если владелец выбрал сам (ключ из STORY_ICONS). Пусто — лицо исполнителя или значок сферы. */
   icon?: string
+  /** Значок, нарисованный ИИ под это дело: SVG 32×32, только чёрные линии (ai/glyph.ts). Важнее icon. */
+  glyph?: string
   /** Своё фото дела в кольце: маленькая сжатая картинка (data URL). Важнее значка. */
   photo?: string
   /** Фото, видео и файлы по делу. Сами файлы лежат на устройстве (lib/media.ts, IndexedDB), здесь — ссылки. */
@@ -226,6 +228,8 @@ export interface Goal {
   title: string
   /** Картинка в кольце ленты (ключ из STORY_ICONS). */
   icon?: string
+  /** Значок, нарисованный ИИ под проект (ai/glyph.ts). */
+  glyph?: string
   deadline?: string
   why?: string
   /** Коротко о проекте для исполнителей: уходит в первом сообщении человеку по этому проекту. */

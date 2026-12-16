@@ -8,7 +8,10 @@ import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
 import { archetypeById, splitPlan } from '../ai/plans'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../lib/format'
 import { useStore, type State } from '../store'
-import { PLACE_NEAR } from '../core/place'
+import { PLACE_NEAR, placeKnown } from '../core/place'
+import type { PlaceKey } from '../types'
+import { DelegateSheet, remindTimes, type Over } from './Levels'
+import { Bell, Hand, Map as MapIcon, MapPin, UserRound } from 'lucide-react'
 import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
@@ -93,6 +96,13 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const [think, setThink] = useState<{ title: string; b: BrainSense | null; ms?: number; by?: string } | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
   useEffect(() => { setChosen(null) }, [think])
+  // v8: точное время и место напоминания, путь дела (сам / поручить) и лист «Поручить»
+  const [at, setAt] = useState<Date | null>(null)
+  const [atAuto, setAtAuto] = useState(false)
+  const [placeK, setPlaceK] = useState<PlaceKey | null>(null)
+  const [route, setRoute] = useState<'self' | null>(null)
+  const [deleg, setDeleg] = useState(false)
+  const [spoke, setSpoke] = useState(false)
   const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
   const rec = useRef<Recognition | null>(null)
@@ -123,6 +133,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     setHold(null)
     stopRec(hard)
     setListening(false)
+    if (!hard) setSpoke(true)
   }
   const quiet = (ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { if (active.current && !holdRef.current) hush() }, ms) }
 
@@ -195,13 +206,17 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     else hush()
   }
 
-  const parse = (raw: string, pick = true): ParseResult => {
+  const parse = (raw: string, pick = true, o: Over = {}): ParseResult => {
     const s = useStore.getState()
     const r = parsePhrase(raw, { people: s.people, spaces: s.spaces, spaceId: s.ui.spaceId })
     if (r.kind !== 'task' || !pick) return r
     const out = { ...r }
-    if (!r.due && when !== null && when >= 0) { const d = addDays(new Date(), when); d.setHours(0, 0, 0, 0); out.due = d }
-    if (!r.assigneeId && who) out.assigneeId = who
+    if (!r.due && at) { out.due = at; out.hasTime = true }
+    else if (!r.due && when !== null && when >= 0) { const d = addDays(new Date(), when); d.setHours(0, 0, 0, 0); out.due = d }
+    if (!r.place && placeK) out.place = placeK
+    const w = o.who ?? who
+    if (!r.assigneeId && w) out.assigneeId = w
+    if (o.withIds?.length) out.withIds = [...new Set([...r.withIds, ...o.withIds])]
     return out
   }
   const bare = useMemo(() => { const raw = text.trim(); return raw.length < 3 ? null : parse(raw, false) }, [text]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -211,7 +226,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     const r = parse(raw)
     return { r, ...describe(r, useStore.getState()) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, when, who])
+  }, [text, when, who, at, placeK])
 
   // Суть дела: масштаб, срок под дело, кто подходит. Правила сразу, умный помощник уточняет через секунду
   const title = bare?.kind === 'task' ? bare.title : bare?.kind === 'plan' ? bare.title : ''
@@ -250,7 +265,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   }, [grp])
   const grpCount = grp ? membersOf(grp.group, people).length : 0
 
-  const submit = (value = text) => {
+  const submit = (value = text, o: Over = {}) => {
     const raw = value.trim()
     if (!raw) return
     const s = useStore.getState()
@@ -264,7 +279,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
       return
     }
     // «3 раза в день»: на каждое время своё ежедневное напоминание
-    const all = splitTimes(parse(raw))
+    const all = splitTimes(parse(raw, true, o))
     const before = new Set(s.tasks.map((t) => t.id))
     for (const r of all) s.apply(r, raw)
     const first = all[0]
@@ -295,6 +310,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     setAnswer(null)
     setChosen(null)
     setAssist(true)
+    setAt(null); setAtAuto(false); setPlaceK(null); setRoute(null); setSpoke(false)
     onClose()
   }
 
@@ -341,12 +357,33 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     input.current?.focus()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // v8: уровень дела. Напоминание — время сразу; дело — сам / поручить / карта; проект — карта советом
+  const raw0 = text.trim()
+  const remind = bare?.kind === 'task' && !project && !bare.assigneeId && !grp
+    && (/^(напомни|не\s+забы)/i.test(raw0) || !!bare.place || (sense?.scale === 'quick' && sense?.delegate === false))
+  const times = useMemo(() => remindTimes(), [remind]) // eslint-disable-line react-hooks/exhaustive-deps
+  const level: 'remind' | 'task' | 'project' | null = !bare || bare.kind !== 'task' || grp || listening ? null : project ? 'project' : remind ? 'remind' : bare.assigneeId ? null : 'task'
+  const advice: 'self' | 'delegate' | 'map' = level === 'project' ? 'map' : sense?.delegate && (sense?.fit.length ?? 0) > 0 ? 'delegate' : 'self'
+  useEffect(() => {
+    if (level === 'remind' && bare?.kind === 'task' && !bare.due && !bare.place && !at) {
+      const s0 = times.find((x) => x.suggest) ?? times[0]
+      setAt(s0.at); setAtAuto(true)
+    } else if (level !== 'remind' && atAuto) { setAt(null); setAtAuto(false) }
+  }, [level]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Сказал голосом и замолчал: через 3 секунды сохраняем напоминание как предложено. Любое касание отменяет
+  useEffect(() => {
+    if (level !== 'remind' || !spoke || listening || !(at || (bare?.kind === 'task' && (bare.due || bare.place)))) return
+    const id = window.setTimeout(() => submit(), 3000)
+    return () => window.clearTimeout(id)
+  }, [level, spoke, listening, at, text]) // eslint-disable-line react-hooks/exhaustive-deps
+  const placeShown: PlaceKey | null = bare?.kind === 'task' ? bare.place ?? placeK : null
+
   const canSplit = heard?.r.kind === 'task' && !heard.r.assigneeId && !heard.r.recur && !heard.r.place && heard.r.title.split(' ').length >= 3
 
   return (
     <>
     <div className="scrim" onClick={() => { hush(true); onClose() }} />
-    <section className="compose" role="dialog" aria-label="Новое дело">
+    <section className="compose" role="dialog" aria-label="Новое дело" onPointerDown={() => { if (spoke) setSpoke(false) }}>
       <div className="grab" aria-hidden="true" />
       <div className="compose-head">
         <b>{listening ? 'Слушаю' : heard ? 'Понял так. Всё верно?' : 'Новое дело'}</b>
@@ -363,7 +400,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
           ) : (
             <textarea
               id="cmd" ref={input} value={text} autoComplete="off" enterKeyHint="send" rows={2}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => { setText(e.target.value); setSpoke(false) }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
               placeholder="Что, кому и когда"
             />
@@ -404,6 +441,50 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
       </div>
       {heard && !listening && !grp && bare?.kind === 'task' && !project && (
         <div className="sense">
+          {level === 'remind' && (
+            <div className="lv-block">
+              <div className="lv-kind"><span className="kind"><Bell size={14} strokeWidth={2} /> {placeShown ? 'Напоминание по месту' : 'Напоминание'}</span>{!placeShown && !bare.due && <span className="muted">когда напомнить?</span>}</div>
+              <div className="chips">
+                {(['home', 'work'] as PlaceKey[]).filter((k) => !placeShown || k === placeShown).map((k) => (
+                  <button key={k} className={`chip ${placeShown === k ? 'on' : ''}`} aria-pressed={placeShown === k} disabled={!!bare.place}
+                    onClick={() => { setPlaceK(placeK === k ? null : k); if (placeK !== k) { setAt(null); setAtAuto(false) } }}>
+                    <MapPin size={16} strokeWidth={1.8} /> {k === 'home' ? (placeShown === 'home' ? 'По пути домой' : 'Когда буду дома') : 'На работе'}
+                  </button>
+                ))}
+                {!bare.due && times.map((x) => (
+                  <button key={x.label} className={`chip ${at && at.getTime() === x.at.getTime() ? 'on' : ''}`} aria-pressed={!!at && at.getTime() === x.at.getTime()}
+                    onClick={() => { setAt(at && at.getTime() === x.at.getTime() ? null : x.at); setAtAuto(false); if (!bare.place) setPlaceK(null) }}>{x.label}</button>
+                ))}
+                {!bare.due && (
+                  <label className={`chip ${at && !times.some((x) => x.at.getTime() === at.getTime()) ? 'on' : ''}`}>
+                    Другое время
+                    <input type="datetime-local" className="lv-dt" aria-label="Другое время" onChange={(e) => { const d = e.target.value ? new Date(e.target.value) : null; setAt(d && !isNaN(d.getTime()) ? d : null); setAtAuto(false) }} />
+                  </label>
+                )}
+              </div>
+              {placeShown ? (
+                <p className="lv-note">{placeKnown(placeShown) ? `Напомню, когда будете в 500 м ${placeShown === 'home' ? 'от дома' : 'от работы'}.` : `${placeShown === 'home' ? 'Дом' : 'Работа'} ещё не отмечен${placeShown === 'home' ? '' : 'а'}: после записи нажмите «${placeShown === 'home' ? 'Я сейчас дома' : 'Я на работе'}», когда будете там.`} В браузере сработает, пока сайт открыт; в приложении на телефоне — всегда.</p>
+              ) : at && atAuto ? (
+                <p className="lv-note">{spoke ? 'Можно ничего не нажимать: через 3 секунды сохраню так.' : 'Предложил время, когда вы обычно свободны. Можно выбрать другое.'}</p>
+              ) : null}
+            </div>
+          )}
+          {level === 'task' && (
+            <div className="lv-block">
+              <div className="lv-kind"><span className="muted">Как поступим?</span></div>
+              <div className="lv-opts">
+                <button className={`lv-opt ${route === 'self' ? 'on' : ''} ${advice === 'self' ? 'rec' : ''}`} aria-pressed={route === 'self'} onClick={() => setRoute(route === 'self' ? null : 'self')}>
+                  <span className="lv-oi"><UserRound size={20} strokeWidth={1.8} /></span><span className="lv-ot"><b>Сделаю сам</b><span>{sense?.assist && brainOn ? `${sense.assist} — сделаю сразу, вы выберете` : 'Запишу вам и напомню к сроку'}</span></span>{advice === 'self' && <span className="lv-tag">совет</span>}
+                </button>
+                <button className={`lv-opt ${advice === 'delegate' ? 'rec' : ''}`} onClick={() => setDeleg(true)}>
+                  <span className="lv-oi"><Hand size={20} strokeWidth={1.8} /></span><span className="lv-ot"><b>Поручить</b><span>{sense?.fit.length ? `Подойдёт ${firstName(sense.fit[0].person.name)}. Одному, нескольким или по частям` : 'Одному, нескольким или каждому свою часть'}</span></span>{advice === 'delegate' && <span className="lv-tag">совет</span>}
+                </button>
+                <button className="lv-opt" onClick={split}>
+                  <span className="lv-oi"><MapIcon size={20} strokeWidth={1.8} /></span><span className="lv-ot"><b>Разложить на карту</b><span>Этапы со сроками: каждый сам или поручить</span></span>
+                </button>
+              </div>
+            </div>
+          )}
           {sense?.help && (
             <div className="shelp" aria-label={sense.help.title}>
               <b>{sense.help.title}</b>
@@ -430,7 +511,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               <span className="tiny muted">{assist ? 'сделаю сразу после записи' : 'нажмите, если нужно'}</span>
             </div>
           )}
-          {!bare.due && !bare.recur && !bare.place && sense?.deadline && !thinking && (
+          {level !== 'remind' && !bare.due && !bare.recur && !bare.place && sense?.deadline && !thinking && (
             <div className="srow">
               <span className="slbl">Срок</span>
               {sense.when.map((w) => (
@@ -447,7 +528,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               <span className="slbl" style={{ minWidth: 92, textAlign: 'right' }}>{when === null ? 'выберите' : when === 0 ? 'сегодня' : fmtDate(addDays(new Date(), when).toISOString())}</span>
             </div>
           )}
-          {!bare.assigneeId && !bare.self && people.length > 0 && sense?.delegate !== false && !thinking && (
+          {level !== 'task' && level !== 'remind' && !bare.assigneeId && !bare.self && people.length > 0 && sense?.delegate !== false && !thinking && (
             <div className="srow">
               <span className="slbl">Кто</span>
               {(sense?.fit ?? []).map((c) => (
@@ -464,19 +545,28 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
               ))}
             </div>
           )}
-          {canSplit && !sense?.help && sense?.deadline !== false && <button className="link split-link" onClick={split}>Разложить на шаги</button>}
+          {canSplit && level !== 'task' && level !== 'remind' && !sense?.help && sense?.deadline !== false && <button className="link split-link" onClick={split}>Разложить на шаги</button>}
         </div>
       )}
       {heard && !listening && !grp && project && bare?.kind === 'task' ? (
         <>
           {(sense?.fit.length ?? 0) > 0 && <p className="tiny muted" style={{ padding: '0 6px', margin: 0 }}>Подойдут: {sense!.fit.map((c) => `${firstName(c.person.name)} (${c.why.split(' · ')[0].replace(/^навык /, '')})`).join(', ')}. Предложу им шаги на карте.</p>}
-          <button className="btn accent big send" onClick={split}>Разложить на этапы</button>
-          <button className="link muted" style={{ alignSelf: 'center' }} onClick={() => submit()}>Просто записать одним делом</button>
+          <div className="lv-opts">
+            <button className="lv-opt rec" onClick={split}><span className="lv-oi"><MapIcon size={20} strokeWidth={1.8} /></span><span className="lv-ot"><b>Разложить на карту</b><span>Многоэтапное дело: этапы со сроками, каждый сам или поручить</span></span><span className="lv-tag">совет</span></button>
+            {people.length > 0 && <button className="lv-opt" onClick={() => setDeleg(true)}><span className="lv-oi"><Hand size={20} strokeWidth={1.8} /></span><span className="lv-ot"><b>Поручить</b><span>Одному целиком, нескольким или каждому свою часть</span></span></button>}
+            <button className="lv-opt" onClick={() => submit()}><span className="lv-oi"><UserRound size={20} strokeWidth={1.8} /></span><span className="lv-ot"><b>Сделаю сам</b><span>Записать одним делом без этапов</span></span></button>
+          </div>
         </>
       ) : grp && !listening ? (
         <button className="btn accent big send" onClick={() => submit()}>Отправить группе «{grp.group.name}»</button>
       ) : heard && !listening && (
-        <button className="btn accent big send" onClick={() => submit()}>{heard.r.kind === 'task' && heard.r.assigneeId ? `Поручить: ${firstName(people.find((p) => p.id === (heard.r.kind === 'task' ? heard.r.assigneeId : ''))?.name ?? '')}` : heard.r.kind === 'plan' ? 'Разложить на шаги' : 'Записать'}</button>
+        <button className="btn accent big send" onClick={() => submit()}>{heard.r.kind === 'task' && heard.r.assigneeId ? `Поручить: ${firstName(people.find((p) => p.id === (heard.r.kind === 'task' ? heard.r.assigneeId : ''))?.name ?? '')}` : heard.r.kind === 'plan' ? 'Разложить на шаги' : level === 'remind' ? 'Готово' : route === 'self' ? 'Записать себе' : 'Записать'}</button>
+      )}
+      {deleg && bare?.kind === 'task' && (
+        <DelegateSheet title={bare.title} people={people} fit={sense?.fit ?? []} onClose={() => setDeleg(false)}
+          onOne={(id) => { setDeleg(false); submit(text, { who: id }) }}
+          onTogether={(main, others) => { setDeleg(false); submit(text, { who: main, withIds: others }) }}
+          onParts={() => { setDeleg(false); split() }} />
       )}
       {!heard && !listening && <p className="tiny muted" style={{ padding: '0 6px' }}>Скажите или напишите: что, кому и когда. Например: «Дина, отчёт к пятнице, напомни в четверг».</p>}
     </section>
