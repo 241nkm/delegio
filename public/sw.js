@@ -17,7 +17,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./', copy)); return res }).catch(() => caches.match('./')))
+    // В кэш как главную кладём только саму главную: отдельные страницы (privacy.html) её не подменяют
+    const home = /\/(index\.html)?$/.test(url.pathname)
+    e.respondWith(fetch(req).then((res) => { if (home && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./', copy)) } return res }).catch(() => home ? caches.match('./') : caches.match(req)))
     return
   }
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
