@@ -25,13 +25,32 @@ export interface ProjectStats {
   ok: boolean
 }
 
-export const tasksOfGoal = (goalId: string, tasks: Task[]): Task[] => tasks.filter((t) => t.goalId === goalId)
+/** Шаг проекта: дело в проекте, но не регулярное (повторы живут отдельной строкой «Регулярно»). */
+export const isStep = (t: Task) => !!t.goalId && !t.recur
+/** Сделано по-настоящему: отменённые вместе с проектом не считаются. */
+export const countsDone = (t: Task) => t.status === 'done' && !t.cancelled
+export const goalStatus = (g: Goal) => g.status ?? 'active'
+export const goalActive = (g: Goal) => goalStatus(g) === 'active'
+/** Одно имя проекта на кольце, в адресе дела и в сообщениях. Полное имя — только в шапке проекта. */
+export const goalName = (g: Goal) => g.short?.trim() || shortTitle(g.title)
+/** Короткое имя из длинного: первые одно-два слова. */
+export function shortTitle(title: string): string {
+  const words = title.replace(/[«»"]/g, '').trim().split(/\s+/)
+  const one = words[0] ?? ''
+  const two = words.slice(0, 2).join(' ')
+  return (two.length <= 16 ? two : one).replace(/[.,:;]$/, '')
+}
+/** Регулярные дела проекта: отдельной строкой, в «k из n» не входят. */
+export const recurOfGoal = (goalId: string, tasks: Task[]): Task[] => tasks.filter((t) => t.goalId === goalId && !!t.recur && t.status !== 'done')
+
+/** Шаги проекта (без регулярных). */
+export const tasksOfGoal = (goalId: string, tasks: Task[]): Task[] => tasks.filter((t) => t.goalId === goalId && !t.recur)
 
 export function projectStats(goal: Goal, tasks: Task[], now = new Date()): ProjectStats {
   const list = tasksOfGoal(goal.id, tasks)
-  const done = list.filter((t) => t.status === 'done')
+  const done = list.filter(countsDone)
   const open = list.filter((t) => t.status !== 'done').sort(sortTasks)
-  const total = list.length
+  const total = list.filter((t) => !t.cancelled).length
   const share = (n: number) => (total ? (n / total) * 100 : 0)
   const aiDone = done.filter((t) => t.by === 'assistant').length
   const teamDone = done.filter((t) => t.assigneeId && t.by !== 'assistant').length
@@ -113,7 +132,7 @@ export function boosts(goal: Goal, tasks: Task[], people: Person[], now = new Da
 
 /** «Где остановились»: 1–2 предложения, чтобы вернуться в проект после перерыва. Без ИИ, по шагам. */
 export function whereNow(goal: Goal, tasks: Task[], people: Person[], now = new Date()): string {
-  const list = tasks.filter((t) => t.goalId === goal.id)
+  const list = tasks.filter((t) => t.goalId === goal.id && !t.recur && !t.cancelled)
   if (!list.length) return ''
   const done = list.filter((t) => t.status === 'done').length
   const open = list.filter((t) => t.status !== 'done').sort(sortTasks)

@@ -195,7 +195,7 @@ export function makeSeed(now = new Date()): Data {
     schema: SCHEMA,
     spaces: DEFAULT_SPACES.map((s) => ({ ...s })),
     groups: defaultGroups(DEFAULT_SPACES, people),
-    tasks, people, messages, txns, goals, events, inbox, aiLog, notices: [], memos, hidden: {},
+    tasks, people, messages, txns, goals, events, inbox, aiLog, notices: [], memos, hidden: {}, profile: [],
     settings: { ...DEFAULT_SETTINGS },
   }
 }
@@ -206,7 +206,7 @@ export function makeEmpty(): Data {
     schema: SCHEMA,
     spaces: DEFAULT_SPACES.map((s) => ({ ...s })),
     groups: defaultGroups(DEFAULT_SPACES, []),
-    tasks: [], people: [], messages: [], txns: [], goals: [], events: [], inbox: [], aiLog: [], notices: [], memos: [], hidden: {},
+    tasks: [], people: [], messages: [], txns: [], goals: [], events: [], inbox: [], aiLog: [], notices: [], memos: [], hidden: {}, profile: [],
     settings: { ...DEFAULT_SETTINGS },
   }
 }

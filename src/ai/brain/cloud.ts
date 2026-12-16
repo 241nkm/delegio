@@ -5,6 +5,7 @@
 // Если облако не ответило (лимит, нет сети, мусор), работает модель на устройстве или правила.
 
 import { create } from 'zustand'
+import { limitHit, quotaOk, spend, type Use } from './quota'
 
 export type Provider = 'gemini' | 'openrouter' | 'groq' | 'mistral' | 'deepseek' | 'custom'
 
@@ -216,7 +217,7 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string; /** Gemini ищет в Google (поиск Google внутри ответа). */ grounded?: boolean }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string; /** Gemini ищет в Google (поиск Google внутри ответа). */ grounded?: boolean; /** Звук рядом с вопросом (base64): только Gemini. */ audio?: { mime: string; data: string }; /** Какая это работа: для счёта квоты Gemini. */ use?: Use; /** Насколько глубоко думать Gemini. */ think?: 'low' | 'medium' | 'high'; /** Каких сервисов избегать (если есть другие). */ avoid?: Provider[] }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -225,11 +226,12 @@ const noThinkCfg = new Set<string>()
 
 async function gemini(p: CloudPrefs, c: Call): Promise<string> {
   // Быстрые ответы (понять дело, подобрать фильмы) — с коротким размышлением, иначе ждать 20+ секунд
-  const think = c.fast && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}
+  const level = c.think ?? (c.fast ? 'low' : undefined)
+  const think = level && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: level } } : {}
   const body = (cfg: object) => ({
     systemInstruction: { parts: [{ text: c.system }] },
     ...(c.grounded ? { tools: [{ google_search: {} }] } : {}),
-    contents: [{ role: 'user', parts: [...(c.image ? [{ inlineData: { mimeType: 'image/png', data: c.image } }] : []), { text: c.user }] }],
+    contents: [{ role: 'user', parts: [...(c.image ? [{ inlineData: { mimeType: 'image/png', data: c.image } }] : []), ...(c.audio ? [{ inlineData: { mimeType: c.audio.mime, data: c.audio.data } }] : []), { text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
     generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
   })
@@ -341,9 +343,13 @@ async function timed(p: CloudPrefs, c: Call): Promise<string> {
   try {
     const out = await once(p, c)
     useLastCall.setState({ provider: p.provider, ms: Math.round(performance.now() - t0) })
+    if (c.use) spend(c.use, p.provider)
     return out
   } catch (e) {
-    if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
+    if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) {
+      useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
+      if (p.provider === 'gemini' && e.kind === 'limit' && /day|daily|PerDay/i.test(e.detail)) limitHit('gemini')
+    }
     throw e
   }
 }
@@ -372,7 +378,11 @@ async function searchFacts(query: string): Promise<string> {
  * Для быстрых ответов не ждём зависшего: через 2,5 с подключаем запасного и берём того, кто ответит первым.
  * Бросает CloudError, если не ответил никто; лимит ставит этот сервис на паузу на минуту. */
 export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review'; search?: boolean }): Promise<string> {
-  const route = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
+  const all = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
+  // Квота Gemini бережётся под значки, голос и поиск: работу, которую могут сделать другие, отдаём им
+  const avoid = [...(c.avoid ?? []), ...(c.use && !quotaOk(c.use) ? ['gemini' as Provider] : [])]
+  const kept = avoid.length ? all.filter((p) => !avoid.includes(p.provider)) : all
+  const route = kept.length ? kept : all
   if (!route.length) throw new CloudError('off', 'auth')
   // «Найди в интернете…»: сначала Gemini ищет в Google, потом главный ИИ (DeepSeek) отвечает по найденному
   const search = c.role !== 'review' && (c.search ?? wantsSearch(c.user))
@@ -604,6 +614,8 @@ const DRAWERS: Provider[] = ['gemini', 'openrouter', 'mistral']
 /** Лучшие бесплатные модели Gemini для рисования, по порядку; последней — модель самого человека. */
 const GEMINI_DRAW = ['gemini-3.8-flash', 'gemini-3.6-flash']
 const drawSkip = new Set<string>()
+/** Какая модель нарисовала последний значок: для строки диагностики. */
+export let lastDrawer = ''
 
 /** Попросить нарисовать: идём по художникам и их сильным моделям. Лимит или нет модели — следующая модель, без паузы всего сервиса. */
 export async function drawAsk(c: Call): Promise<string> {
@@ -618,9 +630,13 @@ export async function drawAsk(c: Call): Promise<string> {
       const id = `${p.provider}:${model}`
       if (drawSkip.has(id)) continue
       try {
-        return await once({ ...p, model }, c)
+        const out = await once({ ...p, model }, c)
+        lastDrawer = id
+        if (c.use) spend(c.use, p.provider)
+        return out
       } catch (e) {
         last = e
+        if (p.provider === 'gemini' && e instanceof CloudError && e.kind === 'limit' && /day|daily|PerDay/i.test(e.detail)) limitHit('gemini')
         if (e instanceof CloudError && e.kind === 'model') { drawSkip.add(id); continue }
         if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree' || e.kind === 'bad' || e.kind === 'net')) continue
         break
@@ -634,3 +650,55 @@ export async function drawAsk(c: Call): Promise<string> {
 export const canDraw = () => allKeys().filter(usable).length > 0
 /** Есть ли художник, который видит картинки (для проверки значка глазами). */
 export const canSee = () => allKeys().filter(usable).some((p) => p.provider === 'gemini')
+
+/** Можно ли расшифровать звук: есть рабочий ключ Gemini. */
+export const canHear = () => allKeys().filter(usable).some((p) => p.provider === 'gemini')
+
+/** Расшифровка записи голоса: лёгкая Gemini слушает звук и пишет текст дословно. Пусто — не вышло. */
+export async function hearAsk(blob: Blob): Promise<string> {
+  const g = allKeys().filter(usable).find((p) => p.provider === 'gemini')
+  if (!g) return ''
+  const data = await blobToBase64(blob)
+  const mime = (blob.type || 'audio/webm').split(';')[0]
+  const models = [...new Set([...liteFirst([g.model]).filter((m) => /lite/.test(m)), 'gemini-flash-lite-latest', g.model])]
+  for (const model of models) {
+    try {
+      const out = await once({ ...g, model }, { system: 'Ты расшифровываешь голосовые заметки.', user: 'Дословная расшифровка по-русски, с пунктуацией, без комментариев и пояснений. Только сам текст.', json: false, maxTokens: 4000, timeoutMs: 90000, fast: true, audio: { mime, data } })
+      spend('hear', 'gemini')
+      return out.trim()
+    } catch (e) {
+      if (e instanceof CloudError && e.kind === 'model') continue
+      return ''
+    }
+  }
+  return ''
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer())
+  let bin = ''
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+export interface Source { title: string; domain: string; date?: string; facts: string[] }
+
+/** Свежие источники по вопросу: один вызов Gemini с поиском Google. Пусто — нет Gemini, квоты или ответа. */
+export async function freshSources(question: string): Promise<Source[]> {
+  const g = allKeys().filter(usable).find((p) => p.provider === 'gemini')
+  if (!g || !quotaOk('search')) return []
+  try {
+    const raw = await once(g, {
+      system: 'Ты исследователь. Ищешь в Google свежие надёжные источники и выписываешь из них факты с цифрами.',
+      user: `Вопрос: ${question}\nНайди 3–5 свежих источников (последние 12–24 месяца; старше — только справочные). Верни ТОЛЬКО JSON-массив без пояснений: [{"title":"…","domain":"site.ru","date":"YYYY-MM","facts":["3–5 фактов с цифрами"]}]`,
+      json: false, maxTokens: 1500, timeoutMs: 30000, fast: true, grounded: true,
+    })
+    spend('search', 'gemini')
+    const m = raw.match(/\[[\s\S]*\]/)
+    const xs = m ? (JSON.parse(m[0]) as Source[]) : []
+    return Array.isArray(xs) ? xs.filter((x) => x && typeof x.domain === 'string' && Array.isArray(x.facts)).map((x) => ({ title: String(x.title ?? '').slice(0, 160), domain: x.domain.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].slice(0, 60), date: typeof x.date === 'string' ? x.date.slice(0, 7) : undefined, facts: x.facts.map(String).slice(0, 5) })).slice(0, 5) : []
+  } catch (e) {
+    if (e instanceof CloudError && e.kind === 'limit') limitHit('gemini')
+    return []
+  }
+}

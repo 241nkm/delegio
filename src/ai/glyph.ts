@@ -11,8 +11,18 @@ const ATTRS: Record<string, RegExp> = {
 }
 const NUM = /^-?\d*\.?\d+$/
 const NUMERIC = new Set(['cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height', 'x1', 'y1', 'x2', 'y2', 'stroke-width'])
-const MAX_LEN = 3000
-const MAX_EL = 24
+const MAX_LEN = 8000
+const MAX_EL = 40
+
+/** Дробные координаты модели округляем до 0,5: рисунок не теряется, а длина падает вдвое. */
+const round = (v: string) => v.replace(/-?\d*\.\d+/g, (n) => String(Math.round(+n * 2) / 2))
+
+/** Почему рисунок не прошёл фильтр: слишком длинный или в нём нет ни одной допустимой фигуры. */
+export function glyphProblem(raw: string | undefined | null): 'long' | 'filter' | null {
+  if (cleanGlyph(raw)) return null
+  if (!raw || typeof raw !== 'string') return 'filter'
+  return /<\s*(path|circle|ellipse|rect|line|polyline|polygon)\b/i.test(raw) && round(raw).length > MAX_LEN ? 'long' : 'filter'
+}
 
 /**
  * Оставляет только безопасные фигуры. Возвращает внутренность SVG (без самого <svg>) или '' если ничего не осталось.
@@ -32,8 +42,10 @@ export function cleanGlyph(raw: string | undefined | null): string {
     let a: RegExpExecArray | null
     while ((a = ar.exec(m[2]))) {
       const name = a[1].toLowerCase()
-      const val = (a[3] ?? a[4] ?? '').trim()
-      if (!val || val.length > 1500) continue
+      const raw0 = (a[3] ?? a[4] ?? '').trim()
+      const name0 = a[1].toLowerCase()
+      const val = name0 === 'd' || name0 === 'points' || NUMERIC.has(name0) ? round(raw0) : raw0
+      if (!val || val.length > 3000) continue
       if (name === 'fill') {
         if (/^(#000|#000000|black|currentcolor)$/i.test(val)) attrs.push('fill="currentColor"')
         continue

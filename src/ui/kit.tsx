@@ -140,7 +140,11 @@ export function StageTrack({ info }: { info: StageInfo }) {
 }
 
 /** Панель справа (на телефоне — снизу) для дела, человека или записи. */
-export function Sheet({ title, onClose, children, actions }: { title?: string; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+/** Сколько листов открыто: замок прокрутки снимается, только когда закрылся последний. */
+let lockCount = 0
+
+/** tall — лист сразу во всю высоту: на телефоне он не растёт вверх, пока под полем ввода появляется разметка. */
+export function Sheet({ title, onClose, children, actions, tall }: { title?: string; onClose: () => void; children: ReactNode; actions?: ReactNode; tall?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   // onClose приходит новой функцией при каждой отрисовке. Эффект не должен перезапускаться от этого:
   // иначе фокус после каждой буквы уходил на сам лист и клавиатура телефона закрывалась.
@@ -149,18 +153,41 @@ export function Sheet({ title, onClose, children, actions }: { title?: string; o
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
     document.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
+    // Настоящий замок прокрутки: в iOS Safari overflow:hidden не держит страницу под листом,
+    // и при открытой клавиатуре страница уезжала вместе с полем ввода.
+    const b = document.body.style
+    const prev = { overflow: b.overflow, position: b.position, top: b.top, width: b.width }
+    const y = window.scrollY
+    lockCount++
+    if (lockCount === 1) Object.assign(b, { overflow: 'hidden', position: 'fixed', top: `-${y}px`, width: '100%' })
     ref.current?.focus({ preventScroll: true })
+    // Поле в фокусе всегда остаётся в видимой части экрана, даже когда под ним вырастает разметка
+    const keep = () => requestAnimationFrame(() => {
+      const el = document.activeElement as HTMLElement | null
+      if (!el || !ref.current?.contains(el) || el === ref.current) return
+      const vv = window.visualViewport
+      const r = el.getBoundingClientRect()
+      const top = vv ? vv.offsetTop : 0
+      const bottom = top + (vv ? vv.height : window.innerHeight)
+      if (r.top < top + 8 || r.bottom > bottom - 8) el.scrollIntoView({ block: 'nearest' })
+    })
+    const node = ref.current
+    node?.addEventListener('focusin', keep)
+    node?.addEventListener('input', keep)
+    window.visualViewport?.addEventListener('resize', keep)
     return () => {
       document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
+      node?.removeEventListener('focusin', keep)
+      node?.removeEventListener('input', keep)
+      window.visualViewport?.removeEventListener('resize', keep)
+      lockCount--
+      if (lockCount === 0) { Object.assign(b, prev); window.scrollTo(0, y) }
     }
   }, [])
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title ?? 'Подробности'} ref={ref} tabIndex={-1}>
+      <div className={`sheet${tall ? ' tall' : ''}`} role="dialog" aria-modal="true" aria-label={title ?? 'Подробности'} ref={ref} tabIndex={-1}>
         <div className="sheet-head">
           <span className="label">{title}</span>
           <span className="row">

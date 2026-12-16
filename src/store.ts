@@ -12,16 +12,18 @@ import { GROUP_COLORS, membersOf } from './core/groups'
 import { addMonths, type Plan } from './ai/planner'
 import { isChild, roleLabel as roleName } from './ai/roles'
 import { handoff, isPending } from './core/channels'
-import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
+import { tg, tgFile, tgMediaOf, tgSend, tgSendFile, tgUpdates, tokenLooksRight } from './core/telegram'
+import { getBlob, putBlob, saveMedia } from './lib/media'
 import { canMessage, inQuietHours, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
-import { allows, planNow, WHY } from './core/plan'
+import { FREE, isUserAction, proGate, proNow, TRIAL_DAYS, type ProAction } from './core/plan'
+import { goalActive, goalName } from './core/projects'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
 import { makeEmpty, makeSeed } from './seed'
-import type { CalEvent, Channel, Data, Goal, Group, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
+import type { CalEvent, Channel, Data, Goal, Group, Memo, MediaRef, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
 
 export type Tab = 'today' | 'projects' | 'people' | 'memory'
-export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings'
+export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings' | 'profile'
 
 /** Цель, которую ассистент сейчас раскладывает на план. */
 export interface FlowSeed {
@@ -37,7 +39,22 @@ export interface FlowSeed {
 export interface Toast {
   text: string
   action?: { label: string; run: () => void }
+  /** Сколько держать тост; по умолчанию 4 с, с кнопкой 7 с. */
+  ms?: number
 }
+
+/** Пока идёт «решение с отменой», отправка ботом откладывается, пока не пройдут 5 секунд. */
+let holdOut = false
+let held: (() => void)[] = []
+let heldTimer: ReturnType<typeof setTimeout> | null = null
+const flushHeld = () => {
+  if (heldTimer) clearTimeout(heldTimer)
+  heldTimer = null
+  const run = held
+  held = []
+  for (const f of run) f()
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushHeld() })
 
 export interface UI {
   /** Пространство по умолчанию для новых записей. */
@@ -56,6 +73,10 @@ export interface UI {
   prefill: string | null
   /** Открыть главный экран с фильтром «дела с этим человеком» (из «Людей»). */
   talkWith?: string | null
+  /** Открытый чат по делу. */
+  chatTaskId?: string | null
+  /** Почему открыли «Тариф»: одна фраза наверху. */
+  planReason?: ProAction | null
 }
 
 const closed = { goalId: null, personId: null, taskId: null, memoId: null, more: null, flow: null } as const
@@ -70,10 +91,16 @@ interface Actions {
   openTask(id: string | null): void
   openMemo(id: string | null): void
   openMore(view: MoreView | null): void
+  /** Экран «Тариф» с причиной (какое действие требует Pro). */
+  openPlans(reason?: ProAction): void
   startFlow(seed: FlowSeed): void
   closeFlow(): void
   prefill(text: string | null): void
-  say(text: string, action?: Toast['action']): void
+  say(text: string, action?: Toast['action'], ms?: number): void
+  /** Открыть чат с исполнителем по делу; null — закрыть. Входящие помечаются прочитанными. */
+  openChat(taskId: string | null): void
+  /** Сделать сразу, но 5 секунд дать «Отменить»; сообщения уходят только после этого. */
+  withUndo(fn: () => void, text?: string): void
   hide(key: string, days: number): void
 
   apply(r: ParseResult, raw: string): void
@@ -93,6 +120,13 @@ interface Actions {
   remind(taskId: string, open?: boolean): void
   /** Написать исполнителю по делу: через бота, если человек подключён, иначе открыть его мессенджер с текстом. */
   tell(taskId: string, text: string): void
+  /**
+   * Сообщение в чате дела с файлами. Через бота уходит само; иначе возвращает 'manual' —
+   * тогда экран чата предлагает «Поделиться» (телефон) или открывает мессенджер с текстом.
+   */
+  sendInChat(taskId: string, text: string, files: File[], duration?: number): Promise<{ message: Message | null; via: 'bot' | 'manual' | 'none' }>
+  /** Записать ответ исполнителя вручную, с файлами. */
+  addTheirs(taskId: string, text: string, files: File[]): Promise<void>
   /** Написать человеку без дела: через бота, если подключён, иначе открыть его мессенджер с текстом. */
   write(personId: string, text: string): void
   shiftDue(taskId: string, days: number): void
@@ -146,6 +180,17 @@ interface Actions {
   doneFor(taskId: string): void
   /** Закрыть все открытые шаги проекта разом. */
   closeGoal(goalId: string): void
+  /** Завершить проект: уходит в «Исполненные» одной строкой. Открытые шаги не трогаем. */
+  finishGoal(id: string): void
+  /** Отменить проект: открытые шаги отменяются (не «сделаны»), исполнителям — «отбой» черновиком. */
+  cancelGoal(id: string): void
+  /** В архив: из колец и «Всех дел» уходит, в «Проектах» — свёрнутый раздел «Архив». */
+  archiveGoal(id: string): void
+  reopenGoal(id: string): void
+  /** Ведущий проекта: проект целиком у человека. */
+  setGoalLead(id: string, personId?: string): void
+  /** Перенести дело в другой проект или сделать разовым. */
+  moveTask(taskId: string, goalId: string | null): void
   /** Добавить человека в идущее дело: ему уходит то же поручение. */
   addToGoal(goalId: string, personId: string): void
   /** Просто сообщить всем в группе, без дела: каждому готовится своё сообщение. Возвращает, скольким готово. */
@@ -183,6 +228,7 @@ interface Actions {
 export type State = Data & { ui: UI } & Actions
 
 const iso = () => new Date().toISOString()
+const clip = (s: string, n = 80) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 export function channelName(c: Channel | 'voice' | 'note'): string {
   return { whatsapp: 'WhatsApp', telegram: 'Telegram', app: 'приложение', email: 'почта', voice: 'голос', note: 'заметка' }[c]
@@ -208,8 +254,8 @@ export function nextDue(due: string | undefined, recur: Recur, now = new Date())
 const COLORS = ['#4B3FF0', '#1C7A4A', '#C2410C', '#7E22CE', '#BE185D', '#1D4ED8', '#0369A1', '#A16207']
 
 function pickData(s: State): Data {
-  const { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings } = s
-  return { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings }
+  const { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, profile, settings } = s
+  return { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, profile, settings }
 }
 
 /** С какого слова начинается дело по сроку из «Памяти». */
@@ -277,11 +323,22 @@ export const useStore = create<State>((set, get) => {
     const greet = now.getTime() - last > 6 * 3600e3
     const g = t.goalId ? get().goals.find((x) => x.id === t.goalId) : undefined
     if (!g) return { now, greet }
-    const steps = get().tasks.filter((x) => x.goalId === g.id)
+    const steps = get().tasks.filter((x) => x.goalId === g.id && !x.recur)
     const ids = new Set(steps.filter((x) => x.id !== t.id).map((x) => x.id))
     const first = !msgs.some((m) => m.from === 'assistant' && m.taskId && ids.has(m.taskId))
     const mine = steps.filter((x) => x.assigneeId === p.id && x.status !== 'done').length
-    return { now, greet, project: { title: g.title, deadline: g.deadline, brief: say.briefOf(g), first, mine: Math.max(1, mine) } }
+    // Название проекта уходит наружу только с разрешения: по умолчанию «да» для работы и «нет» для семьи
+    const mode = g.shareTitle ?? (get().spaces.find((x) => x.id === g.spaceId)?.type === 'company' ? 'own' : 'hide')
+    const title = mode === 'own' ? goalName(g) : mode === 'alias' ? g.alias : undefined
+    return { now, greet, project: { title, deadline: g.deadline, brief: title ? say.briefOf(g) : undefined, first, mine: Math.max(1, mine) } }
+  }
+
+  /** Pro-действие: первое включает пробный месяц (действие выполняется), после пробного — экран «Тариф». */
+  const gate = (a: ProAction): boolean => {
+    const r = proGate(a)
+    if (r === 'trial') get().say(`Pro бесплатно на ${TRIAL_DAYS} дней. Карта не нужна`, { label: 'Тариф', run: () => get().openMore('plans') })
+    if (r === 'blocked') { if (isUserAction(a)) get().openPlans(a); return false }
+    return true
   }
 
   const patchMessage = (id: string, patch: Partial<Message>) => set((s) => ({ messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }))
@@ -291,18 +348,26 @@ export const useStore = create<State>((set, get) => {
     const p = person(m.personId)
     const token = get().settings.tgToken
     if (!p?.tgChat || !token || typeof fetch === 'undefined') return false
-    if (!allows(planNow(), 'bot')) return false
+    if (!proNow()) return false
     patchMessage(m.id, { sending: true })
-    tgSend(token, p.tgChat, m.text)
+    if (holdOut) {
+      // Отложить до конца окна «Отменить»: если решение отменят, сообщения уже не будет
+      held.push(() => { const cur = get().messages.find((x) => x.id === m.id); if (cur?.sending && cur.state !== 'cancelled') send() })
+      return true
+    }
+    send()
+    return true
+    function send() {
+    tgSend(token!, p!.tgChat!, m.text)
       .then(() => {
         patchMessage(m.id, { sending: undefined, handed: iso(), via: 'bot' })
         if (m.taskId) patchTask(m.taskId, {}, 'Отправлено через Telegram-бота')
       })
       .catch(() => {
         patchMessage(m.id, { sending: undefined })
-        get().say(`${firstName(p.name)}: бот не смог отправить. Сообщение ждёт в разделе «Сообщения»`)
+        get().say(`${firstName(p!.name)}: бот не смог отправить. Сообщение ждёт в разделе «Сообщения»`)
       })
-    return true
+    }
   }
   /** Как назвать сделанное в журнале: бот отправил или текст только подготовлен. */
   const did = (m: Message | null) => (m?.sending ? 'Отправил через бота' : 'Подготовил')
@@ -384,18 +449,45 @@ export const useStore = create<State>((set, get) => {
     talkTo: (personId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'today', focusPersonId: null, talkWith: personId } })),
     focusPerson: (focusPersonId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'people', focusPersonId } })),
     openTask: (taskId) => set((s) => ({ ui: { ...s.ui, taskId, personId: null, memoId: null } })),
+    openChat: (chatTaskId) => {
+      if (chatTaskId) {
+        const at = iso()
+        set((s) => ({ messages: s.messages.map((m) => (m.taskId === chatTaskId && m.from === 'them' && !m.seen ? { ...m, seen: at } : m)) }))
+      }
+      set((s) => ({ ui: { ...s.ui, chatTaskId } }))
+    },
     openMemo: (memoId) => set((s) => ({ ui: { ...s.ui, memoId, taskId: null, personId: null } })),
-    openMore: (more) => set((s) => ({ ui: { ...s.ui, ...closed, more } })),
+    openMore: (more) => set((s) => ({ ui: { ...s.ui, ...closed, more, planReason: more === 'plans' ? s.ui.planReason : null } })),
+    openPlans: (reason) => set((s) => ({ ui: { ...s.ui, ...closed, more: 'plans', planReason: reason ?? null } })),
     startFlow: (flow) => set((s) => ({ ui: { ...s.ui, ...closed, flow } })),
     closeFlow: () => set((s) => ({ ui: { ...s.ui, flow: null } })),
     prefill: (prefill) => set((s) => ({ ui: { ...s.ui, prefill } })),
-    say: (text, action) => {
+    say: (text, action, ms) => {
       if (!text) return
-      const toast: Toast = { text, action }
+      const toast: Toast = { text, action, ms }
       set((s) => ({ ui: { ...s.ui, toast } }))
       setTimeout(() => {
         if (get().ui.toast === toast) set((s) => ({ ui: { ...s.ui, toast: null } }))
-      }, action ? 7000 : 4000)
+      }, ms ?? (action ? 7000 : 4000))
+    },
+    withUndo: (fn, text) => {
+      flushHeld()
+      const snap = { tasks: get().tasks, messages: get().messages, goals: get().goals, aiLog: get().aiLog }
+      const before = get().ui.toast
+      holdOut = true
+      try { fn() } finally { holdOut = false }
+      const after = get().ui.toast
+      const said = after && after !== before ? after.text : ''
+      const msg = text ?? (said || 'Готово')
+      if (!held.length && !text && !said) return
+      heldTimer = setTimeout(flushHeld, 5000)
+      get().say(msg, { label: 'Отменить', run: () => {
+        if (heldTimer) clearTimeout(heldTimer)
+        heldTimer = null
+        held = []
+        set(snap)
+        get().say('Отменено')
+      } }, 5000)
     },
     hide: (key, days) => set((s) => ({ hidden: { ...s.hidden, [key]: addDays(new Date(), days).toISOString() } })),
 
@@ -485,6 +577,9 @@ export const useStore = create<State>((set, get) => {
         patchTask(taskId, { assigneeId: undefined, decision: undefined, announced: undefined }, 'Беру на себя')
         return
       }
+      // Поручать людям — Pro. Уже розданное этому человеку раньше доводится до конца бесплатно
+      const before = t.history.some((h) => h.text === `Исполнитель: ${p.name}`)
+      if (!before && !gate('delegate')) return
       // Дело проекта остаётся в пространстве проекта, отдельное дело переезжает к человеку
       patchTask(taskId, { assigneeId: p.id, spaceId: t.goalId ? t.spaceId : p.spaceId, decision: undefined, announced: true, by: undefined, status: t.status === 'done' && t.by !== 'assistant' ? 'done' : 'todo', doneAt: t.status === 'done' && t.by !== 'assistant' ? t.doneAt : undefined }, `Исполнитель: ${p.name}`)
       const fresh = task(taskId)!
@@ -575,6 +670,55 @@ export const useStore = create<State>((set, get) => {
       get().handOff(m.id)
     },
 
+    sendInChat: async (taskId, text, files, duration) => {
+      const t = task(taskId)
+      const p = person(t?.assigneeId)
+      const body = text.trim()
+      if (!t || !p || (!body && !files.length)) return { message: null, via: 'none' }
+      if (!canMessage(p)) { get().say(`${p.name} ${NO_WRITE}`); return { message: null, via: 'none' } }
+      const media: MediaRef[] = []
+      for (const f of files) {
+        try { media.push({ ...(await saveMedia(f)), ...(duration && f.type.startsWith('audio/') ? { duration } : {}) }) } catch { get().say(`«${f.name}» больше 60 МБ: отправьте его прямо в мессенджере`) }
+      }
+      if (!body && !media.length) return { message: null, via: 'none' }
+      const m = push({ personId: p.id, from: 'assistant', text: body, taskId, state: 'sent', ...(media.length ? { media } : {}) })
+      if (media.length) patchTask(taskId, { media: [...(t.media ?? []), ...media] })
+      patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}${body ? `: «${clip(body)}»` : ''}${media.length ? ` + файлов: ${media.length}` : ''}`)
+      const token = get().settings.tgToken
+      if (p.tgChat && token && proNow() && typeof fetch !== 'undefined') {
+        patchMessage(m.id, { sending: true })
+        try {
+          if (body) await tgSend(token, p.tgChat, body)
+          for (const r of media) {
+            const blob = await getBlob(r.id)
+            if (blob) await tgSendFile(token, p.tgChat, blob, r.kind, r.name)
+          }
+          patchMessage(m.id, { sending: undefined, handed: iso(), via: 'bot' })
+          return { message: { ...m, via: 'bot' }, via: 'bot' }
+        } catch {
+          patchMessage(m.id, { sending: undefined })
+          get().say(`${firstName(p.name)}: бот не смог отправить. Отправьте вручную`)
+          return { message: m, via: 'manual' }
+        }
+      }
+      return { message: m, via: 'manual' }
+    },
+
+    addTheirs: async (taskId, text, files) => {
+      const t = task(taskId)
+      const p = person(t?.assigneeId)
+      if (!t || !p) return
+      const media: MediaRef[] = []
+      for (const f of files) { try { media.push(await saveMedia(f)) } catch { /* слишком большой файл */ } }
+      const body = text.trim()
+      if (body) get().incoming(p.id, body, taskId)
+      else if (media.length) push({ personId: p.id, from: 'them', text: '', taskId, state: 'sent', seen: iso() })
+      if (!media.length) return
+      const last = [...get().messages].reverse().find((m) => m.personId === p.id && m.from === 'them' && m.taskId === taskId)
+      if (last) patchMessage(last.id, { media: [...(last.media ?? []), ...media], seen: iso() })
+      patchTask(taskId, { media: [...(task(taskId)?.media ?? []), ...media] })
+    },
+
     write: (personId, text) => {
       const p = person(personId)
       const body = text.trim()
@@ -626,7 +770,12 @@ export const useStore = create<State>((set, get) => {
 
     createPlan: (plan, opts) => {
       const goalId = uid()
-      const on = plan.steps.filter((x) => x.on)
+      let on = plan.steps.filter((x) => x.on)
+      // Бесплатно — один свой активный проект до 10 шагов; больше включает пробный Pro
+      const active = get().goals.filter((g) => goalActive(g) && !g.group && !g.leadId).length
+      if (active >= FREE.projects && !gate('project2')) return ''
+      if (on.length > FREE.projectSteps && !gate('bigProject')) return ''
+      if (on.some((x) => x.who === 'delegate' && x.assigneeId) && !proNow() && !gate('delegate')) on = on.map((x) => (x.who === 'delegate' ? { ...x, assigneeId: undefined } : x))
       const ids = new Map(on.map((x) => [x.key, uid()]))
       // Если желаемый срок недостижим, владелец запускает план с реальными сроками: они и становятся сроком проекта.
       // Иначе проект с первого дня числился бы опаздывающим. Само предупреждение остаётся в заметках к плану.
@@ -806,6 +955,7 @@ export const useStore = create<State>((set, get) => {
       // За час до срока исполнитель молчит — ассистент напоминает сам, один раз. Бот отправит сразу,
       // без бота сообщение встанет готовым к отправке, а кольцо получит «ваш ход» и оповещение.
       for (const t of get().tasks) {
+        if (!proNow()) break
         if (!t.assigneeId || !t.due || !t.hasTime || t.status !== 'todo' || t.decision || t.announced === false || t.autoNudged) continue
         const p = person(t.assigneeId)
         if (!p || !canMessage(p) || p.autoNudge === false) continue
@@ -920,6 +1070,8 @@ export const useStore = create<State>((set, get) => {
       if (r.kind === 'plan') {
         a.startFlow({ raw, title: r.title, archetype: r.archetype, fit: r.fit, spaceId: r.spaceId })
       } else if (r.kind === 'task') {
+        // Поручение без Pro: после пробного дело записывается на себя, «Тариф» объясняет почему
+        if (r.assigneeId && !gate('delegate')) r = { ...r, assigneeId: undefined }
         const help = helpFor(r.title)
         const t = a.addTask({
           title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, withIds: r.withIds.length ? r.withIds : undefined,
@@ -999,6 +1151,7 @@ export const useStore = create<State>((set, get) => {
       if (!g || !body) return null
       const members = membersOf(g, s.people)
       if (!members.length) { s.say(`В группе «${g.name}» пока никого нет`); return null }
+      if (!gate('delegate')) return null
       // Срок и суть берём из фразы; имена людей не ищем — получатели уже известны
       const r = parsePhrase(body, { people: [], spaces: s.spaces, spaceId: members[0].spaceId })
       // «Планёрка завтра в 8» разбирается как встреча: у группы это то же дело со временем
@@ -1034,7 +1187,66 @@ export const useStore = create<State>((set, get) => {
       for (const t of get().tasks.filter((x) => x.goalId === goalId && x.status !== 'done')) get().doneFor(t.id)
     },
 
+    finishGoal: (id) => {
+      const g = get().goals.find((x) => x.id === id)
+      if (!g) return
+      const prev = { status: g.status, doneAt: g.doneAt }
+      set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'done' as const, doneAt: iso() } : x)), ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId } }))
+      get().say(`Проект «${g.short || g.title}» завершён`, { label: 'Отменить', run: () => set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, ...prev } : x)) })) })
+    },
+
+    cancelGoal: (id) => {
+      const s0 = get()
+      const g = s0.goals.find((x) => x.id === id)
+      if (!g) return
+      const snap = { tasks: s0.tasks, messages: s0.messages, goals: s0.goals }
+      const open = s0.tasks.filter((t) => t.goalId === id && t.status !== 'done')
+      const now = iso()
+      let told = 0
+      for (const t of open) {
+        const p = person(t.assigneeId)
+        const sent = !!p && s0.messages.some((m) => m.taskId === t.id && m.personId === p.id && m.from === 'assistant' && m.state === 'sent' && !!m.handed)
+        if (p && sent) { push({ personId: p.id, from: 'assistant', text: `${firstName(p.name)}, отбой по делу «${t.title}»: проект отменён, больше не нужно. Спасибо!`, state: 'sent', taskId: t.id }); told++ }
+      }
+      const ids = new Set(open.map((t) => t.id))
+      set((s) => ({
+        goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'cancelled' as const, doneAt: now } : x)),
+        tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, status: 'done' as const, doneAt: now, cancelled: now, decision: undefined, history: [...t.history, { at: now, text: 'Отменено вместе с проектом' }] } : t)),
+        messages: s.messages.map((m) => (m.taskId && ids.has(m.taskId) && isPending(m) && !/отбой/.test(m.text) ? { ...m, state: 'cancelled' as const } : m)),
+        ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId },
+      }))
+      get().say(`Проект «${g.short || g.title}» отменён${told ? `. «Отбой» готов для ${told} ${plural(told, ['человека', 'человек', 'человек'])}` : ''}`, { label: 'Отменить', run: () => set(snap) })
+    },
+
+    archiveGoal: (id) => {
+      const g = get().goals.find((x) => x.id === id)
+      if (!g) return
+      const prev = g.status
+      set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'archived' as const } : x)), ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId } }))
+      get().say(`«${g.short || g.title}» в архиве`, { label: 'Отменить', run: () => set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: prev } : x)) })) })
+    },
+
+    reopenGoal: (id) => set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, status: 'active' as const, doneAt: undefined } : x)) })),
+
+    setGoalLead: (id, personId) => {
+      if (personId && !gate('delegate')) return
+      set((s) => ({ goals: s.goals.map((x) => (x.id === id ? { ...x, leadId: personId } : x)) }))
+    },
+
+    moveTask: (taskId, goalId) => {
+      const t = task(taskId)
+      if (!t || (t.goalId ?? null) === goalId) return
+      const from = t.goalId
+      const g = goalId ? get().goals.find((x) => x.id === goalId) : undefined
+      const p = person(t.assigneeId)
+      const told = !!p && get().messages.some((m) => m.taskId === taskId && m.from === 'assistant' && m.state === 'sent' && !!m.handed)
+      patchTask(taskId, { goalId: goalId ?? undefined, phase: undefined, ...(g ? { spaceId: g.spaceId } : {}) }, g ? `Перенесено в проект «${g.short || g.title}»` : 'Теперь без проекта')
+      if (told && p && g && !t.decision) patchTask(taskId, { decision: { kind: 'question', text: `Сообщить ${firstName(p.name)}, что дело теперь в «${g.short || g.title}»?` } })
+      get().say(g ? `Перенёс в «${g.short || g.title}»` : 'Теперь без проекта', { label: 'Отменить', run: () => patchTask(taskId, { goalId: from, decision: t.decision }) })
+    },
+
     addToGoal: (goalId, personId) => {
+      if (!gate('delegate')) return
       const g = get().goals.find((x) => x.id === goalId)
       const like = get().tasks.filter((x) => x.goalId === goalId).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))[0]
       if (!g || !like) return
@@ -1059,11 +1271,8 @@ export const useStore = create<State>((set, get) => {
       return ready
     },
 
-    roomForPerson: () => {
-      if (allows(planNow(), 'people', get().people.length)) return true
-      get().say(WHY.people, { label: 'Тарифы', run: () => get().openMore('plans') })
-      return false
-    },
+    // Люди — бесплатно, как контакты. Платно — именно поручать им (ворота в setAssignee)
+    roomForPerson: () => true,
 
     updatePerson: (id, patch) => set((s) => ({ people: s.people.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),
 
@@ -1087,7 +1296,9 @@ export const useStore = create<State>((set, get) => {
     deleteTxn: (id) => set((s) => ({ txns: s.txns.filter((t) => t.id !== id) })),
 
     updateGoal: (id, patch) => set((s) => ({ goals: s.goals.map((g) => (g.id === id ? { ...g, ...patch, id } : g)) })),
-    deleteGoal: (id) =>
+    deleteGoal: (id) => {
+      // Проект со сделанными шагами не удаляем: он уходит в архив, иначе шаги молча стали бы «разовыми»
+      if (get().tasks.some((t) => t.goalId === id && t.status === 'done' && !t.cancelled)) { get().archiveGoal(id); return }
       set((s) => {
         const gone = new Set(s.tasks.filter((t) => t.goalId === id && t.status !== 'done').map((t) => t.id))
         return {
@@ -1097,7 +1308,8 @@ export const useStore = create<State>((set, get) => {
           memos: s.memos.map((m) => (m.taskId && gone.has(m.taskId) ? { ...m, taskId: undefined } : m)),
           ui: { ...s.ui, goalId: s.ui.goalId === id ? null : s.ui.goalId },
         }
-      }),
+      })
+    },
 
     addEvent: (e) => set((s) => ({ events: [...s.events, { id: uid(), ...e }] })),
     deleteEvent: (id) => set((s) => ({ events: s.events.filter((e) => e.id !== id) })),
@@ -1174,7 +1386,34 @@ export const useStore = create<State>((set, get) => {
         const ups = await tgUpdates(token, get().settings.tgOffset ?? 0)
         for (const u of ups) {
           const msg = u.message
-          if (!msg?.text || msg.chat.type !== 'private') continue
+          if (!msg || msg.chat.type !== 'private') continue
+          const file = tgMediaOf(msg)
+          if (!msg.text && file) {
+            // Фото, видео, файл или голосовое от исполнителя: кладём в чат дела
+            const p = get().people.find((x) => x.tgChat === msg.chat.id)
+            if (!p) continue
+            const t = bindTask(p.id)
+            let ref: MediaRef | null = null
+            if ((file.size ?? 0) <= 20 * 1024 * 1024) {
+              try {
+                const blob = await tgFile(token, file.id)
+                const id = uid()
+                await putBlob(id, blob)
+                ref = { id, kind: file.kind, name: file.name, size: blob.size, at: iso(), ...(file.duration ? { duration: file.duration } : {}) }
+              } catch { ref = null }
+            }
+            const what = file.kind === 'image' ? 'фото' : file.kind === 'video' ? 'видео' : file.kind === 'audio' ? 'голосовое' : 'файл'
+            const caption = msg.caption?.trim() ?? ''
+            if (caption) get().incoming(p.id, caption, t?.id, 'bot')
+            else push({ personId: p.id, from: 'them', text: ref ? '' : `${firstName(p.name)} ${/[ая]$/i.test(firstName(p.name)) ? 'прислала' : 'прислал'} ${what} — откройте в Telegram`, taskId: t?.id, state: 'sent', via: 'bot' })
+            if (ref) {
+              const last = [...get().messages].reverse().find((m) => m.personId === p.id && m.from === 'them')
+              if (last) patchMessage(last.id, { media: [...(last.media ?? []), ref] })
+              if (t) patchTask(t.id, { media: [...(task(t.id)?.media ?? []), ref] }, `${firstName(p.name)}: прислал ${what}`)
+            }
+            continue
+          }
+          if (!msg.text) continue
           const text = msg.text.trim()
           const chat = msg.chat.id
           const start = text.match(/^\/start(?:\s+(\S+))?/)

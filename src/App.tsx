@@ -22,10 +22,12 @@ import { allKeys, useCloud } from './ai/brain/cloud'
 import { People, PersonSheet } from './ui/People'
 import { Project, Projects } from './ui/Projects'
 import { TaskSheet } from './ui/TaskSheet'
+import { DealChat } from './ui/DealChat'
 import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
 
 import { usePlanLabel } from './ui/Plans'
+import { pendingInvite } from './core/server'
 
 // Всё остальное живёт в меню, чтобы на экране оставались только кольца
 const EXTRA: [Tab, string][] = [['projects', 'Проекты'], ['memory', 'Память о сроках']]
@@ -79,7 +81,9 @@ export default function App() {
   const [menu, setMenu] = useState(false)
   // Без ключа ИИ ассистент почти ничего не понимает: встречаем экраном подключения, пока человек не подключит или не отложит
   const keys = useCloud((s) => allKeys(s).length)
-  const [setup, setSetup] = useState(() => (!keys && !keySkipped()) || cameFromOpenrouter)
+  // Пришёл по приглашению исполнителем: сначала его поручения, а не экран ключа ИИ и не оплата
+  const invited = useStore((s) => s.tasks.some((t) => t.share?.role === 'assignee')) || !!pendingInvite()
+  const [setup, setSetup] = useState(() => (!keys && !keySkipped() && !invited) || cameFromOpenrouter)
   const [compose, setCompose] = useState<null | 'voice' | 'hold' | 'text'>(null)
   const closeCompose = useCallback(() => setCompose(null), [])
   // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним
@@ -106,7 +110,9 @@ export default function App() {
   const waiting = rings.filter((r) => r.flag !== 'none').length
   // Новый знак в кольце — повод для оповещения, если владелец их включил
   useEffect(() => {
-    const fresh = freshFlags(rings)
+    // Оповещаем только о том, что горит: решение со сроком меньше 3 часов или горящий срок. Остальное ждёт открытия приложения.
+    const soon = (r: (typeof rings)[number]) => !!r.hot || (r.flag === 'you' && !!r.due && new Date(r.due).getTime() - Date.now() < 3 * 3600e3)
+    const fresh = freshFlags(rings).filter(soon)
     if (data.settings.notify) fresh.slice(0, 3).forEach(notify)
   }, [rings, data.settings.notify])
   const inbox = data.inbox.filter((i) => !i.processed).length
@@ -146,7 +152,7 @@ export default function App() {
   return (
     <div className="app">
 
-      {!keys && !ui.flow && (
+      {!keys && !ui.flow && !invited && (
         <button className="keybar" onClick={() => { setKeySkipped(false); setSetup(true) }}>
           <b>Ассистент работает без ИИ.</b> Подключите бесплатный ключ за минуту →
         </button>
@@ -198,6 +204,7 @@ export default function App() {
       )}
       {compose && !ui.flow && <Bar voice={compose === 'voice' || compose === 'hold'} held={compose === 'hold'} onClose={closeCompose} />}
       {task ? <TaskSheet key={task.id} task={task} /> : person ? <PersonSheet key={person.id} person={person} /> : memo ? <MemoSheet key={memo.id} memo={memo} /> : null}
+      {ui.chatTaskId && <DealChat key={ui.chatTaskId} taskId={ui.chatTaskId} />}
       {ui.toast && (
         <div className="toast" role="status">
           <span>{ui.toast.text}</span>

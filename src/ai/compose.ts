@@ -16,7 +16,8 @@ export interface Ctx {
   /** Начало разговора: давно не писали, поэтому здороваемся. */
   greet?: boolean
   project?: {
-    title: string
+    /** Пусто — владелец не показывает название проекта исполнителям. */
+    title?: string
     deadline?: string
     /** Коротко о проекте для исполнителей. */
     brief?: string
@@ -120,24 +121,25 @@ export function assign(p: Person, t: Task, _s: S, ctx: Ctx | Date = {}): string 
   const f = p.formal
   const pr = c.project
 
+  // Сначала просьба: в уведомлении WhatsApp и Telegram видны первые 1–2 строки, и в них должна попасть сама просьба.
+  // Проект — второй строкой и коротко, и только если владелец разрешил показывать его название.
   let lead: string
-  if (pr && pr.first) {
-    const when = pr.deadline ? `, ${pick(seed + 'd', ['к', 'до'])} ${fmtDate(pr.deadline, now)}` : ''
-    const brief = briefOf({ brief: pr.brief })
-    const about = `${pick(seed + 'p', f ? ['Пишу по проекту', 'Есть просьба по проекту', 'Готовим проект'] : ['Пишу по проекту', 'Есть просьба по проекту', 'Затеваем проект'])} «${pr.title}»${when}.${brief ? ' ' + dot(brief) : ''}`
-    const part = pr.mine > 1
-      ? (f ? `На вас ${pr.mine} ${pr.mine < 5 ? 'шага' : 'шагов'}, начнём с первого: ${what}.` : `На тебе ${pr.mine} ${pr.mine < 5 ? 'шага' : 'шагов'}, начнём с первого: ${what}.`)
-      : pick(seed + 'q', f ? [`Ваша часть: ${what}.`, `Хочу попросить вас об одной части: ${what}.`] : [`Твоя часть: ${what}.`, `С тебя одна часть: ${what}.`])
-    lead = `${about} ${part}`
-  } else if (pr) {
-    lead = pick(seed + 'n', [`следующий шаг по «${pr.title}»: ${what}.`, `ещё одно по «${pr.title}»: ${what}.`, `по «${pr.title}» дошли до ${f ? 'вашей' : 'твоей'} части: ${what}.`])
-  } else if (isChild(p)) {
+  if (isChild(p)) {
     // Детям — просьба о помощи и роль помощника, без приказов и без обещанных наград
     lead = pick(seed + 'v', [`нужна твоя помощь: ${what}. Ты у нас в этом главный помощник.`, `будешь сегодня моим помощником? Нужно: ${what}.`, `есть дело как раз для тебя: ${what}.`])
   } else if (isVerb(what)) {
     lead = pick(seed + 'v', f ? [`сможете ${what}?`, `хочу попросить вас ${what}.`, `нужна ваша помощь: ${what}.`] : [`сможешь ${what}?`, `можешь ${what}?`, `просьба: ${what}.`])
   } else {
     lead = pick(seed + 'v', f ? [`нужна ваша помощь: ${what}.`, `просьба к вам: ${what}.`] : [`нужна твоя помощь: ${what}.`, `просьба: ${what}.`])
+  }
+  let about = ''
+  if (pr?.title && pr.first) {
+    const when = pr.deadline ? `, ${pick(seed + 'd', ['к', 'до'])} ${fmtDate(pr.deadline, now)}` : ''
+    const brief = briefOf({ brief: pr.brief })
+    const part = pr.mine > 1 ? ` ${f ? 'На вас' : 'На тебе'} ${pr.mine} ${pr.mine < 5 ? 'шага' : 'шагов'}, это первый.` : ''
+    about = `\nЭто по проекту «${pr.title}»${when}.${brief ? ' ' + dot(brief) : ''}${part}`
+  } else if (pr?.title) {
+    about = `\nЭто по «${pr.title}».`
   }
 
   const d = due(t, now)
@@ -155,7 +157,7 @@ export function assign(p: Person, t: Task, _s: S, ctx: Ctx | Date = {}): string 
     : pick(seed + 'a', f
       ? [`Если берёте, напишите, когда займётесь, например ${ex}. Срок не подходит — скажите, подстроимся. По готовности просто «готово».`, `Напишите, когда сможете взяться, например ${ex}. Не успеваете — скажите, подстроимся. Как закончите, «готово».`]
       : [`Возьмёшь? Напиши, когда займёшься, например ${ex}. Не успеваешь — скажи, подвинем. Сделаешь — просто «готово».`, `Если ок, напиши, когда возьмёшься, например ${ex}. Не успеваешь — скажи, подвинем. Сделаешь — «готово».`])
-  return `${open(p, lead, c.greet ?? true, now)}${why}${when}${crit}${steps}\n${ask}`
+  return `${open(p, lead, c.greet ?? true, now)}${about}${why}${when}${crit}${steps}\n${ask}`
 }
 
 export function remind(p: Person, t: Task, ctx: Ctx | Date = {}): string {

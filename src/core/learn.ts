@@ -31,6 +31,11 @@ export interface Article {
   hidden?: boolean
   /** Пункты уже добавлены в дело. */
   added?: boolean
+  /** Выжимка подсказки: что важно, как сделать, частые ошибки, для вашего дела. */
+  sections?: { important: string; how: string; mistakes: string; forYou: string }
+  /** Откуда собрано: домены источников и месяц самого свежего. */
+  domains?: string[]
+  month?: string
   read?: boolean
   /** Попытка без результата: ничего не нашлось. Не показывается, повтор не раньше чем через три дня. */
   empty?: boolean
@@ -200,7 +205,9 @@ export function shownArticles(list: Article[], d: Pick<Data, 'tasks' | 'goals'>,
     if (kind === 'task') return d.tasks.some((t) => t.id === id && t.status !== 'done')
     return d.goals.some((g) => g.id === id) && d.tasks.some((t) => t.goalId === id && t.status !== 'done')
   }
-  return list.filter((a) => !a.hidden && !a.empty && live(a.key)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit)
+  // Подсказка живёт неделю и уходит, когда дело закрыто
+  const week = Date.now() - 7 * 864e5
+  return list.filter((a) => !a.hidden && !a.empty && live(a.key) && new Date(a.at).getTime() >= week).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit)
 }
 
 /** Минуты чтения: 180 слов в минуту, от 1 до 8. */

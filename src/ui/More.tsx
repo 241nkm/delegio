@@ -17,7 +17,7 @@ import { BrainCard } from './BrainCard'
 import { CloudCard } from './CloudCard'
 import { Chats } from './Chats'
 import { Plans } from './Plans'
-import { allows, usePlan, planState } from '../core/plan'
+import { usePlan, planState } from '../core/plan'
 
 export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['tasks', 'Все дела'],
@@ -26,6 +26,7 @@ export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['money', 'Деньги'],
   ['inbox', 'Входящие'],
   ['week', 'Итоги недели'],
+  ['profile', 'Что я о вас знаю'],
   ['plans', 'Тариф'],
   ['settings', 'Настройки'],
 ]
@@ -333,7 +334,7 @@ function BotCard() {
       <h2 className="sec-h">Telegram-бот</h2>
       {on ? (
         <>
-          {!allows(planState(plan), 'bot') && <div className="note warn">Пробный месяц закончился: в «Базовом» бот не пишет людям сам. Тексты готовлю, отправляете вы. <button className="link" onClick={() => a().openMore('plans')}>Тарифы</button></div>}
+          {!planState(plan).pro && <div className="note warn">Чтобы бот писал людям сам, нужен Pro. Тексты готовлю, отправляете вы. <button className="link" onClick={() => a().openMore('plans')}>Тариф</button></div>}
           <p className="small"><b>@{bot}</b> подключён. Людей с ботом: {linked}. Им поручения и напоминания уходят сами, а ответы «готово», «взял в работу» и «не успеваю» сразу меняют кольцо дела.</p>
           <OwnerBot />
           <p className="small muted">Чтобы подключить человека, откройте его карточку в «Людях» и отправьте ему ссылку-приглашение. Бот работает, пока приложение открыто: ответы, пришедшие при закрытом приложении, подтянутся при следующем открытии (Telegram хранит их сутки).</p>
@@ -512,5 +513,33 @@ export function More({ view }: { view: MoreView }) {
   if (view === 'inbox') return <Inbox />
   if (view === 'week') return <Week />
   if (view === 'plans') return <Plans />
+  if (view === 'profile') return <ProfileView />
   return <Settings />
+}
+
+/** «Что я о вас знаю»: факты, которые вы сами сказали, и ваши выборы. Любую строку можно поправить или удалить. */
+function ProfileView() {
+  const facts = useStore((s) => s.profile ?? [])
+  const [draft, setDraft] = useState('')
+  const set = (profile: typeof facts) => useStore.setState({ profile })
+  const edit = (id: string, text: string) => set(facts.map((f) => (f.id === id ? { ...f, text: text.slice(0, 80), from: 'edited' as const, at: new Date().toISOString() } : f)))
+  return (
+    <section className="in" aria-label="Что я о вас знаю">
+      <Head title="Что я о вас знаю" lead="Хранится только на этом устройстве. Уходит только в ваш ИИ, когда я разбираю дела и строю планы. В интернет-поиск не уходит." />
+      {!facts.length && <p className="small muted">Пока ничего. Скажите, например: «купить зимние шины на Камри» — я запомню машину.</p>}
+      <ul className="prof-list">
+        {[...facts].reverse().map((f) => (
+          <li key={f.id}>
+            <input className="inp grow" defaultValue={f.text} aria-label="Факт" onBlur={(e) => { const v = e.target.value.trim(); if (!v) set(facts.filter((x) => x.id !== f.id)); else if (v !== f.text) edit(f.id, v) }} />
+            <button className="qbtn2" onClick={() => set(facts.filter((x) => x.id !== f.id))}>Удалить</button>
+          </li>
+        ))}
+      </ul>
+      <form className="row" style={{ marginTop: 10 }} onSubmit={(e) => { e.preventDefault(); const v = draft.trim(); if (!v) return; set([...facts, { id: Math.random().toString(36).slice(2), text: v.slice(0, 80), kind: 'fact', at: new Date().toISOString(), from: 'edited' }]); setDraft('') }}>
+        <input className="inp grow" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Например: «Живём в Казани»" aria-label="Новый факт" />
+        <button className="qbtn" type="submit" disabled={!draft.trim()}>Добавить</button>
+      </form>
+      {facts.length > 0 && <button className="link muted" style={{ marginTop: 14 }} onClick={() => set([])}>Очистить всё</button>}
+    </section>
+  )
 }

@@ -485,3 +485,71 @@ export function splitTimes(r: ParseResult, now = new Date()): ParseResult[] {
     return { ...r, times: undefined, due, hasTime: true, title: `${r.title} (${unique ? labels[i] : hm})` }
   })
 }
+
+// ───── «Выгрузи всё из головы»: одна фраза → несколько отдельных дел ─────
+
+/** Частые повелительные и неопределённые формы, с которых начинается дело. */
+const ACT_WORDS = /^(купи|позвони|напиши|забери|запиши|сходи|проверь|прочитай|прочти|отвези|отправь|закажи|оплати|сделай|подготовь|найди|узнай|договорись|запишись|спроси|скажи|попроси|передай|поручи|напомни|не\s+забудь|приготовь|испеки|убери|помой|постирай|отнеси|принеси|почини|замени|продли|сдай|получи|встреть|отведи|позови|выбери|посмотри|забронируй|отмени|перенеси|согласуй|пришли|скинь|вынеси|заклей|покрась|повесь)$/i
+const INF = /^[а-яё]+(ть|ти|чь|ться|тись)$/i
+const NOT_ACT = /^(есть|быть|чуть|путь|часть|сеть|мать|дочь|ночь|речь|печь|помощь|мощь|вещь|кровать|тетрадь|площадь|лошадь|десять|девять|пять|шесть|сколько|опять)$/i
+
+function startsWithAct(chunk: string, names: string[]): boolean {
+  const words = chunk.trim().toLowerCase().replace(/^[«"(]+/, '').split(/\s+/)
+  const w = (words[0] ?? '').replace(/[.,;:!?»")]+$/, '')
+  if (!w) return false
+  if (names.some((n) => n && (w === n || (n.length > 3 && w.startsWith(n.slice(0, -1)))))) return true
+  if (ACT_WORDS.test(w) || ACT_WORDS.test(`${w} ${(words[1] ?? '').replace(/[.,;:!?]+$/, '')}`)) return true
+  // «завтра купить», «в пятницу позвонить»: глагол вторым-третьим словом после слов времени
+  const lead = /^(завтра|сегодня|послезавтра|утром|вечером|днём|потом|ещё|еще|также|в|во|на|до|к|после)$/i
+  for (let i = 0; i < Math.min(words.length, 4); i++) {
+    const x = words[i].replace(/[.,;:!?]+$/, '')
+    if (INF.test(x) && !NOT_ACT.test(x)) return true
+    if (ACT_WORDS.test(x)) return true
+    if (!lead.test(x) && !/^\d/.test(x) && !/^(понедельник|вторник|сред[уа]|четверг|пятниц[уа]|суббот[уа]|воскресенье)$/i.test(x)) return false
+  }
+  return false
+}
+
+/** Делит сказанное на отдельные дела. Без ИИ: границы — «,», «;», «.», « и », «а ещё», «ещё», «потом», «также», «плюс»,
+ *  но только если следующий кусок начинается с действия или с имени человека. «хлеб и молоко» не делится.
+ *  Возвращает куски исходного текста по порядку. */
+export function splitDeals(text: string, names: string[] = []): string[] {
+  const src = text.replace(/\s+/g, ' ').trim()
+  if (!src) return []
+  const low = names.map((n) => n.toLowerCase().split(/\s+/)[0]).filter((n) => n.length > 1)
+  // Кандидаты на границу: знаки и связки. Режем жадно, потом склеиваем то, что не начинается с действия
+  const parts = src.split(/\s*(?:[;.!?]+\s+|,\s*(?:а\s+)?(?:ещё|еще|потом|также|плюс)?\s*|\s+(?:и|а\s+ещё|а\s+еще|а\s+также|ещё|еще|потом|также|плюс)\s+)/i).filter((x) => x && x.trim())
+  const out: string[] = []
+  // Сказано на одном дыхании, без запятых: «купить обувь заклеить плёнки» — режем перед вторым глаголом
+  const isVerb = (w: string) => { const x = w.toLowerCase().replace(/[.,;:!?»")]+$/, ''); return (INF.test(x) && !NOT_ACT.test(x)) || ACT_WORDS.test(x) }
+  const pieces = parts.flatMap((p) => {
+    const ws = p.trim().split(/\s+/)
+    const res: string[] = []
+    let cur: string[] = []
+    let hasVerb = false
+    for (const w of ws) {
+      if (isVerb(w) && hasVerb && cur.length >= 2) { res.push(cur.join(' ')); cur = []; hasVerb = false }
+      cur.push(w)
+      if (isVerb(w)) hasVerb = true
+    }
+    if (cur.length) res.push(cur.join(' '))
+    return res
+  })
+  for (const p of pieces) {
+    const piece = p.trim().replace(/[.;,]+$/, '')
+    if (!piece) continue
+    // «в 9, 13 и 18» — продолжение того же дела, а не новое
+    if (out.length && /^\d/.test(piece)) { out[out.length - 1] = `${out[out.length - 1]}, ${piece}`; continue }
+    const short = piece.split(/\s+/).length < 2 && !startsWithAct(piece, low)
+    if (out.length && (short || !startsWithAct(piece, low))) {
+      out[out.length - 1] = `${out[out.length - 1]} и ${piece}`.replace(/\s+и\s+и\s+/g, ' и ')
+      continue
+    }
+    // «Ахмет, подготовить отчёт»: обращение без действия — часть следующего дела
+    const prev = out[out.length - 1]
+    if (prev !== undefined && prev.split(/\s+/).length <= 2 && !prev.split(/\s+/).some(isVerb)) { out[out.length - 1] = `${prev}, ${piece}`; continue }
+    out.push(piece)
+  }
+  // Если первый кусок без действия, а дальше дела, он тоже остаётся делом (ИИ уточнит)
+  return out
+}

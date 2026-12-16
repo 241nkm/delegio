@@ -63,7 +63,7 @@ export function patchFrom(t: Task, r: TaskBrainResult, ctx: { spaces: { id: stri
 }
 
 /** Спросить модель про одно дело и применить ответ. Возвращает, получилось ли. */
-export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boolean; background?: boolean } = {}): Promise<boolean> {
+export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boolean; background?: boolean; search?: boolean } = {}): Promise<boolean> {
   seen.add(taskId)
   const s = useStore.getState()
   const t = s.tasks.find((x) => x.id === taskId)
@@ -75,7 +75,7 @@ export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boo
     assignee: person ? `${person.name}${person.role ? `, ${person.role}` : ''}` : undefined,
     due: t.due ? fmtDue(t.due, t.hasTime) : undefined,
   })
-  const r = readTaskAnswer(await askJson(system, user, TASK_SCHEMA, { maxTokens: 600, quick: true, background: o.background }))
+  const r = readTaskAnswer(await askJson(system, user, TASK_SCHEMA, { maxTokens: 600, quick: true, background: o.background, profile: true, use: 'parse' }))
   const now = useStore.getState()
   const fresh = now.tasks.find((x) => x.id === taskId)
   if (!fresh) return false
@@ -89,6 +89,11 @@ export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boo
   now.updateTask(taskId, patch, r.prepared ? `Ассистент: ${r.say.toLowerCase().replace(/\.$/, '')}` : undefined)
   if (r.prepared) now.say(`${r.say}: «${fresh.title}»`, { label: 'Открыть', run: () => useStore.getState().openTask(taskId) })
   return true
+}
+
+/** Проработка после «Выгрузи всё из головы»: по одному делу в фоне — варианты, где купить, что выбрать. */
+export function queueWorkup(ids: string[]) {
+  for (const id of ids) void helpWith(id, { background: true, quiet: true })
 }
 
 let started = false

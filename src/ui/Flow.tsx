@@ -12,6 +12,7 @@ import { deadlineOf } from '../ai/planner'
 import { Mic } from 'lucide-react'
 import { useDictation } from './dictate'
 import { runAssistant } from '../ai/brain/enhance'
+import { proNow } from '../core/plan'
 import { offerFor } from '../ai/brain/executor'
 import { roleLabel } from '../ai/roles'
 import { parseDate, addDays } from '../ai/dates'
@@ -262,13 +263,18 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const launch = () => {
     const s = useStore.getState()
     const goalId = s.createPlan(plan, { raw: seed.raw, fromTaskId: seed.fromTaskId })
+    // Без Pro и после пробного месяца проект не создан: открыт экран «Тариф»
+    if (!goalId) return
     const from = one(answers, 'from')
     if (seed.archetype === 'trip' && from && !s.settings.city) s.setSettings({ city: from })
     s.openGoal(goalId)
-    // Шаги ассистента без готовой заготовки он делает сам, по одному, сразу после запуска
+    // Шаги ассистента без готовой заготовки он делает сам (Pro), по одному, сразу после запуска.
+    // Бесплатно — по кнопке «Сделать» у шага
     const todo = useStore.getState().tasks.filter((t) => t.goalId === goalId && t.by === 'assistant' && !t.prepared).map((t) => t.id)
-    if (todo.length && brainReady()) void runAssistant(todo)
-    s.say(todo.length && brainReady() ? `План запущен. Ассистент начал свои шаги: ${todo.length}` : 'План запущен')
+    const auto = todo.length > 0 && brainReady() && proNow()
+    if (auto) void runAssistant(todo)
+    const toast = useStore.getState().ui.toast
+    if (!toast || !/Pro бесплатно/.test(toast.text)) s.say(auto ? `План запущен. Ассистент начал свои шаги: ${todo.length}` : 'План запущен')
   }
   const exit = () => useStore.getState().closeFlow()
 
