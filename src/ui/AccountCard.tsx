@@ -1,7 +1,7 @@
 // Карточка «Семья и команда» в настройках: свой ник, вход на втором устройстве, приглашения, пуши.
 
 import { useState } from 'react'
-import { acceptInvite, declineInvite, disablePush, enablePush, loginCode, loginWithCode, logout, pushSupported, register, syncNow, testPush, useServer } from '../core/server'
+import { acceptInvite, declineInvite, disablePush, enablePush, ensurePerson, inviteByNick, inviteLinkUrl, loginCode, loginWithCode, logout, pendingInvite, pushSupported, register, syncNow, testPush, useServer } from '../core/server'
 import { useStore } from '../store'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Не получилось')
@@ -12,7 +12,6 @@ export function AccountCard() {
   const push = useServer((s) => s.push)
   const online = useServer((s) => s.online)
   const userName = useStore((s) => s.settings.userName)
-  const people = useStore((s) => s.people)
   const a = useStore.getState
   const [mode, setMode] = useState<'new' | 'login'>('new')
   const [nick, setNick] = useState('')
@@ -20,6 +19,9 @@ export function AccountCard() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
+  const [link, setLink] = useState<string | null>(null)
+  const [other, setOther] = useState('')
+  const invitedBy = pendingInvite()
 
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null)
@@ -31,7 +33,11 @@ export function AccountCard() {
     return (
       <div className="card pad stack" style={{ gap: 12 }} id="account">
         <h2 className="sec-h">Семья и команда</h2>
-        <p className="small">Придумайте ник. По нику родные и сотрудники найдут вас, а поручения будут приходить прямо в их приложение, без пересылки в мессенджер.</p>
+        {invitedBy?.from ? (
+          <div className="note">Вас пригласил <b>@{invitedBy.from}</b>. Придумайте свой ник, и вы сразу будете на связи.</div>
+        ) : (
+          <p className="small">Придумайте ник. По нику родные и сотрудники найдут вас, а поручения будут приходить прямо в их приложение, без пересылки в мессенджер.</p>
+        )}
         <div className="seg" role="group" aria-label="Аккаунт">
           <button className={mode === 'new' ? 'on' : ''} onClick={() => setMode('new')}>Новый ник</button>
           <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>Уже есть ник</button>
@@ -61,12 +67,47 @@ export function AccountCard() {
 
   const incoming = Object.values(contacts).filter((c) => c.status === 'pending_in')
   const linked = Object.values(contacts).filter((c) => c.status === 'accepted')
-  const appLink = 'https://241nkm.github.io/delegio/'
   return (
     <div className="card pad stack" style={{ gap: 12 }} id="account">
       <h2 className="sec-h">Семья и команда</h2>
       <p className="small">Ваш ник: <b>@{acc.user.nick}</b>{online ? '' : ' · нет связи с сервером, всё сохранится и уйдёт позже'}</p>
-      <p className="small muted">Скажите ник родным или отправьте им ссылку на приложение: {appLink}. Когда человек придумает свой ник, впишите его в карточке человека в «Людях» и нажмите «Пригласить».</p>
+
+      <div className="stack" style={{ gap: 8 }}>
+        <span className="label">Добавить человека</span>
+        <p className="small muted">Отправьте ссылку в WhatsApp или Telegram. Человек откроет её, придумает ник, и вы сразу на связи.</p>
+        <div className="row">
+          <button className="btn dark" disabled={busy} onClick={() => void run(async () => {
+            const url = await inviteLinkUrl()
+            setLink(url)
+            const text = `Давай вести дела вместе. Открой ссылку и придумай ник: ${url}`
+            if (navigator.share) {
+              try { await navigator.share({ text }); return } catch { /* закрыли окно — покажем ссылку */ }
+            }
+            try { await navigator.clipboard.writeText(url); a().say('Ссылка скопирована') } catch { /* покажем ниже */ }
+          })}>Отправить ссылку-приглашение</button>
+        </div>
+        {link && (
+          <div className="stack" style={{ gap: 6 }}>
+            <input className="inp" readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Ссылка-приглашение" />
+            <div className="row">
+              <a className="btn line" href={`https://wa.me/?text=${encodeURIComponent('Открой ссылку и придумай ник: ' + link)}`} target="_blank" rel="noreferrer">WhatsApp</a>
+              <a className="btn line" href={`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Открой ссылку и придумай ник')}`} target="_blank" rel="noreferrer">Telegram</a>
+              <span className="tiny muted grow">Ссылка действует 7 дней.</span>
+            </div>
+          </div>
+        )}
+        <form className="row" style={{ flexWrap: 'nowrap' }} onSubmit={(e) => {
+          e.preventDefault()
+          void run(async () => {
+            const st = await inviteByNick(other)
+            a().say(st === 'accepted' ? 'Вы на связи' : 'Приглашение отправлено: человек примет его у себя в Настройках')
+            setOther('')
+          })
+        }}>
+          <input className="inp grow" value={other} onChange={(e) => setOther(cleanNick(e.target.value))} placeholder="или ник человека" aria-label="Ник человека" autoCapitalize="off" autoCorrect="off" />
+          <button className="btn line" type="submit" disabled={busy || other.length < 3}>Пригласить</button>
+        </form>
+      </div>
 
       {incoming.length > 0 && (
         <div className="stack" style={{ gap: 8 }}>
@@ -77,7 +118,7 @@ export function AccountCard() {
               <button className="btn dark" disabled={busy} onClick={() => void run(async () => {
                 await acceptInvite(c.nick)
                 // Человека, которого ещё нет в «Людях», добавляем сами: ему можно сразу поручать дела.
-                if (!people.some((p) => p.login?.toLowerCase() === c.nick)) a().addPerson({ name: c.name || c.nick, login: c.nick, channel: 'app' })
+                ensurePerson(c.nick, c.name)
               })}>Принять</button>
               <button className="btn line" disabled={busy} onClick={() => void run(() => declineInvite(c.nick))}>Нет</button>
             </div>
