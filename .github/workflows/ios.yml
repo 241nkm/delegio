@@ -37,8 +37,25 @@ jobs:
       - name: Ключ App Store Connect
         env:
           P8: ${{ secrets.ASC_API_KEY_P8 }}
+        # Ключ мог вставиться в секрет одной строкой или с лишними пробелами (TextEdit, копирование с телефона):
+        # берём только base64 между BEGIN и END и собираем правильный PEM по 64 символа в строке.
         run: |
-          printf '%s' "$P8" > "$RUNNER_TEMP/asc.p8"
+          python3 - <<'PY'
+          import base64, os, re, sys
+          raw = os.environ.get('P8', '')
+          m = re.search(r'BEGIN PRIVATE KEY-+(.*?)-+END PRIVATE KEY', raw, re.S)
+          body = re.sub(r'[^A-Za-z0-9+/=]', '', m.group(1) if m else raw)
+          try:
+              der = base64.b64decode(body, validate=True)
+          except Exception:
+              der = b''
+          print(f'Ключ: BEGIN/END {"есть" if m else "нет"}, base64 {len(body)} символов, DER {len(der)} байт')
+          if len(der) < 100:
+              sys.exit('Секрет ASC_API_KEY_P8 не похож на ключ .p8: вставьте всё содержимое файла AuthKey_….p8')
+          lines = [body[i:i + 64] for i in range(0, len(body), 64)]
+          pem = '-----BEGIN PRIVATE KEY-----\n' + '\n'.join(lines) + '\n-----END PRIVATE KEY-----\n'
+          open(os.path.join(os.environ['RUNNER_TEMP'], 'asc.p8'), 'w').write(pem)
+          PY
           echo "EXPO_ASC_API_KEY_PATH=$RUNNER_TEMP/asc.p8" >> "$GITHUB_ENV"
       - name: Проект в Expo (создаётся при первом запуске)
         run: eas init --non-interactive --force
