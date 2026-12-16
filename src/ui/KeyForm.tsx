@@ -8,13 +8,15 @@ import { googleAutoKey, googleReady, keyFor, openrouterLogin, preloadGoogle } fr
 
 /** Бесплатные сервисы, которые предлагаем первыми. */
 export const FREE: Provider[] = ['gemini', 'groq', 'openrouter', 'mistral']
+/** Что показываем в выборе: бесплатные и DeepSeek (платный, но самый умный за копейки). */
+const SHOWN: Provider[] = [...FREE, 'deepseek']
 
 const clean = (k: string) => k.replace(/\s+/g, '').replace(/^["'«]|["'»]$/g, '')
 
 export function KeyForm({ first, onConnected, all }: { first?: Provider; onConnected?: (p: Provider) => void; all?: boolean }) {
   const c = useCloud()
   const have = new Set(allKeys(c).map((p) => p.provider))
-  const list = (all ? PROVIDERS.map((x) => x.id) : FREE).filter((id) => !have.has(id) || id === first)
+  const list = (all ? PROVIDERS.map((x) => x.id) : SHOWN).filter((id) => !have.has(id) || id === first)
   const [provider, setProvider] = useState<Provider>(first && list.includes(first) ? first : list[0] ?? 'gemini')
   const [key, setKey] = useState('')
   const [model, setModel] = useState('')
@@ -66,7 +68,7 @@ export function KeyForm({ first, onConnected, all }: { first?: Provider; onConne
   return (
     <div className="keyform stack" style={{ gap: 14 }}>
       <div className="seg wrap" role="group" aria-label="Сервис">
-        {list.map((id) => <button key={id} className={provider === id ? 'on' : ''} onClick={() => setProvider(id)}>{PROVIDERS.find((x) => x.id === id)!.label.replace('Google ', '')}{id === 'gemini' && !have.size ? ' ★' : ''}</button>)}
+        {list.map((id) => <button key={id} className={provider === id ? 'on' : ''} onClick={() => setProvider(id)}>{PROVIDERS.find((x) => x.id === id)!.label.replace('Google ', '')}{id === 'gemini' && !have.size ? ' ★' : ''}{id === 'deepseek' ? ' · 2 $' : ''}</button>)}
       </div>
       <p className="small" style={{ margin: 0 }}><b>{ROLE_ABOUT[provider] ?? info.about}.</b> {info.about}</p>
       {oneTap && (
