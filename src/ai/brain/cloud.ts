@@ -85,10 +85,10 @@ export const PROVIDERS: ProviderInfo[] = [
   {
     id: 'deepseek',
     label: 'DeepSeek',
-    about: 'Очень умный и дешёвый, но не бесплатный: нужно пополнить баланс (разбор дела стоит доли цента).',
+    about: 'Очень умный и дешёвый, но не бесплатный: нужно пополнить баланс от 2 $. Разбор дела стоит доли цента, 2 $ хватает на месяцы. Когда подключён, становится главным мозгом.',
     url: 'https://platform.deepseek.com/api_keys',
-    steps: ['Зарегистрируйтесь на platform.deepseek.com и пополните баланс на пару долларов', 'В разделе API keys нажмите «Create new API key»', 'Скопируйте ключ (начинается с sk-) и вставьте его ниже'],
-    model: 'deepseek-chat',
+    steps: ['Откройте DeepSeek и войдите через Google (кнопка «Log in with Google»). В разделе Top up пополните баланс от 2 $ картой или PayPal', 'В разделе API keys нажмите «Create new API key», впишите любое имя и нажмите «Create»', 'Нажмите «Copy» и вернитесь сюда: ключ подхвачу сам'],
+    model: 'deepseek-flash',
   },
   {
     id: 'custom',
@@ -135,14 +135,20 @@ export const cloudReady = () => allKeys().some(usable)
 
 /** Кто за что отвечает в связке. Быстрый Groq понимает дело на лету, Gemini и OpenRouter строят планы,
  * второй по силе проверяет план за первым. */
-const FAST: Provider[] = ['groq', 'gemini', 'mistral', 'openrouter', 'deepseek', 'custom']
-const STRONG: Provider[] = ['gemini', 'openrouter', 'deepseek', 'mistral', 'groq', 'custom']
+// DeepSeek, если подключён, — главный: разбирает дела и строит планы. Gemini тогда проверяет планы, рисует значки и смотрит картинки.
+const FAST: Provider[] = ['deepseek', 'groq', 'gemini', 'mistral', 'openrouter', 'custom']
+const STRONG: Provider[] = ['deepseek', 'gemini', 'openrouter', 'mistral', 'groq', 'custom']
+/** Для больших планов у DeepSeek берём сильную модель, для всего остального — быструю. */
+export const DEEPSEEK_PRO = 'deepseek-v4-pro'
 
 export function routeOf(kind: 'fast' | 'heavy' | 'review'): CloudPrefs[] {
   const order = kind === 'fast' ? FAST : STRONG
   const xs = allKeys().filter(usable).sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider))
   // Проверяющий — не тот, кто строил: второй в очереди
-  return kind === 'review' ? (xs.length > 1 ? [...xs.slice(1), xs[0]] : []) : xs
+  if (kind === 'review') return xs.length > 1 ? [...xs.slice(1), xs[0]] : []
+  // План DeepSeek строит сильной моделью; не ответила — та же быстрая подхватит следующей в очереди
+  if (kind === 'heavy') return xs.flatMap((p) => p.provider === 'deepseek' && p.model !== DEEPSEEK_PRO ? [{ ...p, model: DEEPSEEK_PRO }, p] : [p])
+  return xs
 }
 
 export const teamSize = () => allKeys().filter(usable).length
@@ -171,6 +177,7 @@ export function classify(status: number, body: string): CloudError {
     /API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|invalid api key|incorrect api key|invalid_api_key/i.test(all) || status === 401 ? 'auth'
     : /location is not supported|not available in your (country|region)|unsupported_country|region/i.test(all) ? 'region'
     : /SERVICE_DISABLED|has not been used in project|is disabled|API_DISABLED/i.test(all) ? 'disabled'
+    : status === 402 || /insufficient balance/i.test(all) ? 'nofree'
     : status === 429 && /limit:\s*0\b|free_tier|free tier/i.test(all) ? 'nofree'
     : status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(all) ? 'limit'
     : status === 404 || /no longer available|not found|is not supported for generateContent|NOT_FOUND|does not exist|model_not_found/i.test(all) ? 'model'
@@ -427,7 +434,8 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     const listed = draft.provider === 'gemini' && !draft.model ? await geminiModels(key) : null
     const keyOk = !!listed
     if (keyOk) useCloud.setState({ step: 'Ключ рабочий. Подбираю бесплатную модель…' })
-    const tries = listed ? liteFirst(listed).slice(0, 6) : [draft.model]
+    // DeepSeek меняет имена моделей: пробуем нынешнее и прежнее
+    const tries = listed ? liteFirst(listed).slice(0, 6) : draft.provider === 'deepseek' && !input.model?.trim() ? ['deepseek-flash', 'deepseek-chat'] : [draft.model]
     let last: CloudError | null = null
     const seen: CloudError[] = []
     for (const model of tries) {
@@ -451,11 +459,13 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     throw seen.sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind))[0] ?? last ?? new CloudError('no model', 'model')
   } catch (e) {
     const err = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
-    const text = draft.provider === 'mistral' && err.kind === 'auth' ? MISTRAL_AUTH : human[err.kind]
+    const text = draft.provider === 'mistral' && err.kind === 'auth' ? MISTRAL_AUTH : draft.provider === 'deepseek' && err.kind === 'nofree' ? DEEPSEEK_PAY : human[err.kind]
     useCloud.setState({ checking: false, error: text, detail: err.detail || err.message, step: undefined })
     return false
   }
 }
+
+const DEEPSEEK_PAY = 'Ключ рабочий, но на балансе DeepSeek пока ноль: бесплатного тарифа у DeepSeek нет. Пополните баланс от 2 $ в разделе Top up на platform.deepseek.com и нажмите «Попробовать ещё раз».'
 
 const MISTRAL_AUTH = 'Mistral пока не принимает ключ. Проверьте две вещи: в console.mistral.ai выбран бесплатный план Experiment (Admin → Billing → Experiment, подтверждение по телефону) и ключ создан уже после этого. Новый ключ иногда включается до 5 минут — тогда просто нажмите «Попробовать ещё раз» чуть позже.'
 
@@ -547,7 +557,7 @@ export const ROLE_ABOUT: Partial<Record<Provider, string>> = {
   groq: 'Самый быстрый: понимает новое дело за секунду, пока вы смотрите на экран',
   openrouter: 'Десятки бесплатных моделей: проверяет планы за главным и подменяет его',
   mistral: 'Европейский: проверяет планы и подменяет других, если у них кончился лимит',
-  deepseek: 'Очень умный, но платный: сильные планы и проверка',
+  deepseek: 'Главный мозг, когда подключён: разбирает дела и строит планы. Платный, но копеечный',
 }
 
 /** Чем занят каждый подключённый сервис прямо сейчас. */
@@ -556,7 +566,7 @@ export function teamRoles(): { p: CloudPrefs; does: string }[] {
   const heavy = routeOf('heavy')[0]
   const review = routeOf('review')[0]
   return allKeys().map((p) => {
-    const xs = [fast === p && 'разбирает новые дела', heavy === p && 'строит планы', review === p && 'проверяет планы'].filter(Boolean) as string[]
+    const xs = [fast?.provider === p.provider && 'разбирает новые дела', heavy?.provider === p.provider && 'строит планы', review?.provider === p.provider && 'проверяет планы'].filter(Boolean) as string[]
     return { p, does: xs.length ? xs.join(', ') : 'на подмене, если у других лимит' }
   })
 }

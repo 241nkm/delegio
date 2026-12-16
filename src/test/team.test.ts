@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cloudAsk, routeOf, useCloud, type CloudPrefs } from '../ai/brain/cloud'
+import { classify, cloudAsk, routeOf, useCloud, type CloudPrefs } from '../ai/brain/cloud'
 
 const key = (provider: CloudPrefs['provider'], model = 'm'): CloudPrefs => ({ provider, key: provider + '-key', model, base: '', heavyOnly: false })
 
@@ -52,5 +52,19 @@ describe('текст потоком', () => {
     const out = await cloudAsk({ system: 's', user: 'u', json: false, maxTokens: 10, timeoutMs: 5000, onDelta: (t) => seen.push(t) })
     expect(out).toBe('Обзор рынка')
     expect(seen).toEqual(['Обзор ', 'Обзор рынка'])
+  })
+})
+
+describe('DeepSeek — главный, Gemini — помощник', () => {
+  afterEach(() => { vi.unstubAllGlobals(); useCloud.setState({ prefs: null, team: [], paused: {} }) })
+  it('разбор и планы ведёт DeepSeek (планы сильной моделью), проверяет Gemini', () => {
+    useCloud.setState({ prefs: key('gemini', 'gemini-3.5-flash'), team: [key('deepseek', 'deepseek-flash')], paused: {} })
+    expect(routeOf('fast')[0].provider).toBe('deepseek')
+    const heavy = routeOf('heavy')
+    expect(heavy.map((p) => `${p.provider}:${p.model}`)).toEqual(['deepseek:deepseek-v4-pro', 'deepseek:deepseek-flash', 'gemini:gemini-3.5-flash'])
+    expect(routeOf('review')[0].provider).toBe('gemini')
+  })
+  it('пустой баланс DeepSeek распознаётся', () => {
+    expect(classify(402, JSON.stringify({ error: { message: 'Insufficient Balance' } })).kind).toBe('nofree')
   })
 })
