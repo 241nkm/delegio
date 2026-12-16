@@ -48,4 +48,7 @@ jobs:
           EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           EXPO_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           EXPO_APPLE_TEAM_TYPE: INDIVIDUAL
-        run: eas build --platform ios --profile production --non-interactive ${{ inputs.submit && '--auto-submit' || '' }}
+          # Первый раз EAS создаёт сертификат и профиль Apple — это бывает только в интерактивном режиме.
+          # Запускаем в псевдотерминале, на вопросы отвечаем вариантом по умолчанию («да, создать»).
+          CI: ''
+        run: python3 scripts/answer-defaults.py eas build --platform ios --profile production ${{ inputs.submit && '--auto-submit' || '' }}
