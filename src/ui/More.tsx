@@ -17,7 +17,7 @@ import { BrainCard } from './BrainCard'
 import { CloudCard } from './CloudCard'
 import { Chats } from './Chats'
 import { Plans } from './Plans'
-import { allows, usePlan, planState } from '../core/plan'
+import { usePlan, planState } from '../core/plan'
 
 export const MORE: [Exclude<MoreView, 'menu'>, string][] = [
   ['tasks', 'Все дела'],
@@ -333,7 +333,7 @@ function BotCard() {
       <h2 className="sec-h">Telegram-бот</h2>
       {on ? (
         <>
-          {!allows(planState(plan), 'bot') && <div className="note warn">Пробный месяц закончился: в «Базовом» бот не пишет людям сам. Тексты готовлю, отправляете вы. <button className="link" onClick={() => a().openMore('plans')}>Тарифы</button></div>}
+          {!planState(plan).pro && <div className="note warn">Чтобы бот писал людям сам, нужен Pro. Тексты готовлю, отправляете вы. <button className="link" onClick={() => a().openMore('plans')}>Тариф</button></div>}
           <p className="small"><b>@{bot}</b> подключён. Людей с ботом: {linked}. Им поручения и напоминания уходят сами, а ответы «готово», «взял в работу» и «не успеваю» сразу меняют кольцо дела.</p>
           <OwnerBot />
           <p className="small muted">Чтобы подключить человека, откройте его карточку в «Людях» и отправьте ему ссылку-приглашение. Бот работает, пока приложение открыто: ответы, пришедшие при закрытом приложении, подтянутся при следующем открытии (Telegram хранит их сутки).</p>

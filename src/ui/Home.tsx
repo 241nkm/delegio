@@ -20,7 +20,6 @@ import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
 import { AssignSlot } from './Assign'
-import { PlanNudge } from './Plans'
 import { InstallCard } from './Install'
 import { LearnFeed, PeopleReact, WorkPost } from './Social'
 
@@ -318,7 +317,6 @@ export function Home() {
 
       <StoryStrip rings={st.rings} more={st.more} s={s} onOpen={setStory} onAll={() => setList(true)} />
       </div>
-      <PlanNudge />
 
       <div className="feed">
         {focus ? (

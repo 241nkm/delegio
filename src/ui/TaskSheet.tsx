@@ -111,6 +111,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
       </div>
 
       {t.share && <SharedBox task={t} />}
+      {t.share?.role === 'assignee' && <p className="tiny muted" style={{ margin: 0 }}>Поручено через AI Assist Pro</p>}
 
       {t.place && !done && (
         <div className="note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>

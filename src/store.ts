@@ -15,7 +15,8 @@ import { handoff, isPending } from './core/channels'
 import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
 import { canMessage, inQuietHours, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
-import { allows, planNow, WHY } from './core/plan'
+import { FREE, isUserAction, proGate, proNow, TRIAL_DAYS, type ProAction } from './core/plan'
+import { goalActive } from './core/projects'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
 import { makeEmpty, makeSeed } from './seed'
 import type { CalEvent, Channel, Data, Goal, Group, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
@@ -56,6 +57,8 @@ export interface UI {
   prefill: string | null
   /** Открыть главный экран с фильтром «дела с этим человеком» (из «Людей»). */
   talkWith?: string | null
+  /** Почему открыли «Тариф»: одна фраза наверху. */
+  planReason?: ProAction | null
 }
 
 const closed = { goalId: null, personId: null, taskId: null, memoId: null, more: null, flow: null } as const
@@ -70,6 +73,8 @@ interface Actions {
   openTask(id: string | null): void
   openMemo(id: string | null): void
   openMore(view: MoreView | null): void
+  /** Экран «Тариф» с причиной (какое действие требует Pro). */
+  openPlans(reason?: ProAction): void
   startFlow(seed: FlowSeed): void
   closeFlow(): void
   prefill(text: string | null): void
@@ -284,6 +289,14 @@ export const useStore = create<State>((set, get) => {
     return { now, greet, project: { title: g.title, deadline: g.deadline, brief: say.briefOf(g), first, mine: Math.max(1, mine) } }
   }
 
+  /** Pro-действие: первое включает пробный месяц (действие выполняется), после пробного — экран «Тариф». */
+  const gate = (a: ProAction): boolean => {
+    const r = proGate(a)
+    if (r === 'trial') get().say(`Pro бесплатно на ${TRIAL_DAYS} дней. Карта не нужна`, { label: 'Тариф', run: () => get().openMore('plans') })
+    if (r === 'blocked') { if (isUserAction(a)) get().openPlans(a); return false }
+    return true
+  }
+
   const patchMessage = (id: string, patch: Partial<Message>) => set((s) => ({ messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }))
 
   /** Если человек подключён к боту владельца, сообщение уходит само. true — бот взял отправку на себя. */
@@ -291,7 +304,7 @@ export const useStore = create<State>((set, get) => {
     const p = person(m.personId)
     const token = get().settings.tgToken
     if (!p?.tgChat || !token || typeof fetch === 'undefined') return false
-    if (!allows(planNow(), 'bot')) return false
+    if (!proNow()) return false
     patchMessage(m.id, { sending: true })
     tgSend(token, p.tgChat, m.text)
       .then(() => {
@@ -385,7 +398,8 @@ export const useStore = create<State>((set, get) => {
     focusPerson: (focusPersonId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'people', focusPersonId } })),
     openTask: (taskId) => set((s) => ({ ui: { ...s.ui, taskId, personId: null, memoId: null } })),
     openMemo: (memoId) => set((s) => ({ ui: { ...s.ui, memoId, taskId: null, personId: null } })),
-    openMore: (more) => set((s) => ({ ui: { ...s.ui, ...closed, more } })),
+    openMore: (more) => set((s) => ({ ui: { ...s.ui, ...closed, more, planReason: more === 'plans' ? s.ui.planReason : null } })),
+    openPlans: (reason) => set((s) => ({ ui: { ...s.ui, ...closed, more: 'plans', planReason: reason ?? null } })),
     startFlow: (flow) => set((s) => ({ ui: { ...s.ui, ...closed, flow } })),
     closeFlow: () => set((s) => ({ ui: { ...s.ui, flow: null } })),
     prefill: (prefill) => set((s) => ({ ui: { ...s.ui, prefill } })),
@@ -485,6 +499,9 @@ export const useStore = create<State>((set, get) => {
         patchTask(taskId, { assigneeId: undefined, decision: undefined, announced: undefined }, 'Беру на себя')
         return
       }
+      // Поручать людям — Pro. Уже розданное этому человеку раньше доводится до конца бесплатно
+      const before = t.history.some((h) => h.text === `Исполнитель: ${p.name}`)
+      if (!before && !gate('delegate')) return
       // Дело проекта остаётся в пространстве проекта, отдельное дело переезжает к человеку
       patchTask(taskId, { assigneeId: p.id, spaceId: t.goalId ? t.spaceId : p.spaceId, decision: undefined, announced: true, by: undefined, status: t.status === 'done' && t.by !== 'assistant' ? 'done' : 'todo', doneAt: t.status === 'done' && t.by !== 'assistant' ? t.doneAt : undefined }, `Исполнитель: ${p.name}`)
       const fresh = task(taskId)!
@@ -626,7 +643,12 @@ export const useStore = create<State>((set, get) => {
 
     createPlan: (plan, opts) => {
       const goalId = uid()
-      const on = plan.steps.filter((x) => x.on)
+      let on = plan.steps.filter((x) => x.on)
+      // Бесплатно — один свой активный проект до 10 шагов; больше включает пробный Pro
+      const active = get().goals.filter((g) => goalActive(g) && !g.group && !g.leadId).length
+      if (active >= FREE.projects && !gate('project2')) return ''
+      if (on.length > FREE.projectSteps && !gate('bigProject')) return ''
+      if (on.some((x) => x.who === 'delegate' && x.assigneeId) && !proNow() && !gate('delegate')) on = on.map((x) => (x.who === 'delegate' ? { ...x, assigneeId: undefined } : x))
       const ids = new Map(on.map((x) => [x.key, uid()]))
       // Если желаемый срок недостижим, владелец запускает план с реальными сроками: они и становятся сроком проекта.
       // Иначе проект с первого дня числился бы опаздывающим. Само предупреждение остаётся в заметках к плану.
@@ -806,6 +828,7 @@ export const useStore = create<State>((set, get) => {
       // За час до срока исполнитель молчит — ассистент напоминает сам, один раз. Бот отправит сразу,
       // без бота сообщение встанет готовым к отправке, а кольцо получит «ваш ход» и оповещение.
       for (const t of get().tasks) {
+        if (!proNow()) break
         if (!t.assigneeId || !t.due || !t.hasTime || t.status !== 'todo' || t.decision || t.announced === false || t.autoNudged) continue
         const p = person(t.assigneeId)
         if (!p || !canMessage(p) || p.autoNudge === false) continue
@@ -920,6 +943,8 @@ export const useStore = create<State>((set, get) => {
       if (r.kind === 'plan') {
         a.startFlow({ raw, title: r.title, archetype: r.archetype, fit: r.fit, spaceId: r.spaceId })
       } else if (r.kind === 'task') {
+        // Поручение без Pro: после пробного дело записывается на себя, «Тариф» объясняет почему
+        if (r.assigneeId && !gate('delegate')) r = { ...r, assigneeId: undefined }
         const help = helpFor(r.title)
         const t = a.addTask({
           title: r.title, due: r.due?.toISOString(), hasTime: r.hasTime, assigneeId: r.assigneeId, withIds: r.withIds.length ? r.withIds : undefined,
@@ -999,6 +1024,7 @@ export const useStore = create<State>((set, get) => {
       if (!g || !body) return null
       const members = membersOf(g, s.people)
       if (!members.length) { s.say(`В группе «${g.name}» пока никого нет`); return null }
+      if (!gate('delegate')) return null
       // Срок и суть берём из фразы; имена людей не ищем — получатели уже известны
       const r = parsePhrase(body, { people: [], spaces: s.spaces, spaceId: members[0].spaceId })
       // «Планёрка завтра в 8» разбирается как встреча: у группы это то же дело со временем
@@ -1035,6 +1061,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     addToGoal: (goalId, personId) => {
+      if (!gate('delegate')) return
       const g = get().goals.find((x) => x.id === goalId)
       const like = get().tasks.filter((x) => x.goalId === goalId).sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? ''))[0]
       if (!g || !like) return
@@ -1059,11 +1086,8 @@ export const useStore = create<State>((set, get) => {
       return ready
     },
 
-    roomForPerson: () => {
-      if (allows(planNow(), 'people', get().people.length)) return true
-      get().say(WHY.people, { label: 'Тарифы', run: () => get().openMore('plans') })
-      return false
-    },
+    // Люди — бесплатно, как контакты. Платно — именно поручать им (ворота в setAssignee)
+    roomForPerson: () => true,
 
     updatePerson: (id, patch) => set((s) => ({ people: s.people.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),
 

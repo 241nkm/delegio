@@ -68,7 +68,7 @@ export function aiQuestions(title: string, style: Style = styleOf(), big = false
 
 async function askQuestions(title: string, style: Style, big: boolean): Promise<PlanQuestion[] | null> {
   // Вопросы — быстрая роль с подстраховкой: если первый сервис медлит, через 2,5 с спрашиваем второй
-  const raw = await askJson<{ questions?: { text?: string; hint?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style, big), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 700, timeoutMs: 60000, fast: true })
+  const raw = await askJson<{ questions?: { text?: string; hint?: string; options?: unknown[]; multi?: boolean; free?: boolean }[] }>(qSystem(style, big), `Дело: ${title}`, Q_SCHEMA, { maxTokens: 700, timeoutMs: 60000, fast: true, profile: true, use: 'plan' })
   if (!raw) return null
   const qs = (raw.questions ?? [])
     .map((q, i): PlanQuestion | null => {
@@ -191,7 +191,7 @@ export function readPlan(raw: RawPlan | null, o: { trustAi?: boolean } = {}): Bl
   const real = clean(raw.realistic, 240)
   const assumptions = [...(raw.assumptions ?? []).map((x) => clean(x, 200)).filter((x) => x && CYR.test(x)).slice(0, 3)]
   const td = (raw.typicalDays ?? []).map((x) => Math.round(Number(x))).filter((x) => x > 0 && x < 3650)
-  const short = clean(raw.short, 24)
+  const short = clean(raw.short, 16)
   return {
     title: clean(raw.title, 80) || undefined,
     short: short && CYR.test(short) ? short : undefined,
@@ -252,7 +252,7 @@ export async function aiPlanDraft(title: string, qs: PlanQuestion[], a: Answers,
     const bp = readPlan(hit.raw, { trustAi: cloudReady() })
     if (bp) return bp
   }
-  const first = await askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2400, timeoutMs: 180000, heavy: true, quick: true, examples: PLAN_EXAMPLES })
+  const first = await askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2400, timeoutMs: 180000, heavy: true, quick: true, examples: PLAN_EXAMPLES, profile: true, use: 'plan' })
   const bp = readPlan(first, { trustAi: cloudReady() })
   if (!bp || !first) return null
   planSave(key, first)
