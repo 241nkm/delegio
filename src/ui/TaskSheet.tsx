@@ -12,7 +12,7 @@ import { goalActive, goalName } from '../core/projects'
 import { decideOf } from '../core/attention'
 import { ChatCount, Mark } from './focus'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
-import { channelName, useStore } from '../store'
+import { channelName, chatPersonOf, useStore } from '../store'
 import type { Prepared, Task } from '../types'
 import { Check, OwnerLabel, SendButtons, Sheet, StageTrack, TaskRing, useNow, type OwnerOption } from './kit'
 import { stageOf } from '../core/delegation'
@@ -62,6 +62,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const spaces = useStore((s) => s.spaces)
   const a = useStore.getState
   const person = people.find((p) => p.id === t.assigneeId)
+  // С кем чат: исполнитель моего поручения или тот, кто поручил мне
+  const chatWith = chatPersonOf(people, t)
   const [note, setNote] = useState('')
   const [answer, setAnswer] = useState('')
   const [draft, setDraft] = useState(t.decision?.kind === 'draft' ? t.decision.draft : '')
@@ -140,7 +142,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
           <span className="label">Где поручение</span>
           <StageTrack info={stage} />
           <span className="small" style={{ color: 'var(--text2)' }}>{stage.text}</span>
-          {person && !person.tgChat && (stage.stage === 'sent' || stage.stage === 'taken') && (
+          {person && !person.tgChat && !t.share && (stage.stage === 'sent' || stage.stage === 'taken') && (
             <div className="row">
               <span className="tiny muted" style={{ flex: '1 1 100%' }}>Ответ пришёл лично или в мессенджере? Отметьте его:</span>
               {stage.stage === 'sent' && <button className="btn line" onClick={() => said('Взял в работу')}>Взято в работу</button>}
@@ -281,12 +283,12 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {person && (
+      {chatWith && (
         <div className="field">
           <button className="chat-open" onClick={() => a().openChat(t.id)}>
             <span className="grow">
-              <b>Чат с {firstName(person.name)}{thread.length ? ` · ${thread.length}` : ''}</b>
-              <span className="tiny muted">{thread.length ? `${thread[thread.length - 1].from === 'them' ? firstName(person.name) + ': ' : 'Вы: '}${thread[thread.length - 1].text || 'вложение'}` : 'Текст, фото, видео, файлы и голосовые'}</span>
+              <b>Чат с {firstName(chatWith.name)}{thread.length ? ` · ${thread.length}` : ''}</b>
+              <span className="tiny muted">{thread.length ? `${thread[thread.length - 1].from === 'them' ? firstName(chatWith.name) + ': ' : 'Вы: '}${thread[thread.length - 1].text || 'вложение'}` : 'Текст, фото, видео, файлы и голосовые'}</span>
             </span>
             <ChatCount taskId={t.id} />
           </button>
@@ -300,7 +302,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {person && !done && (full || !person.tgChat) && (
+      {person && !done && !t.share && (full || !person.tgChat) && (
         <div className="field">
           <span className="label">Ответ человека</span>
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (reply.trim()) { a().incoming(person.id, reply, t.id); setReply('') } }}>

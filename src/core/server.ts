@@ -5,7 +5,7 @@
 // Принять работу (сделать дело зелёным) может только владелец.
 
 import { create } from 'zustand'
-import { useStore } from '../store'
+import { chatPersonOf, setAppRelay, useStore } from '../store'
 import type { Task, TaskShare } from '../types'
 
 export const API: string = import.meta.env.VITE_API ?? 'https://delegio-api.delegio.workers.dev'
@@ -189,10 +189,19 @@ export async function acceptPendingInvite(): Promise<void> {
   }
 }
 
-/** Человек с этим ником есть в «Людях»; если нет — добавляем, чтобы ему можно было сразу поручать. */
+/**
+ * Человек с этим ником есть в «Людях». Если там уже есть он же без ника (та же «Айгуль», записанная раньше),
+ * связываем его, а не заводим двойника: иначе поручения «Айгуль, …» уходили бы старой записи мимо приложения.
+ * Никого похожего нет — добавляем, чтобы ему можно было сразу поручать.
+ */
 export function ensurePerson(nick: string, name: string): void {
   const st = useStore.getState()
   if (st.people.some((p) => p.login?.toLowerCase() === nick)) return
+  const low = (v?: string) => (v ?? '').trim().toLowerCase().replace(/ё/g, 'е')
+  const full = low(name)
+  const first = full.split(/\s+/)[0]
+  const same = full ? st.people.filter((p) => !p.login && (low(p.name) === full || low(p.name).split(/\s+/)[0] === first || low(p.callName) === first)) : []
+  if (same.length === 1) { st.updatePerson(same[0].id, { login: nick, channel: 'app' }); return }
   st.addPerson({ name: name || nick, login: nick, channel: 'app' })
 }
 
@@ -217,6 +226,8 @@ function mergeContacts(list: Contact[]) {
   for (const c of list) next[c.id] = c
   write('delegio:contacts', next)
   useServer.setState({ contacts: next })
+  // Связь принята (с любой стороны, в том числе по моей ссылке): человек должен быть в «Людях», иначе ему не поручить
+  for (const c of list) if (c.status === 'accepted') ensurePerson(c.nick, c.name)
 }
 
 // ——— Общие дела ———
@@ -339,6 +350,9 @@ async function shareTask(t: Task, nick: string) {
       const cur = useStore.getState().tasks.find((x) => x.id === t.id)
       useStore.getState().updateTask(t.id, { share: { role: 'owner', status: 'todo', nick }, announced: true, ...(cur?.decision?.kind === 'draft' ? { decision: undefined } : {}) }, `Отправлено в приложение ${nameOf(nick)}`)
     } finally { applying = false }
+    // Текст поручения, подготовленный до отправки дела, уходит первым сообщением в чат дела
+    const fresh = useStore.getState().tasks.find((x) => x.id === t.id)
+    if (fresh?.share) for (const m of useStore.getState().messages) if (m.taskId === t.id && m.from === 'assistant' && m.via === 'app' && m.text) relaySend(fresh, m.text, m.id)
   } catch (e) {
     if (e instanceof ApiError && e.code === 'exists') {
       applying = true
@@ -398,6 +412,59 @@ function shareOpen() {
   }
 }
 
+// ——— Чат общего дела ———
+
+const CHAT_OUT = 'delegio:chat-out'
+interface ChatOut { taskId: string; id: string; text: string; at: number }
+
+/** Человек на связи: у него есть ник в «Людях» и он принял приглашение. */
+export const isLinked = (login?: string): boolean => {
+  if (!login || !useServer.getState().account) return false
+  return contactOf(useServer.getState().contacts, login)?.status === 'accepted'
+}
+
+let flushing = false
+/** Отправляет накопленные сообщения чата. Без сети они ждут; дело ещё не дошло до сервера — ждут до часа. */
+export async function flushChat(): Promise<void> {
+  if (flushing || !useServer.getState().account) return
+  flushing = true
+  try {
+    let list = read<ChatOut[]>(CHAT_OUT) ?? []
+    for (const m of [...list]) {
+      try {
+        await api(`/v1/shared/${m.taskId}/messages`, { body: { id: m.id, text: m.text } })
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status === 0) break
+        if (e.status === 404 && Date.now() - m.at < 3600e3) continue
+      }
+      list = list.filter((x) => x.id !== m.id)
+      write(CHAT_OUT, list.length ? list : null)
+    }
+  } finally { flushing = false }
+}
+
+function relaySend(t: Task, text: string, messageId: string) {
+  const list = read<ChatOut[]>(CHAT_OUT) ?? []
+  if (list.some((x) => x.id === messageId)) return
+  write(CHAT_OUT, [...list, { taskId: t.id, id: messageId, text, at: Date.now() }])
+  void flushChat()
+}
+
+setAppRelay({ linked: (p) => isLinked(p.login), send: relaySend })
+
+/** Сообщение из приложения другого человека в чат общего дела. */
+function chatIn(m: { taskId: string; msgId: string; text: string; by: string; at?: number }) {
+  const st = useStore.getState()
+  if (st.messages.some((x) => x.id === m.msgId)) return
+  const t = st.tasks.find((x) => x.id === m.taskId)
+  const p = chatPersonOf(st.people, t) ?? st.people.find((x) => x.login?.toLowerCase() === m.by)
+  if (!p) return
+  const open = st.ui.chatTaskId === m.taskId
+  const at = new Date(m.at ?? Date.now()).toISOString()
+  useStore.setState((s) => ({ messages: [...s.messages, { id: m.msgId, personId: p.id, at, from: 'them' as const, text: m.text, taskId: t?.id, state: 'sent' as const, via: 'app' as const, ...(open ? { seen: new Date().toISOString() } : {}) }] }))
+  if (!open) st.say(`${p.name}: «${m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}»`, t ? { label: 'Открыть', run: () => useStore.getState().openChat(t.id) } : undefined)
+}
+
 /** Исполнитель нажал «Не успеваю» в своём приложении. */
 export const cantMakeIt = (taskId: string, note: string) => patchShared(taskId, { status: 'stuck', note })
 
@@ -428,7 +495,8 @@ async function doSync() {
     mergeContacts(r.contacts)
     applyShared(r.shared)
     for (const m of r.inbox) {
-      if (m.kind === 'contact_accepted') {
+      if (m.kind === 'shared_msg') chatIn(m as unknown as Parameters<typeof chatIn>[0])
+      else if (m.kind === 'contact_accepted') {
         const by = m.by as { nick: string; name: string }
         useStore.getState().say(`${by.name || '@' + by.nick} принял приглашение: теперь можно поручать дела прямо в приложение`)
       }
@@ -439,6 +507,7 @@ async function doSync() {
   }
   useServer.setState({ lastSync: Date.now(), error: null })
   shareOpen()
+  void flushChat()
   void pushReminders()
 }
 
