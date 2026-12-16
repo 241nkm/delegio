@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const ask = vi.fn()
 let ready = true
 vi.mock('../ai/brain/engine', () => ({ askJson: (...a: unknown[]) => ask(...a), brainReady: () => ready, useBrain: { getState: () => ({ prefs: {} }) } }))
-const fresh = vi.fn(async () => [] as unknown[])
+const fresh = vi.fn(async (_q: string) => [] as unknown[])
 let quota = true
 vi.mock('../ai/brain/cloud', () => ({ cloudReady: () => false, providerOf: () => undefined, useCloud: { getState: () => ({ prefs: null }) }, freshSources: (q: string) => fresh(q) }))
 vi.mock('../ai/brain/quota', () => ({ quotaOk: () => quota }))
