@@ -1,5 +1,5 @@
 {
-  "CFBundleDisplayName": "Delegio",
+  "CFBundleDisplayName": "AI Assist",
   "NSMicrophoneUsageDescription": "Микрофон нужен, чтобы надиктовать дело голосом.",
   "NSSpeechRecognitionUsageDescription": "Распознавание речи превращает сказанное в текст дела."
 }
