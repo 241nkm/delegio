@@ -58,6 +58,16 @@ export function PersonIntake({ onClose, voice }: { onClose: () => void; voice?: 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (voice) mic() }, [])
 
+  // «Понял так» появляется не на первой букве, а когда человек сделал паузу, и потом не исчезает:
+  // иначе под полем внезапно вырастал большой блок, и на iPhone поле уезжало из вида.
+  const [shown, setShown] = useState(false)
+  const typed = text.trim().length > 1 || name.trim().length > 0
+  useEffect(() => {
+    if (shown || !typed) return
+    const id = setTimeout(() => setShown(true), 450)
+    return () => clearTimeout(id)
+  }, [typed, shown])
+
   const role = fix.role ?? read.role ?? ''
   /** Сохранить человека; then — что сделать после (поручить дело). Закрытие с именем тоже сохраняет. */
   const save = (then?: (p: Person) => void) => {
@@ -96,7 +106,7 @@ export function PersonIntake({ onClose, voice }: { onClose: () => void; voice?: 
   ]
 
   return createPortal(
-    <Sheet title="Новый человек" onClose={close}>
+    <Sheet title="Новый человек" onClose={close} tall>
       <div className="intake">
         <div className="ik-head">
           <PhotoPick className="pphoto" label="Добавить фото" onPick={(url) => setFix({ ...fix, photo: url })}>
@@ -114,7 +124,7 @@ export function PersonIntake({ onClose, voice }: { onClose: () => void; voice?: 
         {!text && <p className="fhint">{EXAMPLE}</p>}
         {listening && <p className="fhint">Слушаю. Говорите сколько угодно, потом нажмите на квадрат.</p>}
 
-        {(text.trim().length > 1 || name.trim().length > 0) && (
+        {shown && (
           <>
             <h3 className="slabel">Понял так</h3>
             <div className="ik-card">

@@ -208,8 +208,8 @@ export function nextDue(due: string | undefined, recur: Recur, now = new Date())
 const COLORS = ['#4B3FF0', '#1C7A4A', '#C2410C', '#7E22CE', '#BE185D', '#1D4ED8', '#0369A1', '#A16207']
 
 function pickData(s: State): Data {
-  const { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings } = s
-  return { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, settings }
+  const { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, profile, settings } = s
+  return { schema, spaces, groups, tasks, people, messages, txns, goals, events, inbox, aiLog, notices, memos, hidden, profile, settings }
 }
 
 /** С какого слова начинается дело по сроку из «Памяти». */

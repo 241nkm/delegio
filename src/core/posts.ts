@@ -97,14 +97,15 @@ export function buildDone(d: Pick<Data, 'tasks' | 'goals'>, now = new Date(), da
   }
   const out: Record<DoneDay['day'], DoneRow[]> = { today: [], yesterday: [], week: [] }
   const goals = new Map(d.goals.map((g) => [g.id, g]))
-  const done = d.tasks.filter((t) => t.status === 'done' && t.doneAt).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!))
+  const done = d.tasks.filter((t) => t.status === 'done' && !t.cancelled && t.doneAt).sort((a, b) => b.doneAt!.localeCompare(a.doneAt!))
   for (const t of done) {
     const k = dayOf(t.doneAt!)
     if (!k) continue
     const g = t.goalId ? goals.get(t.goalId) : undefined
     const row = g && out[k].find((r) => r.goalId === g.id)
     if (row) { row.taskIds.push(t.id); continue }
-    out[k].push({ id: `${k}:${g ? 'g:' + g.id : t.id}`, at: t.doneAt!, title: g ? g.title : t.title, taskIds: [t.id], goalId: g?.id, personId: t.assigneeId, by: t.by === 'assistant' ? 'assistant' : undefined })
+    const tail = g?.status === 'done' ? ' · завершён' : g?.status === 'cancelled' ? ' · отменён' : ''
+    out[k].push({ id: `${k}:${g ? 'g:' + g.id : t.id}`, at: t.doneAt!, title: g ? g.title + tail : t.title, taskIds: [t.id], goalId: g?.id, personId: t.assigneeId, by: t.by === 'assistant' ? 'assistant' : undefined })
   }
   return (['today', 'yesterday', 'week'] as const).map((day) => ({ day, rows: out[day] })).filter((x) => x.rows.length)
 }
@@ -112,7 +113,7 @@ export function buildDone(d: Pick<Data, 'tasks' | 'goals'>, now = new Date(), da
 /** Сколько исполнено за неделю (для переключателя). */
 export function doneCount(d: Pick<Data, 'tasks'>, now = new Date(), days = 7): number {
   const from = new Date(now); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - days)
-  return d.tasks.filter((t) => t.status === 'done' && t.doneAt && new Date(t.doneAt) >= from).length
+  return d.tasks.filter((t) => t.status === 'done' && !t.cancelled && t.doneAt && new Date(t.doneAt) >= from).length
 }
 
 /** Итог дня для последней карточки: сколько дел на сегодня закрыто. */
@@ -120,7 +121,7 @@ export function dayScore(d: Pick<Data, 'tasks'>, now = new Date()): { done: numb
   const start = new Date(now); start.setHours(0, 0, 0, 0)
   const end = new Date(start); end.setDate(end.getDate() + 1)
   const today = (iso?: string) => !!iso && new Date(iso) >= start && new Date(iso) < end
-  const done = d.tasks.filter((t) => t.status === 'done' && today(t.doneAt) && t.by !== 'assistant').length
+  const done = d.tasks.filter((t) => t.status === 'done' && !t.cancelled && today(t.doneAt) && t.by !== 'assistant').length
   const open = d.tasks.filter((t) => t.status !== 'done' && t.due && new Date(t.due) < end).length
   return { done, total: done + open }
 }

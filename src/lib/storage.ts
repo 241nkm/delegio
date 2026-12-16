@@ -4,7 +4,7 @@
 import { defaultGroups } from '../core/groups'
 import type { Data, Decision, Settings, Space } from '../types'
 
-export const SCHEMA = 2
+export const SCHEMA = 3
 const KEY = 'delegio:v1' // имя ключа не меняется, версия формата лежит внутри записи
 
 const mem: Record<string, string> = {}
@@ -75,12 +75,29 @@ function v1to2(d: Any): Any {
   }
 }
 
+/** Схема 3: у проекта есть состояние (идёт / завершён / отменён / архив), у сообщений — вложения и «прочитано»,
+ *  у владельца — то, что ассистент о нём знает. Ничего не удаляется. */
+function v2to3(d: Any): Any {
+  const tasks: Any[] = Array.isArray(d.tasks) ? d.tasks : []
+  const goals = (Array.isArray(d.goals) ? d.goals : []).map((g: Any) => {
+    if (g.status) return g
+    const steps = tasks.filter((t) => t.goalId === g.id && !t.recur)
+    if (!steps.length || steps.some((t) => t.status !== 'done')) return g
+    const doneAt = steps.map((t) => t.doneAt).filter(Boolean).sort().pop()
+    return { ...g, status: 'done', ...(doneAt ? { doneAt } : {}) }
+  })
+  // Старую переписку считаем прочитанной: иначе после обновления везде вспыхнули бы точки «новое»
+  const messages = (Array.isArray(d.messages) ? d.messages : []).map((m: Any) => (m.from === 'them' && !m.seen ? { ...m, seen: m.at } : m))
+  return { ...d, schema: 3, goals, messages, profile: Array.isArray(d.profile) ? d.profile : [] }
+}
+
 /** Приводит сохранённые данные любой прошлой версии к текущей схеме. null — данные не читаются. */
 export function migrate(raw: unknown): Data | null {
   if (!raw || typeof raw !== 'object') return null
   let d = raw as Any
   if (!Array.isArray(d.tasks) || !d.settings) return null
   if ((d.schema ?? 1) < 2) d = v1to2(d)
+  if ((d.schema ?? 1) < 3) d = v2to3(d)
   // Подстраховка: новые поля получают значения по умолчанию, списки всегда существуют
   const spaces: Space[] = Array.isArray(d.spaces) && d.spaces.length ? d.spaces : DEFAULT_SPACES
   const list = (x: Any) => (Array.isArray(x) ? x : [])
@@ -99,6 +116,7 @@ export function migrate(raw: unknown): Data | null {
     notices: list(d.notices),
     memos: list(d.memos),
     hidden: d.hidden && typeof d.hidden === 'object' ? d.hidden : {},
+    profile: list(d.profile),
     settings: { ...DEFAULT_SETTINGS, ...d.settings },
   }
 }
