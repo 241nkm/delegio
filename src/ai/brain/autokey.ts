@@ -7,7 +7,7 @@
 import { connectCloud, useCloud } from './cloud'
 
 /** Публичный идентификатор входа Google (не секрет). Пусто — кнопка Google не показывается. */
-export const GOOGLE_CLIENT_ID: string = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || ''
+export const GOOGLE_CLIENT_ID: string = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '328001943620-g1ktvtiob2jfrp8v52mfeup7ldh7nag9.apps.googleusercontent.com'
 export const googleReady = () => !!GOOGLE_CLIENT_ID
 
 const SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
