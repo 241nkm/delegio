@@ -1,7 +1,8 @@
 // Диктовка в любое поле: нажал микрофон — говоришь, текст появляется в поле.
 // Телефон сам обрывает распознавание после паузы, поэтому тихо перезапускаем, пока человек не закончит.
 import { useEffect, useRef, useState } from 'react'
-import { recognition, type Recognition } from './Bar'
+import { hasSpeech, micDeniedText, recognition, type Recognition } from './Bar'
+import { useStore } from '../store'
 
 export function useDictation(onText: (text: string, final: boolean) => void) {
   const [listening, setListening] = useState(false)
@@ -11,13 +12,14 @@ export function useDictation(onText: (text: string, final: boolean) => void) {
   const done = useRef('')
   const cb = useRef(onText)
   cb.current = onText
-  const supported = typeof window !== 'undefined' && !!(window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition
+  const supported = hasSpeech()
     || typeof window !== 'undefined' && !!(window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
 
   const fin = useRef('')
   const join = (...xs: string[]) => xs.map((x) => x.trim()).filter(Boolean).join(' ')
-  const run = () => {
-    const r = recognition()
+  // again — перезапуск без нажатия: тот же объект, иначе iPhone снова спрашивает микрофон или отказывает
+  const run = (again = false) => {
+    const r = again && rec.current ? rec.current : recognition()
     if (!r) { on.current = false; setListening(false); return }
     rec.current = r
     fin.current = ''
@@ -32,13 +34,18 @@ export function useDictation(onText: (text: string, final: boolean) => void) {
       fin.current = f
       cb.current(join(base.current, done.current, f, mid), !mid.trim())
     }
-    r.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') stop() }
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
+        stop()
+        if (!again) useStore.getState().say(micDeniedText())
+      }
+    }
     r.onend = () => {
       done.current = join(done.current, fin.current)
       fin.current = ''
-      if (on.current) run(); else setListening(false)
+      if (on.current) window.setTimeout(() => { if (on.current) run(true) }, 150); else setListening(false)
     }
-    try { r.start() } catch { /* уже идёт */ }
+    try { r.start() } catch { if (again) stop() }
   }
   const start = (from = '') => {
     if (on.current) return
