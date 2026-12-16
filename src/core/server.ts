@@ -288,6 +288,11 @@ function applyShared(rows: SharedRow[]) {
           u.updateTask(r.id, { share, decision: { kind: 'question', text: `${who}: не успеваю${r.note && r.note !== 'Не успеваю' ? ` — «${r.note}»` : ''}` } }, `${who}: не успевает`)
         } else if (r.status === 'todo' && prev && prev !== 'todo') u.updateTask(r.id, { share, status: 'todo' }, `${who}: снова в списке`)
         else u.updateTask(r.id, { share }, r.note && r.note !== local.share?.note ? `${who}: ${r.note}` : undefined)
+        // Заметка исполнителя из приложения падает в чат дела
+        const pid = local.assigneeId
+        if (pid && r.note && r.note !== local.share?.note && !/^(Готово|Не успеваю|Нужно доработать)$/.test(r.note)) {
+          useStore.setState((st) => ({ messages: [...st.messages, { id: `sh:${r.id}:${Date.now()}`, personId: pid, at: new Date().toISOString(), from: 'them' as const, text: r.note!, taskId: r.id, state: 'sent' as const }] }))
+        }
       }
     }
   } finally {

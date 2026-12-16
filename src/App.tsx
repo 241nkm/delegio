@@ -22,6 +22,7 @@ import { allKeys, useCloud } from './ai/brain/cloud'
 import { People, PersonSheet } from './ui/People'
 import { Project, Projects } from './ui/Projects'
 import { TaskSheet } from './ui/TaskSheet'
+import { DealChat } from './ui/DealChat'
 import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
 
@@ -201,6 +202,7 @@ export default function App() {
       )}
       {compose && !ui.flow && <Bar voice={compose === 'voice' || compose === 'hold'} held={compose === 'hold'} onClose={closeCompose} />}
       {task ? <TaskSheet key={task.id} task={task} /> : person ? <PersonSheet key={person.id} person={person} /> : memo ? <MemoSheet key={memo.id} memo={memo} /> : null}
+      {ui.chatTaskId && <DealChat key={ui.chatTaskId} taskId={ui.chatTaskId} />}
       {ui.toast && (
         <div className="toast" role="status">
           <span>{ui.toast.text}</span>

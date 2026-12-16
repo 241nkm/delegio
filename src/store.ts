@@ -12,14 +12,15 @@ import { GROUP_COLORS, membersOf } from './core/groups'
 import { addMonths, type Plan } from './ai/planner'
 import { isChild, roleLabel as roleName } from './ai/roles'
 import { handoff, isPending } from './core/channels'
-import { tg, tgSend, tgUpdates, tokenLooksRight } from './core/telegram'
+import { tg, tgFile, tgMediaOf, tgSend, tgSendFile, tgUpdates, tokenLooksRight } from './core/telegram'
+import { getBlob, putBlob, saveMedia } from './lib/media'
 import { canMessage, inQuietHours, isOverdue, levelWith } from './core/metrics'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural, uid } from './lib/format'
 import { FREE, isUserAction, proGate, proNow, TRIAL_DAYS, type ProAction } from './core/plan'
 import { goalActive, goalName } from './core/projects'
 import { backupData, loadBackup, loadData, migrate, saveData, SCHEMA } from './lib/storage'
 import { makeEmpty, makeSeed } from './seed'
-import type { CalEvent, Channel, Data, Goal, Group, Memo, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
+import type { CalEvent, Channel, Data, Goal, Group, Memo, MediaRef, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
 
 export type Tab = 'today' | 'projects' | 'people' | 'memory'
 export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings'
@@ -119,6 +120,13 @@ interface Actions {
   remind(taskId: string, open?: boolean): void
   /** Написать исполнителю по делу: через бота, если человек подключён, иначе открыть его мессенджер с текстом. */
   tell(taskId: string, text: string): void
+  /**
+   * Сообщение в чате дела с файлами. Через бота уходит само; иначе возвращает 'manual' —
+   * тогда экран чата предлагает «Поделиться» (телефон) или открывает мессенджер с текстом.
+   */
+  sendInChat(taskId: string, text: string, files: File[], duration?: number): Promise<{ message: Message | null; via: 'bot' | 'manual' | 'none' }>
+  /** Записать ответ исполнителя вручную, с файлами. */
+  addTheirs(taskId: string, text: string, files: File[]): Promise<void>
   /** Написать человеку без дела: через бота, если подключён, иначе открыть его мессенджер с текстом. */
   write(personId: string, text: string): void
   shiftDue(taskId: string, days: number): void
@@ -220,6 +228,7 @@ interface Actions {
 export type State = Data & { ui: UI } & Actions
 
 const iso = () => new Date().toISOString()
+const clip = (s: string, n = 80) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 export function channelName(c: Channel | 'voice' | 'note'): string {
   return { whatsapp: 'WhatsApp', telegram: 'Telegram', app: 'приложение', email: 'почта', voice: 'голос', note: 'заметка' }[c]
@@ -659,6 +668,55 @@ export const useStore = create<State>((set, get) => {
       if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
       if (m.sending) { get().say(`Отправил ${firstName(p.name)} через бота`); return }
       get().handOff(m.id)
+    },
+
+    sendInChat: async (taskId, text, files, duration) => {
+      const t = task(taskId)
+      const p = person(t?.assigneeId)
+      const body = text.trim()
+      if (!t || !p || (!body && !files.length)) return { message: null, via: 'none' }
+      if (!canMessage(p)) { get().say(`${p.name} ${NO_WRITE}`); return { message: null, via: 'none' } }
+      const media: MediaRef[] = []
+      for (const f of files) {
+        try { media.push({ ...(await saveMedia(f)), ...(duration && f.type.startsWith('audio/') ? { duration } : {}) }) } catch { get().say(`«${f.name}» больше 60 МБ: отправьте его прямо в мессенджере`) }
+      }
+      if (!body && !media.length) return { message: null, via: 'none' }
+      const m = push({ personId: p.id, from: 'assistant', text: body, taskId, state: 'sent', ...(media.length ? { media } : {}) })
+      if (media.length) patchTask(taskId, { media: [...(t.media ?? []), ...media] })
+      patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}${body ? `: «${clip(body)}»` : ''}${media.length ? ` + файлов: ${media.length}` : ''}`)
+      const token = get().settings.tgToken
+      if (p.tgChat && token && proNow() && typeof fetch !== 'undefined') {
+        patchMessage(m.id, { sending: true })
+        try {
+          if (body) await tgSend(token, p.tgChat, body)
+          for (const r of media) {
+            const blob = await getBlob(r.id)
+            if (blob) await tgSendFile(token, p.tgChat, blob, r.kind, r.name)
+          }
+          patchMessage(m.id, { sending: undefined, handed: iso(), via: 'bot' })
+          return { message: { ...m, via: 'bot' }, via: 'bot' }
+        } catch {
+          patchMessage(m.id, { sending: undefined })
+          get().say(`${firstName(p.name)}: бот не смог отправить. Отправьте вручную`)
+          return { message: m, via: 'manual' }
+        }
+      }
+      return { message: m, via: 'manual' }
+    },
+
+    addTheirs: async (taskId, text, files) => {
+      const t = task(taskId)
+      const p = person(t?.assigneeId)
+      if (!t || !p) return
+      const media: MediaRef[] = []
+      for (const f of files) { try { media.push(await saveMedia(f)) } catch { /* слишком большой файл */ } }
+      const body = text.trim()
+      if (body) get().incoming(p.id, body, taskId)
+      else if (media.length) push({ personId: p.id, from: 'them', text: '', taskId, state: 'sent', seen: iso() })
+      if (!media.length) return
+      const last = [...get().messages].reverse().find((m) => m.personId === p.id && m.from === 'them' && m.taskId === taskId)
+      if (last) patchMessage(last.id, { media: [...(last.media ?? []), ...media], seen: iso() })
+      patchTask(taskId, { media: [...(task(taskId)?.media ?? []), ...media] })
     },
 
     write: (personId, text) => {
@@ -1328,7 +1386,34 @@ export const useStore = create<State>((set, get) => {
         const ups = await tgUpdates(token, get().settings.tgOffset ?? 0)
         for (const u of ups) {
           const msg = u.message
-          if (!msg?.text || msg.chat.type !== 'private') continue
+          if (!msg || msg.chat.type !== 'private') continue
+          const file = tgMediaOf(msg)
+          if (!msg.text && file) {
+            // Фото, видео, файл или голосовое от исполнителя: кладём в чат дела
+            const p = get().people.find((x) => x.tgChat === msg.chat.id)
+            if (!p) continue
+            const t = bindTask(p.id)
+            let ref: MediaRef | null = null
+            if ((file.size ?? 0) <= 20 * 1024 * 1024) {
+              try {
+                const blob = await tgFile(token, file.id)
+                const id = uid()
+                await putBlob(id, blob)
+                ref = { id, kind: file.kind, name: file.name, size: blob.size, at: iso(), ...(file.duration ? { duration: file.duration } : {}) }
+              } catch { ref = null }
+            }
+            const what = file.kind === 'image' ? 'фото' : file.kind === 'video' ? 'видео' : file.kind === 'audio' ? 'голосовое' : 'файл'
+            const caption = msg.caption?.trim() ?? ''
+            if (caption) get().incoming(p.id, caption, t?.id, 'bot')
+            else push({ personId: p.id, from: 'them', text: ref ? '' : `${firstName(p.name)} ${/[ая]$/i.test(firstName(p.name)) ? 'прислала' : 'прислал'} ${what} — откройте в Telegram`, taskId: t?.id, state: 'sent', via: 'bot' })
+            if (ref) {
+              const last = [...get().messages].reverse().find((m) => m.personId === p.id && m.from === 'them')
+              if (last) patchMessage(last.id, { media: [...(last.media ?? []), ref] })
+              if (t) patchTask(t.id, { media: [...(task(t.id)?.media ?? []), ref] }, `${firstName(p.name)}: прислал ${what}`)
+            }
+            continue
+          }
+          if (!msg.text) continue
           const text = msg.text.trim()
           const chat = msg.chat.id
           const start = text.match(/^\/start(?:\s+(\S+))?/)

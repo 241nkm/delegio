@@ -53,13 +53,13 @@ export async function avatarFrom(file: File): Promise<string> {
 
 /** Сохранить вложение: фото сжимаем до 1600 px, видео и файлы кладём как есть. */
 export async function saveMedia(file: File): Promise<MediaRef> {
-  const kind: MediaRef['kind'] = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'file'
+  const kind: MediaRef['kind'] = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'file'
   if (kind !== 'image' && file.size > MAX_FILE) throw new Error('too-big')
   const id = uid()
   const blob = kind === 'image' ? await shrink(file, 1600) : file
   await putBlob(id, blob)
   const thumb = kind === 'image' ? await toDataUrl(await shrink(file, 240, 0.7)) : undefined
-  return { id, kind, name: file.name || (kind === 'image' ? 'Фото' : kind === 'video' ? 'Видео' : 'Файл'), size: blob.size, at: new Date().toISOString(), thumb }
+  return { id, kind, name: file.name || (kind === 'image' ? 'Фото' : kind === 'video' ? 'Видео' : kind === 'audio' ? 'Голосовое' : 'Файл'), size: blob.size, at: new Date().toISOString(), thumb }
 }
 
 /** Ссылка на файл из IndexedDB для <img>/<video>; освобождается сама. */

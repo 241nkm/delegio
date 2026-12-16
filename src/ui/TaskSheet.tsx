@@ -67,7 +67,6 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const [draft, setDraft] = useState(t.decision?.kind === 'draft' ? t.decision.draft : '')
   const [item, setItem] = useState('')
   const [reply, setReply] = useState('')
-  const [msg, setMsg] = useState('')
   const [allHistory, setAllHistory] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [full, setFull] = useState(false)
@@ -282,35 +281,15 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {person && thread.length > 0 && (
+      {person && (
         <div className="field">
-          <span className="label">Переписка по делу</span>
-          <div className="thread" aria-live="polite">
-            {thread.map((m) => {
-              const out = m.from === 'assistant'
-              const draft = out && !m.handed && m.via !== 'bot'
-              const where = out
-                ? m.via === 'bot' ? 'Telegram, ушло само' : m.handed ? `${channelName(person.channel)}, отправили вы` : 'Черновик: ещё не отправлено'
-                : m.via === 'bot' ? `${firstName(person.name)} · Telegram` : `${firstName(person.name)} · записано вами`
-              return (
-                <div key={m.id} className={`tmsg ${out ? 'out' : 'in'} ${draft ? 'draft' : ''}`}>
-                  <div className="b">{m.text}</div>
-                  <div className="src">{where} · {fmtDue(m.at, true, now)}</div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {person && !done && (
-        <div className="field">
-          <label htmlFor="t-msg">Написать {firstName(person.name)}</label>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); a().tell(t.id, msg); setMsg('') }}>
-            <input id="t-msg" className="inp grow" style={{ flex: '1 1 180px' }} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Например: «как успехи?»" enterKeyHint="send" />
-            <button className="btn dark" type="submit" disabled={!msg.trim()}>Отправить</button>
-          </form>
-          <span className="tiny muted">{person.tgChat && botOn ? 'Уйдёт через вашего Telegram-бота, ответ вернётся сюда.' : `Откроется ${channelName(person.channel)} с этим текстом, останется нажать «Отправить».`}</span>
+          <button className="chat-open" onClick={() => a().openChat(t.id)}>
+            <span className="grow">
+              <b>Чат с {firstName(person.name)}{thread.length ? ` · ${thread.length}` : ''}</b>
+              <span className="tiny muted">{thread.length ? `${thread[thread.length - 1].from === 'them' ? firstName(person.name) + ': ' : 'Вы: '}${thread[thread.length - 1].text || 'вложение'}` : 'Текст, фото, видео, файлы и голосовые'}</span>
+            </span>
+            <ChatCount taskId={t.id} />
+          </button>
         </div>
       )}
 
