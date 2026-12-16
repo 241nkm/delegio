@@ -9,6 +9,8 @@ import { isPending } from '../core/channels'
 import { isOverdue } from '../core/metrics'
 import { taskRing } from '../core/rings'
 import { goalActive, goalName } from '../core/projects'
+import { decideOf } from '../core/attention'
+import { ChatCount, Mark } from './focus'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
 import { channelName, useStore } from '../store'
 import type { Prepared, Task } from '../types'
@@ -163,14 +165,14 @@ export function TaskSheet({ task: t }: { task: Task }) {
             </>
           ) : person ? (
             <div className="row">
-              <button className="btn dark" onClick={() => a().remind(t.id, true)}>Напомнить</button>
+              <button className="qbtn" onClick={() => a().remind(t.id, true)}>Напомнить</button>
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 1)}>Дать ещё день</button>}
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 3)}>Ещё 3 дня</button>}
               <button className="btn line" onClick={() => a().setAssignee(t.id, undefined)}>Сделаю сам</button>
             </div>
           ) : (
             <div className="row">
-              <button className="btn dark" onClick={() => { a().setStatus(t.id, 'done'); a().openTask(null) }}>Готово</button>
+              <button className="qbtn" onClick={() => { a().setStatus(t.id, 'done'); a().openTask(null) }}>Готово</button>
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 1)}>На завтра</button>}
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 7)}>Через неделю</button>}
               {best && <button className="btn line" onClick={() => a().setAssignee(t.id, best.person.id)}>Поручить: {firstName(best.person.name)}</button>}
@@ -181,27 +183,33 @@ export function TaskSheet({ task: t }: { task: Task }) {
 
       {d && !done && (
         <div className={`fix f-you`} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <b>{d.kind === 'draft' ? `Сообщение для: ${person?.name ?? 'исполнителя'}${person ? `, ${channelName(person.channel)}` : ''}` : d.text}</b>
+          {(() => { const fa = decideOf(t, a(), now); return fa?.mark ? (
+            <div className="row" style={{ alignItems: 'flex-start', gap: 8 }}>
+              <b className="grow" style={{ fontSize: 17, lineHeight: '23px' }}>{fa.lead} <Mark>{fa.mark}</Mark></b>
+              <ChatCount taskId={t.id} />
+            </div>
+          ) : null })()}
+          {d.kind !== 'accept' && <span className="small" style={{ color: 'var(--text2)' }}>{d.kind === 'draft' ? `${person?.name ?? 'Исполнитель'}${person ? `, ${channelName(person.channel)}` : ''}` : d.text}</span>}
           {d.kind === 'accept' && (
             <>
               {d.note && <div className="small" style={{ color: 'var(--text2)' }}>{d.note}</div>}
               <textarea className="inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Если нужно доработать, напишите что именно" aria-label="Замечание" />
               <div className="row">
-                <button className="btn dark" onClick={() => a().decide(t.id, true)}>Принять</button>
-                <button className="btn line" onClick={() => a().decide(t.id, false, note)}>Вернуть на доработку</button>
+                <button className="qbtn" onClick={() => a().withUndo(() => a().decide(t.id, true))}>Принять</button>
+                <button className="qbtn2" onClick={() => a().withUndo(() => a().decide(t.id, false, note))}>Вернуть с правкой</button>
               </div>
             </>
           )}
           {d.kind === 'reschedule' && (
             <div className="row">
-              <button className="btn dark" onClick={() => a().decide(t.id, true)}>Согласиться: {fmtDue(d.due, d.hasTime, now)}</button>
-              <button className="btn line" onClick={() => a().decide(t.id, false)}>Отказать</button>
+              <button className="qbtn" onClick={() => a().withUndo(() => a().decide(t.id, true))}>Согласиться: {fmtDue(d.due, d.hasTime, now)}</button>
+              <button className="qbtn2" onClick={() => a().withUndo(() => a().decide(t.id, false))}>Отказать</button>
             </div>
           )}
           {d.kind === 'question' && (
             <form className="row" onSubmit={(e) => { e.preventDefault(); a().answer(t.id, answer); setAnswer('') }}>
               <input className="inp grow" style={{ flex: '1 1 200px' }} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Ваш ответ" aria-label="Ваш ответ" />
-              <button className="btn dark" type="submit" disabled={!answer.trim()}>Ответить</button>
+              <button className="qbtn" type="submit" disabled={!answer.trim()}>Ответить</button>
               <button className="btn line" type="button" onClick={() => a().decide(t.id, true)}>Вопрос снят</button>
             </form>
           )}
@@ -209,8 +217,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
             <>
               <textarea className="inp" style={{ minHeight: 120 }} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Текст сообщения" />
               <div className="row">
-                <button className="btn dark" onClick={() => a().sendDraft(t.id, draft)}>Отправить</button>
-                <button className="btn line" onClick={() => a().dropDraft(t.id)}>Скажу сам</button>
+                <button className="qbtn" onClick={() => a().withUndo(() => a().sendDraft(t.id, draft))}>Отправить</button>
+                <button className="qbtn2" onClick={() => a().dropDraft(t.id)}>Скажу сам</button>
               </div>
             </>
           )}
@@ -335,7 +343,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
 
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="row">
-          {!ai && !(person && d?.kind === 'accept') && <button className={`btn ${person && !done ? 'line' : 'dark'}`} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
+          {!ai && !(person && d?.kind === 'accept') && <button className={person && !done ? 'qbtn2' : 'qbtn'} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
           {full && !plan && !t.goalId && !done && !ai && (
             <button className="btn line" onClick={() => { const hit = splitPlan(t.title); a().startFlow({ raw: t.title, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: t.spaceId, fromTaskId: t.id }) }}>Разложить на шаги</button>
           )}

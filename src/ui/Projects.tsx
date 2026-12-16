@@ -6,6 +6,8 @@ import { useMemo, useState } from 'react'
 import { parseDate } from '../ai/dates'
 import { candidates, roleOfText } from '../ai/roles'
 import { isOverdue, sortTasks } from '../core/metrics'
+import { decideOf } from '../core/attention'
+import { Mark } from './focus'
 import { boosts, goalName, goalStatus, projectStats, recurOfGoal, tasksOfGoal, whereNow, type Boost } from '../core/projects'
 import { recurLabel } from '../core/rings'
 import { dayDiff, firstName, fmtDue, fmtRange, fmtShort, initials, plural } from '../lib/format'
@@ -181,6 +183,11 @@ export function Project({ goal }: { goal: Goal }) {
         <p className={`map-p ${st.ok ? '' : 'bad'}`} style={{ fontWeight: st.ok ? 400 : 600 }}>{st.forecast}{st.ok && goal.deadline && st.total > st.done && (!st.finish || dayDiff(goal.deadline, new Date(st.finish)) !== 0) ? ` · срок ${fmtShort(goal.deadline, now)}` : ''}</p>
       </div>
 
+      {(() => {
+        const st = useStore.getState()
+        const w = tasks.filter((t) => t.goalId === goal.id && t.status !== 'done' && !t.cancelled).map((t) => decideOf(t, st, now)).find((x) => !!x)
+        return w ? <button className="where wait" onClick={() => st.openTask(w.taskId!)}><b>Ждёт вас</b><span>{w.lead} <Mark>{w.mark}</Mark></span></button> : null
+      })()}
       {where && <div className="where"><b>Где остановились</b><span>{where}</span>{aiOpen + aiDone > 0 && <span className="where-ai">⚡ Ассистент: в работе {aiOpen} · готово {aiDone}</span>}</div>}
       {goal.advice && !goal.advice.closed && (
         <div className="advice"><b>Совет ассистента</b><span>{goal.advice.text}</span>
@@ -292,7 +299,7 @@ export function Project({ goal }: { goal: Goal }) {
                 {renaming === ph.name ? (
                   <form className="row" style={{ paddingBottom: 6 }} onSubmit={(e) => { e.preventDefault(); renamePhase(ph.name, newName) }}>
                     <input className="inp grow" style={{ flex: '1 1 180px' }} autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="Название этапа" />
-                    <button className="btn dark" type="submit">Сохранить</button>
+                    <button className="qbtn" type="submit">Сохранить</button>
                   </form>
                 ) : (
                   <button className="head" onClick={() => setToggled((m) => ({ ...m, [ph.name]: !open }))} aria-expanded={open}>
@@ -325,7 +332,7 @@ export function Project({ goal }: { goal: Goal }) {
                 {open && (adding === ph.name ? (
                   <form className="row" style={{ padding: '10px 0' }} onSubmit={(e) => { e.preventDefault(); addStep(ph.name) }}>
                     <input className="inp grow" style={{ flex: '1 1 200px' }} autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Новый шаг, можно со сроком: «Позвонить подрядчику в пятницу»" aria-label="Новый шаг" />
-                    <button className="btn dark" type="submit" disabled={!draft.trim()}>Добавить</button>
+                    <button className="qbtn" type="submit" disabled={!draft.trim()}>Добавить</button>
                     <button className="btn line" type="button" onClick={() => { setAdding(null); setDraft('') }}>Отмена</button>
                   </form>
                 ) : (

@@ -22,6 +22,8 @@ import { Tag, TaskRing, useNow } from './kit'
 import { AssignSlot } from './Assign'
 import { InstallCard } from './Install'
 import { LearnFeed, PeopleReact, WorkPost } from './Social'
+import { attention, nextUp, summary } from '../core/attention'
+import { AutoRow, FocusCard, HeaderSummary, QueueRow, TimeRow, useAccentCheck } from './focus'
 
 const SWIPE = 84
 
@@ -291,6 +293,14 @@ export function Home() {
   const score = useMemo(() => dayScore(s, now), [s.tasks, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const doneN = useMemo(() => doneCount(s, now), [s.tasks, now]) // eslint-disable-line react-hooks/exhaustive-deps
   const hot = st.rings.filter((it) => it.ring.flag !== 'none').length
+  const att = useMemo(() => attention(s, now), [s.tasks, s.goals, s.people, s.messages, s.memos, s.settings, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sum = summary(att.decide, nextUp(s, now), now)
+  // Следующее решение раскрывается с маркером, который проводится заново
+  const firstId = att.decide[0]?.id
+  const prevFirst = useRef(firstId)
+  const fresh = !!firstId && prevFirst.current !== undefined && prevFirst.current !== firstId
+  useEffect(() => { prevFirst.current = firstId }, [firstId])
+  useAccentCheck(firstId)
 
   if (list) return <AllDeals onBack={() => setList(false)} space={filter.kind === 'space' ? filter.id : null} />
 
@@ -302,7 +312,7 @@ export function Home() {
   const later = (id: string) => { s.updateTask(id, { due: new Date(Date.now() + HOUR).toISOString(), hasTime: true }, 'Отложено на час'); s.say('Напомню через час') }
   const askNotify = canNotify() && notifyState() === 'default' && !s.settings.notify && !asked && st.total > 0
   const mine = moreMine ? st.mine : st.mine.slice(0, 3)
-  const empty = !st.total && !st.now && !st.mine.length && !posts.length
+  const empty = !st.total && !st.now && !st.mine.length && !att.decide.length && !att.watch.length
 
   return (
     <div className="screen calm">
@@ -332,14 +342,30 @@ export function Home() {
           </section>
         ) : (
           <>
+            <HeaderSummary decide={att.decide} summary={sum} />
             {st.now && (
               <section className="cnow" aria-label="Сейчас">
                 <div className="cnow-h"><Bell size={16} /> Сейчас{st.now.due ? ` · ${fmtDue(st.now.due, st.now.hasTime, now)}` : ''}</div>
                 <div className="cnow-t">{st.now.title}</div>
                 <div className="row" style={{ gap: 8 }}>
-                  <button className="btn white" onClick={() => done(st.now!.id, st.now!.title)}>Готово</button>
-                  <button className="btn ghost-dark" onClick={() => later(st.now!.id)}>Через час</button>
+                  <button className="qbtn" onClick={() => done(st.now!.id, st.now!.title)}><Check size={15} strokeWidth={2.4} />Готово</button>
+                  <button className="qbtn2" onClick={() => later(st.now!.id)}>Через час</button>
                 </div>
+              </section>
+            )}
+            {att.decide.length > 0 && (
+              <section className="fsec" aria-label="Решить сейчас">
+                <div className="fsec-h">Решить сейчас{att.decide.length > 1 ? ` · 1 из ${att.decide.length}` : ''}</div>
+                <div aria-live="polite" className="sr-only">{fresh ? `Следующий вопрос: ${att.decide[0].lead ?? ''} ${att.decide[0].mark ?? ''}` : ''}</div>
+                <FocusCard key={att.decide[0].id} a={att.decide[0]} fresh={fresh} s={s} />
+                {att.decide.slice(1, 6).map((a, i) => <QueueRow key={a.id} a={a} marked={i === 0} s={s} />)}
+                {att.decide.length > 6 && <button className="zmore" onClick={() => setList(true)}>Ещё {att.decide.length - 6}</button>}
+              </section>
+            )}
+            {att.watch.length > 0 && (
+              <section className="fsec" aria-label="Не упустить">
+                <div className="fsec-h">Не упустить · {att.watch.length}</div>
+                {att.watch.slice(0, 5).map((a) => <TimeRow key={a.id} a={a} s={s} />)}
               </section>
             )}
             {st.mine.length > 0 && (
@@ -355,16 +381,11 @@ export function Home() {
                 {st.mine.length > 3 && <button className="zmore" onClick={() => setMoreMine((v) => !v)}>{moreMine ? 'Свернуть' : `Ещё ${st.mine.length - 3}`}</button>}
               </section>
             )}
+            <AutoRow items={att.auto} s={s} />
           </>
         )}
 
-        {!focus && (
-          <div className="seg feed-tabs" role="tablist" aria-label="Лента">
-            <button role="tab" aria-selected={tab === 'work'} className={tab === 'work' ? 'on' : ''} onClick={() => setTab('work')}>В работе</button>
-            <button role="tab" aria-selected={tab === 'done'} className={tab === 'done' ? 'on' : ''} onClick={() => setTab('done')}>Исполненные{doneN ? ` · ${doneN}` : ''}</button>
-          </div>
-        )}
-        {tab === 'done' && !focus ? <DoneList s={s} now={now} /> : posts.map((p) => (p.kind === 'work' ? <WorkPost key={p.id} taskId={p.taskId} s={s} now={now} more={p.more} /> : <PostCard key={p.id} p={p} s={s} now={now} />))}
+        {focus && posts.map((p) => (p.kind === 'work' ? <WorkPost key={p.id} taskId={p.taskId} s={s} now={now} more={p.more} /> : <PostCard key={p.id} p={p} s={s} now={now} />))}
 
         {extra.length > 0 && !focus && extra.map((c) => (
           <div className="card dec in" key={c.id}>
@@ -372,20 +393,28 @@ export function Home() {
               <div className="head"><Tag tone={c.tone}>{c.tag}</Tag><span className="ttl">{c.title}</span></div>
               {c.body && <div className="body">{c.body}</div>}
             </div>
-            <div className="acts">{c.actions.map((a) => <button key={a.label} className={`btn ${a.primary ? 'dark' : 'line'}`} onClick={() => run(a)}>{a.label}</button>)}</div>
+            <div className="acts">{c.actions.map((a) => <button key={a.label} className={a.primary ? 'qbtn' : 'qbtn2'} onClick={() => run(a)}>{a.label}</button>)}</div>
           </div>
         ))}
 
         {askNotify && (
           <div className="note row" style={{ gap: 10 }}>
             <span style={{ flex: '1 1 200px' }}>Могу оповещать, когда появится ваш ход или что-то застрянет.</span>
-            <button className="btn dark" onClick={async () => { setAsked(true); const r = await Notification.requestPermission(); s.setSettings({ notify: r === 'granted' }); if (r === 'granted') s.say('Оповещения включены') }}>Включить</button>
+            <button className="qbtn" onClick={async () => { setAsked(true); const r = await Notification.requestPermission(); s.setSettings({ notify: r === 'granted' }); if (r === 'granted') s.say('Оповещения включены') }}>Включить</button>
             <button className="icon-btn" aria-label="Не сейчас" onClick={() => setAsked(true)}><X size={18} /></button>
           </div>
         )}
         {st.total > 2 && <InstallCard />}
 
         {!focus && <LearnFeed s={s} />}
+
+        {!focus && doneN > 0 && (
+          <button className="donerow" onClick={() => setTab(tab === 'done' ? 'work' : 'done')} aria-expanded={tab === 'done'}>
+            <span className="grow">Исполнено за неделю · {doneN}</span>
+            <ChevronDown size={18} style={{ transform: tab === 'done' ? 'rotate(180deg)' : 'rotate(-90deg)' }} />
+          </button>
+        )}
+        {!focus && tab === 'done' && <DoneList s={s} now={now} />}
 
         {empty ? (
           <div className="fend">

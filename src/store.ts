@@ -38,7 +38,22 @@ export interface FlowSeed {
 export interface Toast {
   text: string
   action?: { label: string; run: () => void }
+  /** Сколько держать тост; по умолчанию 4 с, с кнопкой 7 с. */
+  ms?: number
 }
+
+/** Пока идёт «решение с отменой», отправка ботом откладывается, пока не пройдут 5 секунд. */
+let holdOut = false
+let held: (() => void)[] = []
+let heldTimer: ReturnType<typeof setTimeout> | null = null
+const flushHeld = () => {
+  if (heldTimer) clearTimeout(heldTimer)
+  heldTimer = null
+  const run = held
+  held = []
+  for (const f of run) f()
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushHeld() })
 
 export interface UI {
   /** Пространство по умолчанию для новых записей. */
@@ -57,6 +72,8 @@ export interface UI {
   prefill: string | null
   /** Открыть главный экран с фильтром «дела с этим человеком» (из «Людей»). */
   talkWith?: string | null
+  /** Открытый чат по делу. */
+  chatTaskId?: string | null
   /** Почему открыли «Тариф»: одна фраза наверху. */
   planReason?: ProAction | null
 }
@@ -78,7 +95,11 @@ interface Actions {
   startFlow(seed: FlowSeed): void
   closeFlow(): void
   prefill(text: string | null): void
-  say(text: string, action?: Toast['action']): void
+  say(text: string, action?: Toast['action'], ms?: number): void
+  /** Открыть чат с исполнителем по делу; null — закрыть. Входящие помечаются прочитанными. */
+  openChat(taskId: string | null): void
+  /** Сделать сразу, но 5 секунд дать «Отменить»; сообщения уходят только после этого. */
+  withUndo(fn: () => void, text?: string): void
   hide(key: string, days: number): void
 
   apply(r: ParseResult, raw: string): void
@@ -320,16 +341,24 @@ export const useStore = create<State>((set, get) => {
     if (!p?.tgChat || !token || typeof fetch === 'undefined') return false
     if (!proNow()) return false
     patchMessage(m.id, { sending: true })
-    tgSend(token, p.tgChat, m.text)
+    if (holdOut) {
+      // Отложить до конца окна «Отменить»: если решение отменят, сообщения уже не будет
+      held.push(() => { const cur = get().messages.find((x) => x.id === m.id); if (cur?.sending && cur.state !== 'cancelled') send() })
+      return true
+    }
+    send()
+    return true
+    function send() {
+    tgSend(token!, p!.tgChat!, m.text)
       .then(() => {
         patchMessage(m.id, { sending: undefined, handed: iso(), via: 'bot' })
         if (m.taskId) patchTask(m.taskId, {}, 'Отправлено через Telegram-бота')
       })
       .catch(() => {
         patchMessage(m.id, { sending: undefined })
-        get().say(`${firstName(p.name)}: бот не смог отправить. Сообщение ждёт в разделе «Сообщения»`)
+        get().say(`${firstName(p!.name)}: бот не смог отправить. Сообщение ждёт в разделе «Сообщения»`)
       })
-    return true
+    }
   }
   /** Как назвать сделанное в журнале: бот отправил или текст только подготовлен. */
   const did = (m: Message | null) => (m?.sending ? 'Отправил через бота' : 'Подготовил')
@@ -411,19 +440,45 @@ export const useStore = create<State>((set, get) => {
     talkTo: (personId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'today', focusPersonId: null, talkWith: personId } })),
     focusPerson: (focusPersonId) => set((s) => ({ ui: { ...s.ui, ...closed, tab: 'people', focusPersonId } })),
     openTask: (taskId) => set((s) => ({ ui: { ...s.ui, taskId, personId: null, memoId: null } })),
+    openChat: (chatTaskId) => {
+      if (chatTaskId) {
+        const at = iso()
+        set((s) => ({ messages: s.messages.map((m) => (m.taskId === chatTaskId && m.from === 'them' && !m.seen ? { ...m, seen: at } : m)) }))
+      }
+      set((s) => ({ ui: { ...s.ui, chatTaskId } }))
+    },
     openMemo: (memoId) => set((s) => ({ ui: { ...s.ui, memoId, taskId: null, personId: null } })),
     openMore: (more) => set((s) => ({ ui: { ...s.ui, ...closed, more, planReason: more === 'plans' ? s.ui.planReason : null } })),
     openPlans: (reason) => set((s) => ({ ui: { ...s.ui, ...closed, more: 'plans', planReason: reason ?? null } })),
     startFlow: (flow) => set((s) => ({ ui: { ...s.ui, ...closed, flow } })),
     closeFlow: () => set((s) => ({ ui: { ...s.ui, flow: null } })),
     prefill: (prefill) => set((s) => ({ ui: { ...s.ui, prefill } })),
-    say: (text, action) => {
+    say: (text, action, ms) => {
       if (!text) return
-      const toast: Toast = { text, action }
+      const toast: Toast = { text, action, ms }
       set((s) => ({ ui: { ...s.ui, toast } }))
       setTimeout(() => {
         if (get().ui.toast === toast) set((s) => ({ ui: { ...s.ui, toast: null } }))
-      }, action ? 7000 : 4000)
+      }, ms ?? (action ? 7000 : 4000))
+    },
+    withUndo: (fn, text) => {
+      flushHeld()
+      const snap = { tasks: get().tasks, messages: get().messages, goals: get().goals, aiLog: get().aiLog }
+      const before = get().ui.toast
+      holdOut = true
+      try { fn() } finally { holdOut = false }
+      const after = get().ui.toast
+      const said = after && after !== before ? after.text : ''
+      const msg = text ?? (said || 'Готово')
+      if (!held.length && !text && !said) return
+      heldTimer = setTimeout(flushHeld, 5000)
+      get().say(msg, { label: 'Отменить', run: () => {
+        if (heldTimer) clearTimeout(heldTimer)
+        heldTimer = null
+        held = []
+        set(snap)
+        get().say('Отменено')
+      } }, 5000)
     },
     hide: (key, days) => set((s) => ({ hidden: { ...s.hidden, [key]: addDays(new Date(), days).toISOString() } })),
 
