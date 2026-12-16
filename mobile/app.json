@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "AI Assist",
+    "slug": "delegio",
+    "scheme": "delegio",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B0B0C"
+    },
+    "ios": {
+      "bundleIdentifier": "com.delegio.app",
+      "buildNumber": "1",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSMicrophoneUsageDescription": "Микрофон нужен, чтобы надиктовать дело голосом.",
+        "NSSpeechRecognitionUsageDescription": "Распознавание речи превращает сказанное в текст дела.",
+        "CFBundleAllowMixedLocalizations": true
+      }
+    },
+    "android": {
+      "package": "com.delegio.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0B0C",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "permissions": [
+        "RECORD_AUDIO",
+        "POST_NOTIFICATIONS"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "locales": {
+      "ru": "./locales/ru.json"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "color": "#0B0B0C"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Микрофон нужен, чтобы надиктовать дело голосом.",
+          "speechRecognitionPermission": "Распознавание речи превращает сказанное в текст дела."
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {}
+    }
+  }
+}
