@@ -110,3 +110,21 @@ export function boosts(goal: Goal, tasks: Task[], people: Person[], now = new Da
   if (!out.length) out.push({ text: open.length ? 'Узких мест не вижу: ближайшие дела идут в срок.' : 'Все дела закрыты.' })
   return out.slice(0, 3)
 }
+
+/** «Где остановились»: 1–2 предложения, чтобы вернуться в проект после перерыва. Без ИИ, по шагам. */
+export function whereNow(goal: Goal, tasks: Task[], people: Person[], now = new Date()): string {
+  const list = tasks.filter((t) => t.goalId === goal.id)
+  if (!list.length) return ''
+  const done = list.filter((t) => t.status === 'done').length
+  const open = list.filter((t) => t.status !== 'done').sort(sortTasks)
+  if (!open.length) return `Все ${list.length} ${plural(list.length, ['шаг', 'шага', 'шагов'])} сделаны.`
+  const who = (t: Task) => (t.by === 'assistant' ? 'ассистент' : people.find((p) => p.id === t.assigneeId)?.name.split(' ')[0] ?? 'вы')
+  const when = (t: Task) => (t.due ? ` до ${fmtDate(t.due, now)}` : '')
+  const cur = open.find((t) => t.status === 'doing') ?? open[0]
+  const late = open.filter((t) => isOverdue(t, now)).length
+  const next = open.find((t) => t !== cur)
+  const parts = [`Сделано ${done} из ${list.length}.`, `Сейчас: ${who(cur)} — ${cur.title.charAt(0).toLowerCase() + cur.title.slice(1)}${when(cur)}.`]
+  if (late) parts.push(`Просрочено: ${late}.`)
+  else if (next) parts.push(`Дальше: ${who(next)} — ${next.title.charAt(0).toLowerCase() + next.title.slice(1)}.`)
+  return parts.join(' ')
+}

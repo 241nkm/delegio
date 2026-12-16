@@ -45,6 +45,8 @@ export interface Prepared {
 }
 
 export interface Task {
+  /** Когда ассистент сам напомнил за час до срока, потому что исполнитель молчал. Один раз на дело. */
+  autoNudged?: string
   id: string
   title: string
   notes?: string
@@ -87,6 +89,8 @@ export interface Task {
   promise?: { text: string; at: string; due?: string }
   /** Картинка в кольце ленты, если владелец выбрал сам (ключ из STORY_ICONS). Пусто — лицо исполнителя или значок сферы. */
   icon?: string
+  /** Значок, нарисованный ИИ под это дело: SVG 32×32, только чёрные линии (ai/glyph.ts). Важнее icon. */
+  glyph?: string
   /** Своё фото дела в кольце: маленькая сжатая картинка (data URL). Важнее значка. */
   photo?: string
   /** Фото, видео и файлы по делу. Сами файлы лежат на устройстве (lib/media.ts, IndexedDB), здесь — ссылки. */
@@ -155,6 +159,8 @@ export interface Consent {
 }
 
 export interface Person {
+  /** false — не напоминать человеку самому за час до срока. */
+  autoNudge?: boolean
   id: string
   name: string
   role: string
@@ -226,6 +232,8 @@ export interface Goal {
   title: string
   /** Картинка в кольце ленты (ключ из STORY_ICONS). */
   icon?: string
+  /** Значок, нарисованный ИИ под проект (ai/glyph.ts). */
+  glyph?: string
   deadline?: string
   why?: string
   /** Коротко о проекте для исполнителей: уходит в первом сообщении человеку по этому проекту. */
@@ -239,6 +247,12 @@ export interface Goal {
   createdAt?: string
   /** local — план собран на устройстве по базе знаний; ai — уточнён моделью. */
   madeBy?: 'local' | 'ai'
+  /** Короткое имя для кольца и адреса дела («Кафе»). */
+  short?: string
+  /** Совет ассистента о реальном сроке: живёт в проекте, пока его не закрыли. */
+  advice?: { text: string; closed?: boolean }
+  /** Дело всей группе («Дом: ужин»): имя группы. */
+  group?: string
 }
 
 /** Память о сроках: страховка, документы, обслуживание. Ассистент напоминает заранее. */

@@ -1,13 +1,16 @@
 // «Разложи и сделай»: большая цель превращается в дорожную карту.
 // Ассистент задаёт вопросы по одному, с готовыми вариантами; карта растёт под вопросами.
-// На карте у каждого шага есть исполнитель: «Сделаю я» (ассистент), «Вы» или человек из «Людей».
+// На карте у каждого шага есть исполнитель: «⚡ Ассистент», «Я» или человек из «Людей».
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
 import { fmtAnswer, one, planStats, qDeadline, qWhen, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
 import { cloudReady } from '../ai/brain/cloud'
-import { aiArchetype, aiPlan, aiQuestions } from '../ai/brain/goal'
+import { aiArchetype, aiPlanDraft, aiQuestions, withDeadline } from '../ai/brain/goal'
+import { deadlineOf } from '../ai/planner'
+import { Mic } from 'lucide-react'
+import { useDictation } from './dictate'
 import { runAssistant } from '../ai/brain/enhance'
 import { offerFor } from '../ai/brain/executor'
 import { roleLabel } from '../ai/roles'
@@ -30,14 +33,14 @@ const INTRO: Record<string, string> = {
   manufacturing: 'Это большой проект. Соберу дорожную карту: этапы, сроки и кто что делает. Часть шагов возьму на себя сразу.',
   trip: 'Соберу поездку: подготовлю поиск билетов и дела до выезда.',
   cooking: 'Помогу приготовить: дам список продуктов и разложу всё по времени.',
-  generic: 'Готового плана для такой цели в моей базе пока нет. Соберу общий каркас по вашим ответам. Чтобы я разложил её по существу, включите умного помощника в Настройках.',
-  ai: 'Сначала уточню то, без чего план будет неточным, потом разложу по шагам. Думаю сам, без шаблонов.',
+  generic: 'Соберу план по вашим ответам.',
+  ai: 'Пара вопросов — и план готов.',
   buy: 'Разложу покупку на шаги. Пара вопросов, чтобы шаги были про вашу покупку, а не общие.',
 }
 /** Цели, которые с умным помощником раскладывает модель: свои вопросы под цель и план по ответам.
  * Для остальных видов (производство, поездка, готовка…) встроенные планы подробнее, их оставляем. */
 const AI_FIRST = new Set(['generic', 'product', 'buy'])
-const BUILD = ['Раскладываю цель на этапы…', 'Ищу, что могу сделать сам…', 'Подбираю, кому поручить…', 'Ставлю сроки по календарю…']
+const BUILD = ['Раскладываю на этапы и шаги…']
 
 function applyOver(plan: Plan, over: Record<string, Over>): Plan {
   return {
@@ -95,7 +98,6 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   const [stage, setStage] = useState<'think' | 'ask' | 'build' | 'map'>(() => (aiMode ? 'think' : 'ask'))
   const [over, setOver] = useState<Record<string, Over>>({})
   const [shown, setShown] = useState(0)
-  const [buildStep, setBuildStep] = useState(0)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [free, setFree] = useState('')
   const [multi, setMulti] = useState<string[]>([])
@@ -135,20 +137,35 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     })
     return () => { live = false }
   }, [aiMode, seed.title, seed.archetype])
-  // После ответов модель раскладывает цель. Пока думает, карта не показывается.
+  // План пишется заранее: как только остался только вопрос про срок (он не меняет состав шагов).
+  // Срок потом лишь ставит даты и, если не успеть, совет ассистента на карте.
+  const draft = useRef<{ key: string; p: Promise<Blueprint | null> } | null>(null)
+  const startDraft = (a: Answers) => {
+    if (!aiQs) return null
+    const key = JSON.stringify(Object.entries(a).filter(([k]) => k !== 'when'))
+    if (draft.current?.key === key) return draft.current.p
+    const p = aiPlanDraft(seed.title, aiQs, a, undefined, (fixed) => {
+      // Второй ИИ проверил план фоном: подменяем, только если человек ещё ничего не правил руками
+      if (editedRef.current || draft.current?.p !== p) return
+      bpRef.current = withDeadline(fixed, deadlineOf(answersRef.current.when?.[0] ?? '', now), now)
+      setReviewed((n) => n + 1)
+    })
+    draft.current = { key, p }
+    return p
+  }
+  const answersRef = useRef(answers)
+  answersRef.current = answers
+  useEffect(() => {
+    if (stage === 'ask' && aiQs && q?.id === 'when') void startDraft(answers)
+  }, [stage, aiQs, q?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (stage !== 'build' || !aiQs || aiState !== 'idle') return
     setAiState('busy')
-    void aiPlan(seed.title, aiQs, answers, now, undefined, (fixed) => {
-      // Второй ИИ проверил план фоном: подменяем, только если человек ещё ничего не правил руками
-      if (editedRef.current) return
-      bpRef.current = fixed
-      setReviewed((n) => n + 1)
-    }).then((bp) => {
-      bpRef.current = bp
+    void (startDraft(answers) ?? Promise.resolve(null)).then((bp) => {
+      bpRef.current = bp && withDeadline(bp, deadlineOf(answers.when?.[0] ?? '', now), now)
       setAiState('done')
     })
-  }, [stage, aiQs, aiState, seed.title, answers, now])
+  }, [stage, aiQs, aiState, seed.title, answers, now]) // eslint-disable-line react-hooks/exhaustive-deps
   // Вопросы пройдены: запоминаем, как человек отвечал
   useEffect(() => {
     if (stage !== 'build' || habit.current.noted) return
@@ -159,18 +176,13 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   // Вопросов нет — сразу собираем карту
   useEffect(() => { if (stage === 'ask' && !questions.length) setStage('build') }, [stage, questions.length])
 
+  // Карта открывается, как только план готов: без искусственных пауз
   useEffect(() => {
-    if (stage !== 'build') return
-    setBuildStep(0)
-    const id = setInterval(() => setBuildStep((n) => n + 1), 520)
-    return () => clearInterval(id)
-  }, [stage])
-  useEffect(() => {
-    if (stage === 'build' && buildStep >= BUILD.length && (!aiQs || aiState === 'done')) { setShown(0); setStage('map') }
-  }, [stage, buildStep, aiQs, aiState])
+    if (stage === 'build' && (!aiQs || aiState === 'done')) { setShown(0); setStage('map') }
+  }, [stage, aiQs, aiState])
   useEffect(() => {
     if (stage !== 'map' || shown >= plan.phases.length) return
-    const id = setTimeout(() => setShown((n) => n + 1), shown === 0 ? 150 : 420)
+    const id = setTimeout(() => setShown((n) => n + 1), shown === 0 ? 60 : 140)
     return () => clearTimeout(id)
   }, [stage, shown, plan.phases.length])
   useEffect(() => { window.scrollTo({ top: 0 }) }, [stage])
@@ -188,6 +200,18 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     if (idx + 1 >= questionsFor(archId, seed.title, next, ctx).length) setStage('build')
     else setIdx(idx + 1)
   }
+  // Диктовка ответа: замолчал на 2 секунды — ответ уходит сам; любое касание поля отменяет
+  const giveRef = useRef(give)
+  giveRef.current = give
+  const qRef = useRef(q)
+  qRef.current = q
+  const autoGive = useRef<number | undefined>(undefined)
+  const dict = useDictation((t, final) => {
+    setFree(t)
+    window.clearTimeout(autoGive.current)
+    if (final && t.trim()) autoGive.current = window.setTimeout(() => { dict.stop(); const cur = qRef.current; if (cur) giveRef.current(cur.id, [t.trim()]) }, 2000)
+  })
+  useEffect(() => () => window.clearTimeout(autoGive.current), [])
   const backTo = (i: number) => {
     // Возврат к вопросу: ответы на него и следующие задаются заново
     const keep: Answers = {}
@@ -219,13 +243,13 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   }
   const optionsOf = (st: PlanStep): { list: OwnerOption[]; groups: Record<number, string> } => {
     const list: OwnerOption[] = []
-    if (st.prepared) list.push({ id: 'ai', label: 'Сделаю я', hint: `Ассистент подготовит: ${st.prepared.title}`, on: st.who === 'assistant' })
+    if (st.prepared) list.push({ id: 'ai', label: '⚡ Ассистент', hint: `Подготовит: ${st.prepared.title}`, on: st.who === 'assistant' })
     // Умный помощник может взять любой шаг, который делается текстом: обзор, расчёт, план, письмо
     else if (brainReady()) {
       const o = offerFor(st.title)
-      list.push({ id: 'ai', label: 'Ассистент', hint: o ? `Сделаю ${o.what} сразу после запуска` : 'Сделаю всё, что можно за столом: обзор, расчёт, план, черновики', on: st.who === 'assistant' })
+      list.push({ id: 'ai', label: '⚡ Ассистент', hint: o ? `Сделает ${o.what} сразу после запуска` : 'Возьмёт всё, что делается текстом: обзор, расчёт, план, черновики', on: st.who === 'assistant' })
     }
-    list.push({ id: 'me', label: 'Вы', hint: 'Дело встанет в ваш план', on: st.who === 'me' })
+    list.push({ id: 'me', label: 'Я', hint: 'Дело встанет в ваш план', on: st.who === 'me' })
     const groups: Record<number, string> = {}
     if (st.options.length) groups[list.length] = 'Подходят по профилю'
     for (const c of st.options) list.push({ id: c.person.id, label: c.person.name, hint: c.why, on: st.who === 'delegate' && st.assigneeId === c.person.id })
@@ -244,7 +268,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     // Шаги ассистента без готовой заготовки он делает сам, по одному, сразу после запуска
     const todo = useStore.getState().tasks.filter((t) => t.goalId === goalId && t.by === 'assistant' && !t.prepared).map((t) => t.id)
     if (todo.length && brainReady()) void runAssistant(todo)
-    s.say(todo.length && brainReady() ? `План запущен. Беру свои шаги в работу: ${todo.length}. Покажу результат в каждом` : stats.ai ? `План запущен. Свои шаги я уже подготовил: ${stats.ai}` : 'План запущен')
+    s.say(todo.length && brainReady() ? `План запущен. Ассистент начал свои шаги: ${todo.length}` : 'План запущен')
   }
   const exit = () => useStore.getState().closeFlow()
 
@@ -260,12 +284,12 @@ export function Flow({ seed }: { seed: FlowSeed }) {
             {plan.phases.length} {plural(plan.phases.length, ['этап', 'этапа', 'этапов'])}, {stats.total} {plural(stats.total, ['дело', 'дела', 'дел'])}. Финиш: {fmtDate(plan.finish, now)}.
           </p>
         </div>
-        {plan.warnings.map((w) => <div className="note warn" key={w}>{w}</div>)}
+        {plan.warnings.map((w) => <div className="advice" key={w}><b>Совет ассистента</b><span>{w}</span></div>)}
         <div className="card split">
-          <div><div className="v">{stats.total}</div><div className="k">{plural(stats.total, ['дело', 'дела', 'дел'])} всего</div></div>
-          <div><div className="v">{stats.ai}</div><div className="k"><i className="dot" style={{ background: 'var(--accent)' }} />сделаю сам</div></div>
-          <div><div className="v">{stats.mine}</div><div className="k"><i className="dot" style={{ background: 'var(--ink)' }} />вам</div></div>
-          <div style={{ borderRight: 0 }}><div className="v">{stats.people}</div><div className="k"><i className="dot" style={{ background: 'var(--amber)' }} />поручить</div></div>
+          <div><div className="v">{stats.total}</div><div className="k">{plural(stats.total, ['шаг', 'шага', 'шагов'])}</div></div>
+          <div><div className="v">{stats.ai}</div><div className="k">⚡ Ассистент</div></div>
+          <div><div className="v">{stats.mine}</div><div className="k">Я</div></div>
+          <div style={{ borderRight: 0 }}><div className="v">{stats.people}</div><div className="k">Поручить</div></div>
         </div>
         <p className="small muted" style={{ marginTop: -8 }}>
           Всё можно поправить: нажмите на метку исполнителя, чтобы выбрать человека из списка или добавить нового; на шаг, чтобы переименовать; на название этапа, чтобы изменить его.
@@ -289,21 +313,20 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                   {steps.map((st) => {
                     const p = people.find((x) => x.id === st.assigneeId)
                     const kind = st.who === 'assistant' ? 'ai' : st.who === 'me' ? 'me' : p ? 'them' : 'gap'
-                    const text = kind === 'ai' ? 'Сделаю я' : kind === 'me' ? 'Вы' : p ? `→ ${firstName(p.name)}` : 'Кому?'
-                    const sub = kind === 'ai' ? (st.prepared ? `Подготовлю сразу: ${st.prepared.title}` : (brainReady() ? 'Сделаю сам сразу после запуска плана' : 'Сделаю основу, когда нажмёте «Сделай основу» в шаге'))
+                    const text = kind === 'ai' ? 'Ассистент' : kind === 'me' ? 'Я' : p ? `→ ${firstName(p.name)}` : 'Кому?'
+                    const sub = kind === 'ai' ? (st.note?.startsWith('Ассистент отдаст') ? st.note : st.prepared ? `Ассистент подготовит сразу: ${st.prepared.title}` : (brainReady() ? 'Ассистент сделает сразу после запуска' : 'Ассистент сделает основу по кнопке в шаге'))
                       : kind === 'them' ? st.why ?? p?.role ?? ''
                       : kind === 'gap' ? (st.role ? `В «Людях» нет человека с навыком «${roleLabel(st.role)}». Пока дело на вас.` : 'Выберите человека из списка.')
                       : st.crit ? `Готово, когда: ${st.crit}` : st.sub?.length ? `${st.sub.length} ${plural(st.sub.length, ['шаг', 'шага', 'шагов'])} внутри` : st.note ?? ''
                     const o = optionsOf(st)
                     const open = openKey === st.key
                     return (
-                      <div className={`step ${st.on ? '' : 'off'}`} key={st.key}>
-                        <OwnerLabel kind={kind} text={text} title={kind === 'gap' ? 'Некому поручить: выберите человека или оставьте дело себе' : undefined} options={st.on ? o.list : undefined} groups={o.groups} onPick={(id) => pick(st, id)} onAdd={(n) => addPerson(st, n)} />
+                      <div className={`step v8 k-${kind} ${st.on ? '' : 'off'} ${open ? 'open' : ''}`} key={st.key}>
                         <button className="mid" onClick={() => setOpenKey(open ? null : st.key)} aria-expanded={open}>
                           <div className={`ttl ${st.on ? '' : 'strike'}`}>{st.title}</div>
-                          {sub && <div className="sub">{sub}</div>}
+                          <div className="sub"><span className="due">{st.who === 'assistant' && st.prepared ? 'сразу' : `до ${fmtDue(st.dueAt, st.hasTime, now)}`}</span>{sub ? ` · ${sub}` : ''}</div>
                         </button>
-                        <span className="due">{st.who === 'assistant' && st.prepared ? 'сразу' : fmtDue(st.dueAt, st.hasTime, now)}</span>
+                        <OwnerLabel kind={kind} text={text} title={kind === 'gap' ? 'Некому поручить: выберите человека или оставьте дело себе' : undefined} options={st.on ? o.list : undefined} groups={o.groups} onPick={(id) => pick(st, id)} onAdd={(n) => addPerson(st, n)} />
                         {open && (
                           <div className="more in">
                             <input className="inp" value={st.title} onChange={(e) => patch(st.key, { title: e.target.value })} aria-label="Название шага" autoFocus={st.key.startsWith('own-')} />
@@ -311,7 +334,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                             {st.sub && <ul>{st.sub.map((x) => <li key={x}>{x}</li>)}</ul>}
                             {st.prepared && (
                               <div className="note ai">
-                                <b>{kind === 'ai' ? 'Что я подготовлю' : 'Моя заготовка к этому шагу'}: {st.prepared.title}.</b>{' '}
+                                <b>{kind === 'ai' ? 'Ассистент подготовит' : 'Заготовка ассистента'}: {st.prepared.title}.</b>{' '}
                                 {st.prepared.items ? `${st.prepared.items.length} ${plural(st.prepared.items.length, ['пункт', 'пункта', 'пунктов'])}: ${st.prepared.items.slice(0, 2).join('; ')}…` : st.prepared.links ? st.prepared.links.map((l) => l.label).join(', ') + '.' : 'Текст-черновик.'}
                                 {st.prepared.note ? ` ${st.prepared.note}` : ''}
                               </div>
@@ -324,7 +347,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
                       </div>
                     )
                   })}
-                  <button className="link" onClick={() => addStep(pi)}>+ Добавить шаг</button>
+                  <button className="step-add" onClick={() => addStep(pi)}>+ Шаг в этап «{names[pi] ?? name}»</button>
                 </div>
               </div>
             )
@@ -335,17 +358,16 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           <>
             {plan.assumptions.length > 0 && (
               <div>
-                <button className="link muted" onClick={() => setShowWhy((v) => !v)} aria-expanded={showWhy}>Что я предположил · {plan.assumptions.length}</button>
+                <button className="link muted" onClick={() => setShowWhy((v) => !v)} aria-expanded={showWhy}>Допущения плана · {plan.assumptions.length}</button>
                 {showWhy && <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18, color: 'var(--text2)' }}>{plan.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>}
               </div>
             )}
-            <p className="tiny muted">{aiQs && bpRef.current ? 'План разложил ИИ по вашим ответам.' : brainReady() ? 'План собран на вашем устройстве по базе типовых планов.' : 'План собран по базе типовых планов. Включите умного помощника в Настройках, и я буду раскладывать по смыслу и задавать вопросы под каждое дело.'}</p>
             <div className="launch">
               <span>
-                {stats.ai > 0 ? `Начну сразу: ${stats.ai}. ` : `План из ${stats.total} ${plural(stats.total, ['дела', 'дел', 'дел'])} готов. `}
-                {stats.people > 0 ? `Поручения (${stats.people}) подготовлю и покажу вам перед отправкой.` : stats.ai > 0 ? 'Остальное поставлю в ваш план по дням.' : ''}
+                {stats.ai > 0 ? `⚡ Ассистент начнёт сразу: ${stats.ai}. ` : `План из ${stats.total} ${plural(stats.total, ['шага', 'шагов', 'шагов'])} готов. `}
+                {stats.people > 0 ? `Поручения (${stats.people}) покажу перед отправкой.` : stats.ai > 0 ? 'Ваши шаги встанут в план по дням.' : ''}
               </span>
-              <button className="btn white big" onClick={launch} disabled={!stats.total}>Запустить план</button>
+              <button className="btn lime big" onClick={launch} disabled={!stats.total}>Запустить</button>
             </div>
           </>
         )}
@@ -354,6 +376,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   }
 
   const asked = questions.slice(0, idx)
+  const freeKind = q ? q.free ?? (q.multi ? undefined : 'text') : undefined
   return (
     <section className="flow in" aria-label="Разбор цели">
       <button className="back" onClick={exit}>← Назад</button>
@@ -386,11 +409,19 @@ export function Flow({ seed }: { seed: FlowSeed }) {
             ))}
           </div>
           {q.free === 'days' && <DaysPick now={now} onPick={(v) => give(q.id, [v])} />}
-          {q.free && q.free !== 'days' && (
-            <form className="free" onSubmit={(e) => { e.preventDefault(); if (free.trim()) give(q.id, [free.trim()]) }}>
-              <label htmlFor="free">{q.freeLabel ?? 'Свой ответ'}</label>
-              <input id="free" className="inp" style={{ width: 'auto', flex: '0 1 220px' }} type={q.free === 'date' ? 'date' : 'text'} value={free} onChange={(e) => setFree(e.target.value)} />
-              <button className="btn dark" type="submit" disabled={!free.trim()}>Ок</button>
+          {freeKind && freeKind !== 'days' && (
+            <form className="free" onSubmit={(e) => { e.preventDefault(); dict.stop(); window.clearTimeout(autoGive.current); if (free.trim()) give(q.id, [free.trim()]) }}>
+              <label htmlFor="free">{q.freeLabel ?? 'Или своими словами'}</label>
+              <div className="free-row">
+                <input id="free" className="inp" type={freeKind === 'date' ? 'date' : 'text'} value={free} placeholder={dict.listening ? 'Слушаю…' : ''}
+                  onChange={(e) => { window.clearTimeout(autoGive.current); setFree(e.target.value) }} />
+                {freeKind === 'text' && dict.supported && (
+                  <button type="button" className={`free-mic ${dict.listening ? 'live' : ''}`} aria-label={dict.listening ? 'Закончить диктовку' : 'Надиктовать ответ'}
+                    onClick={() => { window.clearTimeout(autoGive.current); if (dict.listening) dict.stop(); else dict.start(free) }}><Mic size={18} strokeWidth={2} /></button>
+                )}
+                <button className="btn dark" type="submit" disabled={!free.trim()}>Ок</button>
+              </div>
+              {dict.listening && <span className="tiny muted">Говорите. Замолчите на 2 секунды — ответ уйдёт сам</span>}
             </form>
           )}
           <div className="row" style={{ gap: 16 }}>
@@ -401,11 +432,11 @@ export function Flow({ seed }: { seed: FlowSeed }) {
       )}
       {stage === 'think' && (
         <div className="in stack" style={{ gap: 10 }}>
-          <div className="blink" style={{ fontSize: 18, color: 'var(--text2)' }}>Думаю, что важно уточнить именно по этому делу…</div>
+          <div className="blink" style={{ fontSize: 18, color: 'var(--text2)' }}>Готовлю вопросы по этому делу…</div>
           <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => { skipped.current = true; setStage('ask') }}>Не ждать, задать общие вопросы</button>
         </div>
       )}
-      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{aiQs && buildStep >= BUILD.length ? (cloudReady() ? 'Раскладываю на этапы и шаги, обычно 10–30 секунд…' : 'Раскладываю цель на этапы и шаги на устройстве. На телефоне это до двух минут…') : BUILD[Math.min(buildStep, BUILD.length - 1)]}</div>}
+      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{BUILD[0]}</div>}
       {stage === 'ask' && q && !aiQs && (
         <div className="card draft" aria-label="Черновик карты">
           <div className="tiny muted" style={{ fontWeight: 600 }}>Черновик карты · {arch.label.toLowerCase()} · уточняется с каждым ответом</div>

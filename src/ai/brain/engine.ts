@@ -373,6 +373,9 @@ function bg<T>(run: () => Promise<T>): Promise<T> {
 
 const lane = <T>(o: AskOpts, run: () => Promise<T>) => (o.background ? bg(run) : fg(run))
 
+/** Фоновая работа в общей очереди: ждёт, пока человек не ждёт ответа. */
+export const inBackground = <T>(run: () => Promise<T>) => bg(run)
+
 /** Идти ли в облако с этим запросом. */
 function useCloudFor(o: AskOpts): boolean {
   if (!cloudReady()) return false

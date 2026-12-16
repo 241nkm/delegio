@@ -9,8 +9,8 @@ import type { Data, Task } from '../types'
 import type { LineItem } from './line'
 import { buildZones } from './zones'
 
-/** Больше десяти колец почти не листают: остальное — за кольцом «+N». */
-export const STORY_LIMIT = 10
+/** В памяти держится около 4–7 вещей: колец не больше семи, остальное — за кольцом «+N». */
+export const STORY_LIMIT = 7
 
 export type StoryFilter = { kind: 'all' } | { kind: 'space'; id: string } | { kind: 'person'; id: string } | { kind: 'group'; id: string }
 
@@ -83,17 +83,18 @@ export function buildStories(d: D, now = new Date(), f: StoryFilter = { kind: 'a
 
 /**
  * Порядок колец — чтобы ничего не упустить и время шло на главное:
- * 0 — ваш ход и просроченное; 1 — застряло у исполнителя; 2 — сегодня; 3 — завтра; 4 — на неделе; 5 — позже и без срока.
- * Внутри ступени: дело со временем в ближайшие 3 часа и важное — раньше, дальше по сроку.
+ * 0 — ваш ход; 1 — горит срок (меньше 3 часов или прошёл); 2 — застряло у исполнителя; 3 — сегодня; 4 — завтра; 5 — на неделе; 6 — позже.
+ * Внутри ступени: важное раньше, дальше по сроку.
  */
 export function orderKey(it: LineItem, d: Pick<Data, 'tasks'>, now: Date, yourMove: boolean, isStuck: boolean): number[] {
   const due = it.ring.due
   const t = it.ring.taskId ? d.tasks.find((x) => x.id === it.ring.taskId) : undefined
   const day = due ? dayDiff(due, now) : Infinity
   const late = !!due && (t?.hasTime ? time(due) < now.getTime() : day < 0)
-  const tier = yourMove || late ? 0 : isStuck ? 1 : day <= 0 ? 2 : day === 1 ? 3 : day <= 7 ? 4 : 5
   const soon = !!t?.hasTime && time(due) - now.getTime() < 3 * 3600e3
-  const imp = soon ? 0 : t?.priority === 1 ? 1 : 2
+  const hot = late || soon || !!it.ring.hot
+  const tier = yourMove ? 0 : hot ? 1 : isStuck ? 2 : day <= 0 ? 3 : day === 1 ? 4 : day <= 7 ? 5 : 6
+  const imp = it.ring.important || t?.priority === 1 ? 0 : 1
   return [tier, imp, time(due)]
 }
 

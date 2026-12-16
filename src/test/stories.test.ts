@@ -36,8 +36,9 @@ describe('кольца-сторис', () => {
     expect(buildStories(s(), NOW, { kind: 'person', id: son.id }).rings.map((x) => x.ring.title)).toEqual(['Уроки'])
 
     const posts = buildPosts(s(), NOW)
-    expect(posts[0]).toMatchObject({ kind: 'reply', personId: dina.id, taskId: rep.id })
-    expect(buildPosts(s(), NOW, son.id)).toHaveLength(0)
+    // Ответ по делу — карточка хода дела с последним словом исполнителя; на человека — только его дела
+    expect(posts[0]).toMatchObject({ kind: 'progress', personId: dina.id, taskId: rep.id, quote: { text: 'Готово' } })
+    expect(buildPosts(s(), NOW, son.id).every((p) => p.personId === son.id)).toBe(true)
   })
 
   it('короткие подписи и творительный падеж', () => {
@@ -66,10 +67,14 @@ describe('кольца-сторис', () => {
     const rep = s().addTask({ title: 'Ответ ждёт', due: at(3) })
     s().setAssignee(rep.id, son.id)
     s().incoming(son.id, 'Готово', rep.id)
-    const titles = buildStories(s(), NOW).rings.map((x) => x.ring.title)
-    expect(titles.indexOf('Ответ ждёт')).toBeLessThan(titles.indexOf('Сегодня'))
+    const st = buildStories(s(), NOW)
+    const titles = st.rings.map((x) => x.ring.title)
+    expect(titles.indexOf('Ответ ждёт')).toBeLessThan(titles.indexOf('Просрочено'))
     expect(titles.indexOf('Просрочено')).toBeLessThan(titles.indexOf('Сегодня'))
-    expect(titles.slice(-6)).toEqual(['Сегодня', 'Завтра', 'На неделе важное', 'На неделе', 'Через две недели важное', 'Позже без срока'])
+    // Колец не больше семи: последнее уходит за «+1»
+    expect(titles).toHaveLength(7)
+    expect(st.more).toBe(1)
+    expect(titles.slice(-5)).toEqual(['Сегодня', 'Завтра', 'На неделе важное', 'На неделе', 'Через две недели важное'])
   })
 
   it('удаление дела: вернуть восстанавливает; исполнителю, которому писали, готовится «отбой»', () => {

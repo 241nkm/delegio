@@ -6,8 +6,8 @@ import { useMemo, useState } from 'react'
 import { parseDate } from '../ai/dates'
 import { candidates, roleOfText } from '../ai/roles'
 import { isOverdue, sortTasks } from '../core/metrics'
-import { boosts, projectStats, tasksOfGoal, type Boost } from '../core/projects'
-import { dayDiff, firstName, fmtDue, fmtRange, fmtShort, plural } from '../lib/format'
+import { boosts, projectStats, tasksOfGoal, whereNow, type Boost } from '../core/projects'
+import { dayDiff, firstName, fmtDue, fmtRange, fmtShort, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import type { Goal, Person, Task } from '../types'
 import { Bar3, Check, Legend, OwnerLabel, StageMark, useNow, type OwnerOption } from './kit'
@@ -36,7 +36,7 @@ export function Projects() {
 
   const card = ({ g, st }: (typeof rows)[number]) => (
     <button className="card click proj" key={g.id} onClick={() => openGoal(g.id)}>
-      <span className="top-line"><span className="ttl">{g.title}</span><span className="pct">{st.pct}%</span></span>
+      <span className="top-line"><span className="ttl">{g.title}</span><span className="pct">{st.done} из {st.total}</span></span>
       <Bar3 ai={st.ai} me={st.me} team={st.team} label={barLabel(st)} />
       {st.next && <span className="small" style={{ color: 'var(--text2)' }}>Дальше: {st.next.title} · {whoOf(st.next, people)}{st.next.due ? ` · ${fmtDue(st.next.due, st.next.hasTime, now)}` : ''}</span>}
       <span className={`tiny ${st.ok ? 'ok' : 'bad'}`} style={{ fontWeight: 600 }}>{st.forecast}</span>
@@ -109,6 +109,12 @@ export function Project({ goal }: { goal: Goal }) {
   const [draft, setDraft] = useState('')
   const [renaming, setRenaming] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
+  const [adder, setAdder] = useState(false)
+  const where = useMemo(() => whereNow(goal, tasks, people, now), [goal, tasks, people, now])
+  const aiOpen = list.filter((t) => t.by === 'assistant' && t.status !== 'done').length
+  const aiDone = list.filter((t) => t.by === 'assistant' && t.status === 'done').length
+  // Дело группе: по человеку на строку — видно, кто молчит, можно отметить за него или добавить ещё
+  const group = goal.group ? list.filter((t) => t.assigneeId) : []
   const renamePhase = (from: string, to: string) => {
     const name = to.trim()
     setRenaming(null)
@@ -129,7 +135,7 @@ export function Project({ goal }: { goal: Goal }) {
   const tips = useMemo<Boost[]>(() => (showBoost ? boosts(goal, tasks, people, now) : []), [showBoost, goal, tasks, people, now])
 
   const optionsOf = (t: Task): { list: OwnerOption[]; groups: Record<number, string> } => {
-    const out: OwnerOption[] = [{ id: 'me', label: 'Вы', hint: 'Забрать дело себе', on: !t.assigneeId }]
+    const out: OwnerOption[] = [{ id: 'me', label: 'Я', hint: 'Забрать дело себе', on: !t.assigneeId }]
     const cands = candidates(roleOfText(t.title), { people, tasks, spaceId: goal.spaceId, now }, t.title)
     const groups: Record<number, string> = {}
     if (cands.length) groups[out.length] = 'Подходят по профилю'
@@ -153,10 +159,43 @@ export function Project({ goal }: { goal: Goal }) {
     <section className="flow in" aria-label="Проект" style={{ gap: 22 }}>
       <button className="back" onClick={() => a().openGoal(null)}>← Проекты</button>
       <div>
-        <div className="eyebrow">Проект{goal.madeBy === 'local' && goal.archetype ? ' · план собран на устройстве' : ''}</div>
+        <div className="eyebrow">{goal.group ? `Группа «${goal.group}»` : 'Проект'}</div>
         <h1 className="map-h">{goal.title}</h1>
         <p className={`map-p ${st.ok ? '' : 'bad'}`} style={{ fontWeight: st.ok ? 400 : 600 }}>{st.forecast}{st.ok && goal.deadline && st.total > st.done && (!st.finish || dayDiff(goal.deadline, new Date(st.finish)) !== 0) ? ` · срок ${fmtShort(goal.deadline, now)}` : ''}</p>
       </div>
+
+      {where && <div className="where"><b>Где остановились</b><span>{where}</span>{aiOpen + aiDone > 0 && <span className="where-ai">⚡ Ассистент: в работе {aiOpen} · готово {aiDone}</span>}</div>}
+      {goal.advice && !goal.advice.closed && (
+        <div className="advice"><b>Совет ассистента</b><span>{goal.advice.text}</span>
+          <button className="icon-btn" aria-label="Скрыть совет" onClick={() => a().updateGoal(goal.id, { advice: { ...goal.advice!, closed: true } })}>×</button>
+        </div>
+      )}
+      {group.length > 0 && (
+        <div className="card pad grp">
+          <div className="grp-h"><b>Кто что делает</b><span className="muted small">{group.filter((t) => t.status === 'done').length} из {group.length} готово</span></div>
+          {group.map((t) => {
+            const p = people.find((x) => x.id === t.assigneeId)
+            const sg = stageOf(t, { people, messages }, now)
+            return (
+              <div className="grp-row" key={t.id}>
+                <span className="grp-av">{initials(p?.name ?? '?')}</span>
+                <span className="grp-n"><b>{p ? firstName(p.name) : 'Без исполнителя'}</b><span className="muted small">{t.status === 'done' ? (t.history?.at(-1)?.text?.startsWith('Отмечено вами') ? 'отмечено вами' : 'сделано') : (sg ? STAGE_LINE[sg.stage] ?? sg.text : 'в работе')}</span></span>
+                {t.status !== 'done' && <button className="btn line sm" onClick={() => a().remind(t.id)}>Напомнить</button>}
+                {t.status !== 'done' ? <button className="btn line sm" aria-label={`Сделано за ${p ? firstName(p.name) : 'исполнителя'}`} onClick={() => a().doneFor(t.id)}>✓ за {p ? firstName(p.name) : 'него'}</button> : <span className="grp-ok">✓</span>}
+              </div>
+            )
+          })}
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {adder ? (
+              <select className="inp" autoFocus defaultValue="" onChange={(e) => { if (e.target.value) a().addToGoal(goal.id, e.target.value); setAdder(false) }} aria-label="Кого добавить">
+                <option value="" disabled>Кого добавить?</option>
+                {people.filter((x) => !group.some((t) => t.assigneeId === x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+            ) : <button className="btn line" onClick={() => setAdder(true)}>+ Исполнитель</button>}
+            {group.some((t) => t.status !== 'done') && <button className="btn dark" onClick={() => a().closeGoal(goal.id)}>Всё сделано</button>}
+          </div>
+        </div>
+      )}
 
       <div className="field" style={{ marginTop: -8 }}>
         <label htmlFor="g-brief">Коротко для исполнителей</label>
@@ -167,7 +206,7 @@ export function Project({ goal }: { goal: Goal }) {
 
       <div className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span><span style={{ fontSize: 26, fontWeight: 600 }}>{st.pct}%</span> <span className="small muted">· {st.done} из {st.total}</span></span>
+          <span><span style={{ fontSize: 26, fontWeight: 600 }}>{st.done} из {st.total}</span> <span className="small muted">{plural(st.total, ['шаг', 'шага', 'шагов'])}</span></span>
           <span className="row" style={{ position: 'relative' }}>
             <button className="btn line" onClick={() => setShowBoost((v) => !v)} aria-expanded={showBoost}>Что ускорит?</button>
             <button className="icon-btn" onClick={() => { setMenu((v) => !v); setConfirm(false) }} aria-label="Действия с проектом" aria-expanded={menu}><MoreHorizontal size={20} /></button>
@@ -208,7 +247,7 @@ export function Project({ goal }: { goal: Goal }) {
 
       {goal.assumptions && goal.assumptions.length > 0 && (
         <details className="small" style={{ color: 'var(--text2)' }}>
-          <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--muted)' }}>Что я предположил и о чём предупреждаю · {goal.assumptions.length}</summary>
+          <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--muted)' }}>Допущения плана · {goal.assumptions.length}</summary>
           <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{goal.assumptions.map((x) => <li key={x}>{x}</li>)}</ul>
         </details>
       )}
@@ -239,7 +278,7 @@ export function Project({ goal }: { goal: Goal }) {
                 {open && ph.tasks.map((t) => {
                   const person = people.find((x) => x.id === t.assigneeId)
                   const kind = t.by === 'assistant' ? 'ai' : person ? 'them' : 'me'
-                  const text = kind === 'ai' ? 'Сделал я' : person ? `→ ${firstName(person.name)}` : 'Вы'
+                  const text = kind === 'ai' ? 'Ассистент' : person ? `→ ${firstName(person.name)}` : 'Я'
                   const stage = person ? stageOf(t, { people, messages }, now) : null
                   const state = stage && !t.decision && !isOverdue(t, now) && STAGE_LINE[stage.stage] ? { text: STAGE_LINE[stage.stage]!, cls: stage.ball === 'you' ? 'mid' : undefined } : stateOf(t, people, now)
                   const o = t.status === 'done' ? undefined : optionsOf(t)
