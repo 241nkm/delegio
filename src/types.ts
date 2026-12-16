@@ -45,6 +45,8 @@ export interface Prepared {
 }
 
 export interface Task {
+  /** Когда ассистент сам напомнил за час до срока, потому что исполнитель молчал. Один раз на дело. */
+  autoNudged?: string
   id: string
   title: string
   notes?: string
@@ -157,6 +159,8 @@ export interface Consent {
 }
 
 export interface Person {
+  /** false — не напоминать человеку самому за час до срока. */
+  autoNudge?: boolean
   id: string
   name: string
   role: string
@@ -243,6 +247,12 @@ export interface Goal {
   createdAt?: string
   /** local — план собран на устройстве по базе знаний; ai — уточнён моделью. */
   madeBy?: 'local' | 'ai'
+  /** Короткое имя для кольца и адреса дела («Кафе»). */
+  short?: string
+  /** Совет ассистента о реальном сроке: живёт в проекте, пока его не закрыли. */
+  advice?: { text: string; closed?: boolean }
+  /** Дело всей группе («Дом: ужин»): имя группы. */
+  group?: string
 }
 
 /** Память о сроках: страховка, документы, обслуживание. Ассистент напоминает заранее. */

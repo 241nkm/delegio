@@ -570,7 +570,9 @@ const drawSkip = new Set<string>()
 
 /** Попросить нарисовать: идём по художникам и их сильным моделям. Лимит или нет модели — следующая модель, без паузы всего сервиса. */
 export async function drawAsk(c: Call): Promise<string> {
-  const keys = allKeys().filter(usable).filter((p) => DRAWERS.includes(p.provider)).sort((a, b) => DRAWERS.indexOf(a.provider) - DRAWERS.indexOf(b.provider))
+  // Сначала лучшие художники, но рисовать может любой подключённый ИИ: без значков лучше не оставаться
+  const rank = (p: Provider) => (DRAWERS.includes(p) ? DRAWERS.indexOf(p) : DRAWERS.length)
+  const keys = allKeys().filter(usable).sort((a, b) => rank(a.provider) - rank(b.provider))
   if (!keys.length) throw new CloudError('off', 'auth')
   let last: unknown
   for (const p of keys) {
@@ -591,5 +593,7 @@ export async function drawAsk(c: Call): Promise<string> {
   throw last
 }
 
-/** Можно ли сейчас рисовать значки: есть ключ художника. */
-export const canDraw = () => allKeys().filter(usable).some((p) => DRAWERS.includes(p.provider))
+/** Можно ли сейчас рисовать значки: есть любой рабочий ключ ИИ. */
+export const canDraw = () => allKeys().filter(usable).length > 0
+/** Есть ли художник, который видит картинки (для проверки значка глазами). */
+export const canSee = () => allKeys().filter(usable).some((p) => p.provider === 'gemini')

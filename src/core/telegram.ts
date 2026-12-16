@@ -23,7 +23,7 @@ export async function tg<T>(token: string, method: string, params: Record<string
 export const tokenLooksRight = (token: string): boolean => /^\d{5,}:[\w-]{30,}$/.test(token.trim())
 
 /** Кнопки быстрых ответов под сообщением бота: исполнителю не нужно ничего печатать. */
-const KEYBOARD = JSON.stringify({ keyboard: [[{ text: 'Готово' }, { text: 'Взял в работу' }], [{ text: 'Не успеваю' }]], resize_keyboard: true })
+const KEYBOARD = JSON.stringify({ keyboard: [[{ text: 'Взял в работу' }, { text: 'Половина готова' }], [{ text: 'Готово' }, { text: 'Не успеваю' }], [{ text: 'Вопрос' }]], resize_keyboard: true })
 
 export function tgSend(token: string, chat: number, text: string): Promise<unknown> {
   return tg(token, 'sendMessage', { chat_id: chat, text, reply_markup: KEYBOARD })

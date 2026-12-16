@@ -1,10 +1,10 @@
 // Кольца-сторис: лента колец сверху главного экрана, лист дела по нажатию и выбор фильтра.
 // Внутри кольца — лицо исполнителя, иначе значок сферы; свою картинку можно выбрать в листе дела.
-// На кольце один знак: синяя точка — ваш ход, жёлтый треугольник — застряло. Нет знака — всё идёт.
+// Знаки кольца: чёрная дорожка — ваш ход, плашка со временем — горит срок, пунктир — застряло.
 
 import {
   BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Bell, Trash2, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
-  Sparkles, Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
+  Sparkles, Zap, Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
@@ -67,36 +67,57 @@ export function DealIcon({ glyph, icon, size }: { glyph?: string; icon?: string;
 }
 
 /**
- * Кольцо дела: белый круг с чёрным значком, вокруг тонкая лаймовая шкала выполнения.
- * Чёрная точка сверху — ваш ход, пунктир и «!» — застряло, маленький кружок с буквами снизу — у кого дело.
+ * Кольцо дела или проекта. Лаймовая дуга — сколько пройдено (у проекта отрезками по шагам).
+ * Чёрная дорожка — ваш ход. Чёрная плашка со временем — горит срок. Пунктир — застряло.
+ * Внизу справа кружки исполнителей с буквами (⚡ — ассистент). Важное — дуга толще.
  */
 export function StoryRing({ it, s, size = 76, chip = true }: { it: LineItem; s: S; size?: number; chip?: boolean }) {
   const r = it.ring
   const f = face(it, s)
-  const w = size >= 60 ? 3 : 2.5
+  const w = (size >= 60 ? 2.5 : 2) + (r.important ? 1.5 : 0)
   const rad = size / 2 - w / 2
   const inner = size - 2 * w - 6
   const pct = Math.max(0, Math.min(100, Math.round(r.pct)))
   const len = C(rad)
-  const arc = (len * pct) / 100
   const stuck = r.flag === 'stuck'
+  const you = r.flag === 'you'
+  const cx = size / 2
+  const seg = r.segments
+  const gap = seg ? Math.min(len / seg.n * 0.35, 4) : 0
+  const piece = seg ? len / seg.n - gap : 0
+  const who = (r.who ?? []).slice(0, 2)
+  const extra = (r.who?.length ?? 0) - who.length
+  const dot = Math.round(size * 0.3)
+  const drawing = !f.glyph && !f.photo && canDraw() && (() => {
+    const t = r.taskId ? s.tasks.find((x) => x.id === r.taskId) : undefined
+    const g = r.kind === 'goal' ? s.goals.find((x) => x.id === r.goalId) : undefined
+    const born = (r.kind === 'goal' ? g?.createdAt : t?.createdAt) ?? ''
+    return (r.kind === 'goal' ? g?.glyph : t?.glyph) === undefined && !!born && Date.now() - new Date(born).getTime() < 30e3
+  })()
   return (
     <span className={`sring gauge mono f-${r.flag}`} style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={stuck ? '#CFCFD4' : '#EEEEF0'} strokeWidth={stuck ? 1.5 : w}
-          strokeDasharray={stuck ? '3 4' : undefined} />
-        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w} strokeLinecap="round"
-          strokeDasharray={`${arc} ${len}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+        <circle cx={cx} cy={cx} r={rad} fill="none" stroke={you ? '#0B0B0C' : stuck ? '#9A9AA0' : '#E6E6E8'} strokeWidth={stuck ? 1.5 : w}
+          strokeDasharray={stuck ? '3 4' : seg ? `${piece} ${gap}` : undefined} transform={seg ? `rotate(-90 ${cx} ${cx})` : undefined} />
+        {seg ? Array.from({ length: seg.done }, (_, i) => (
+          <circle key={i} cx={cx} cy={cx} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w}
+            strokeDasharray={`${piece} ${len - piece}`} strokeDashoffset={-(i * (piece + gap))} transform={`rotate(-90 ${cx} ${cx})`} />
+        )) : pct > 0 && <circle cx={cx} cy={cx} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w} strokeLinecap="round"
+          strokeDasharray={`${(len * pct) / 100} ${len}`} transform={`rotate(-90 ${cx} ${cx})`} />}
       </svg>
-      <span className="sface" style={{ width: inner, height: inner }}>
+      <span className={`sface ${drawing ? 'drawing' : ''}`} style={{ width: inner, height: inner }}>
         {f.photo ? <img className="sphoto" src={f.photo} alt="" />
           : <DealIcon glyph={f.glyph} icon={f.icon} size={Math.round(inner * 0.5)} />}
       </span>
-      {chip && r.flag === 'you' && <span className="sbadge you" />}
-      {chip && stuck && <span className="sbadge stuck">!</span>}
-      {chip && f.person && size >= 56 && (
-        <span className="swho" style={{ width: Math.round(size * 0.32), height: Math.round(size * 0.32), fontSize: Math.round(size * 0.13) }}>
-          {f.person.photo ? <img src={f.person.photo} alt="" /> : initials(f.person.name)}
+      {chip && r.hot && size >= 56 && <span className="shot">{r.hot}</span>}
+      {chip && size >= 56 && who.length > 0 && (
+        <span className="swhos">
+          {who.map((id) => {
+            if (id === 'ai') return <span key={id} className="swho ai" style={{ width: dot, height: dot }}><Zap size={Math.round(dot * 0.55)} strokeWidth={2.4} fill="currentColor" /></span>
+            const p = s.people.find((x) => x.id === id)
+            return <span key={id} className="swho" style={{ width: dot, height: dot, fontSize: Math.round(dot * 0.42) }}>{p?.photo ? <img src={p.photo} alt="" /> : initials(p?.name ?? '?')}</span>
+          })}
+          {extra > 0 && <span className="swho more" style={{ width: dot, height: dot, fontSize: Math.round(dot * 0.4) }}>+{extra}</span>}
         </span>
       )}
     </span>
@@ -120,11 +141,11 @@ export function StoryStrip({ rings, more, s, onOpen, onAll }: {
     <div className="strip" role="list" aria-label="Дела">
       {rings.map((it, i) => {
         const r = it.ring
-        const state = r.flag === 'you' ? 'нужен ваш ход' : r.flag === 'stuck' ? 'застряло' : 'идёт'
+        const state = r.flag === 'you' ? 'нужен ваш ход' : r.hot ? 'горит срок' : r.flag === 'stuck' ? 'застряло' : 'идёт'
         return (
-          <button key={r.id} role="listitem" className={`scell ${r.flag !== 'none' ? 'hot' : ''}`} onClick={() => onOpen(i)} aria-label={`${r.title}: ${state}, ${r.pct}%`}>
+          <button key={r.id} role="listitem" className={`scell ${r.flag !== 'none' ? 'hot' : ''}`} onClick={() => onOpen(i)} aria-label={`${r.title}: ${state}${r.now ? `, ${r.now}` : ''}`}>
             <StoryRing it={it} s={s} />
-            <span className="slab">{ringLabel(r.title)}</span>
+            <span className={`slab two ${r.important ? 'imp' : ''}`}><b>{r.short ?? ringLabel(r.title)}</b>{r.now && <span className={r.flag === 'you' ? 'you' : ''}>{r.now}</span>}</span>
           </button>
         )
       })}
@@ -233,7 +254,7 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
   const go = (d: number) => { setText(''); setPics(false); setDates(false); setEdit(null); onIndex((index + d + rings.length) % rings.length) }
   const who = filter.kind === 'person' ? involves(it, filter.id, s) : null
   const now = new Date()
-  const sub = [r.kind === 'goal' ? 'Проект' : p ? firstName(p.name) : r.kind === 'memo' ? 'Память о сроках' : 'Вы', r.due ? `до ${fmtDue(r.due, false, now)}` : '', `${r.pct}%`].filter(Boolean).join(' · ')
+  const sub = [r.kind === 'goal' ? 'Проект' : p ? firstName(p.name) : r.kind === 'memo' ? 'Память о сроках' : 'Вы', r.due ? `до ${fmtDue(r.due, false, now)}` : '', r.segments ? `${r.segments.done} из ${r.segments.n}` : ''].filter(Boolean).join(' · ')
 
   const runAct = () => {
     const a = useStore.getState()

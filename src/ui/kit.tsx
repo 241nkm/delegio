@@ -1,6 +1,6 @@
 // Общие элементы интерфейса: кольцо и линия «Пульса», метки, панель справа, выбор исполнителя.
 
-import { Check as CheckIcon, CheckCheck, Hand, TriangleAlert, X } from 'lucide-react'
+import { Check as CheckIcon, CheckCheck, Hand, X, Zap } from 'lucide-react'
 import { STEPS, stageRank, type StageInfo } from '../core/delegation'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { handoff } from '../core/channels'
@@ -42,27 +42,24 @@ export function Ring({ pct, tone, label, size = 56 }: { pct: number | null; tone
 }
 
 /**
- * Кольцо дела. Пока всё идёт своим чередом, внутри только процент. Жёлтый треугольник — застряло,
- * синяя ладонь — нужен ход владельца, галочка — готово. Знак всегда идёт вместе с цветом кольца.
+ * Кольцо дела в списках: монохром, лаймовая дуга — сколько пройдено. Ваш ход — чёрная дорожка,
+ * застряло — пунктир, готово — галочка. Ни процентов, ни точек.
  */
 export function TaskRing({ pct, flag, size = 72 }: { pct: number; flag: Flag; size?: number }) {
-  const w = size >= 72 ? 6 : 5
+  const w = size >= 72 ? 4 : 3
   const r = size / 2 - w / 2 - 1
   const done = pct >= 100
-  const color = done ? 'var(--ok)' : flag === 'you' ? 'var(--accent)' : flag === 'stuck' ? 'var(--amber)' : 'var(--ok)'
-  const track = done ? 'var(--ok-soft)' : flag === 'you' ? 'var(--accent-soft)' : flag === 'stuck' ? 'var(--amber-soft)' : 'var(--line)'
+  const track = flag === 'you' && !done ? '#0B0B0C' : '#E6E6E8'
   const icon = Math.round(size * 0.4)
   return (
     <span className="ring" style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={track} strokeWidth={w} />
-        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={w} strokeLinecap="round" pathLength={100} strokeDasharray={`${Math.min(pct, 99.9)} 100`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={flag === 'stuck' && !done ? '#9A9AA0' : track} strokeWidth={flag === 'stuck' && !done ? 1.6 : w} strokeDasharray={flag === 'stuck' && !done ? '3 4' : undefined} />
+        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#C6F432" strokeWidth={w} strokeLinecap="round" pathLength={100} strokeDasharray={`${Math.min(pct, 99.9)} 100`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
       </svg>
       <span className="ini">
-        {done ? <CheckIcon size={icon} strokeWidth={2.6} color="var(--ok)" />
-          : flag === 'stuck' ? <TriangleAlert size={icon} strokeWidth={2.2} color="var(--amber-ink)" fill="var(--amber-soft)" />
-          : flag === 'you' ? <span className="rdot" style={{ width: Math.round(size * 0.26), height: Math.round(size * 0.26) }} />
-          : size < 56 ? null : <span className="rpct">{pct}%</span>}
+        {done ? <CheckIcon size={icon} strokeWidth={2.6} color="#0B0B0C" />
+          : flag === 'stuck' ? <span className="rbang">!</span> : null}
       </span>
     </span>
   )
@@ -204,7 +201,7 @@ export interface OwnerOption {
 }
 
 /**
- * Метка исполнителя: «Сделаю я» (ассистент), «Вы» или «→ Имя».
+ * Метка исполнителя: «⚡ Ассистент» (чёрная плашка), «Я» или «→ Имя».
  * Нажатие на метку переключает по кругу, стрелка рядом открывает полный список людей.
  */
 export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups, onAdd }: {
@@ -232,10 +229,11 @@ export function OwnerLabel({ kind, text, title, onCycle, options, onPick, groups
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
   }, [open])
   const cls = kind === 'me' ? '' : kind
-  if (!onCycle && !options) return <span className="owner-wrap"><span className={`owner static ${cls}`}>{text}</span></span>
+  const label = kind === 'ai' ? <><Zap size={12} strokeWidth={2.4} fill="currentColor" aria-hidden="true" /> {text.replace(/^⚡\s*/, '')}</> : text
+  if (!onCycle && !options) return <span className="owner-wrap"><span className={`owner static ${cls}`}>{label}</span></span>
   return (
     <div className="owner-wrap" ref={wrap}>
-      <button className={`owner ${cls}`} onClick={onCycle ?? (() => setOpen((v) => !v))} aria-label={`Исполнитель: ${title ?? text}. Нажмите, чтобы поменять`} title={title ?? text}>{text}</button>
+      <button className={`owner ${cls}`} onClick={onCycle ?? (() => setOpen((v) => !v))} aria-label={`Исполнитель: ${title ?? text}. Нажмите, чтобы поменять`} title={title ?? text}>{label}</button>
       {options && onCycle && <button className="owner-more" onClick={() => setOpen((v) => !v)} aria-label="Выбрать исполнителя из списка" aria-expanded={open}>▾</button>}
       {open && options && (
         <div className="pop" role="menu">

@@ -3,7 +3,7 @@
 // значок дела, тонкая лаймовая шкала «N из M», шаги с галочками и последнее слово исполнителя.
 
 import { Zap } from 'lucide-react'
-import type { Person, Task } from '../types'
+import type { Goal, Person, Task } from '../types'
 import { fmtShort, initials } from '../lib/format'
 import { DealIcon } from './Story'
 import { cleanGlyph } from '../ai/glyph'
@@ -68,4 +68,28 @@ export function StepList({ steps, now }: { steps: Step[]; now: Date }) {
       ))}
     </ul>
   )
+}
+
+/** Адрес дела — первая строка карточки: значок проекта · имя проекта · сфера · шаг k из n. Нажатие открывает проект. */
+export function AddressLine({ t, goal, goals, tasks, spaceName, onOpen }: {
+  t?: Task; goal?: Goal; goals?: Goal[]; tasks: Task[]; spaceName?: string; onOpen?: (goalId: string) => void
+}) {
+  const g = goal ?? (t?.goalId ? goals?.find((x) => x.id === t.goalId) : undefined)
+  if (!g && !spaceName) return null
+  const steps = g ? tasks.filter((x) => x.goalId === g.id) : []
+  const k = t && g ? steps.findIndex((x) => x.id === t.id) + 1 : 0
+  const doneN = steps.filter((x) => x.status === 'done').length
+  const name = g ? (g.short || g.title) : 'Разовое'
+  const step = g ? (k > 0 ? `шаг ${k} из ${steps.length}` : `${doneN} из ${steps.length}`) : ''
+  const body = (
+    <>
+      {g && <DealIcon glyph={cleanGlyph(g.glyph)} icon={g.icon ?? 'flag'} size={14} />}
+      <b>{name}</b>
+      {spaceName && <span>· {spaceName}</span>}
+      {step && <span>· {step}</span>}
+    </>
+  )
+  return g && onOpen
+    ? <button className="dc-addr" onClick={(e) => { e.stopPropagation(); onOpen(g.id) }} aria-label={`Открыть проект ${g.title}`}>{body}</button>
+    : <span className="dc-addr">{body}</span>
 }

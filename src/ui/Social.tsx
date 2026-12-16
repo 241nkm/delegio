@@ -16,7 +16,7 @@ import { useStore } from '../store'
 import { doBase, useWork } from '../ai/brain/enhance'
 import { brainReady, useSmart } from '../ai/brain/engine'
 import { addToTask, learnMore, learnTick, patchArticle, setLearnPrefs, useLearn, type TickResult } from '../ai/brain/learn'
-import { bornLine, DealBadge, StepList, WhoMark } from './DealCard'
+import { AddressLine, bornLine, DealBadge, StepList, WhoMark } from './DealCard'
 import { topicOf } from '../core/meaning'
 import { Sheet, useNow } from './kit'
 
@@ -30,7 +30,7 @@ function ringFor(t: Task, s: S, now: Date, pct: number, flag: RingInfo['flag']):
 // ───── Процесс: ассистент ─────
 
 /** Пост ассистента: что сделал по шагам, почему так, выборы с другими вариантами. */
-export function WorkPost({ taskId, s, now }: { taskId: string; s: S; now: Date }) {
+export function WorkPost({ taskId, s, now, more = 0 }: { taskId: string; s: S; now: Date; more?: number }) {
   const t = s.tasks.find((x) => x.id === taskId)
   const work = useWork()
   const [fix, setFix] = useState(false)
@@ -59,15 +59,18 @@ export function WorkPost({ taskId, s, now }: { taskId: string; s: S; now: Date }
   }
   return (
     <article className={`dcard v8 wpost ${open ? 's-you' : ''}`} aria-label={`Ассистент: ${t.title}`}>
+      <AddressLine t={t} goals={s.goals} tasks={s.tasks} spaceName={s.spaces.find((x) => x.id === t.spaceId)?.name} onOpen={(id: string) => s.openGoal(id)} />
       <div className="dc-head">
         <WhoMark assistant />
         <span className="dc-hw"><b>Ассистент</b><span>{bornLine(t, now, 'assistant')}</span></span>
         <DealBadge t={t} icon={topicOf(t.title)} />
       </div>
       <button className="dc-main v8" onClick={() => (goal ? s.openGoal(goal.id) : s.openTask(t.id))} aria-label={`Открыть: ${t.title}`}>
-        <span className="dc-title">{goal ? `${goal.title}: ${t.title}` : t.title}</span>
+        <span className="dc-title">{t.title}</span>
+        <span className="dc-now"><b>Сейчас:</b> {busy ? 'переделывает по вашей правке' : open > 0 ? `сделал основу, ждёт вашего выбора: ${open}` : 'основа готова'}</span>
         <span className="dc-bar"><i style={{ width: `${Math.max(w.share, 3)}%` }} /></span>
-        <span className="dc-barl"><span>Сделал {w.share}% работы</span>{open > 0 && <b>ждёт вашего выбора</b>}</span>
+        <span className="dc-barl"><span>{w.steps.length ? `${w.steps.length} ${w.steps.length % 10 === 1 && w.steps.length !== 11 ? 'шаг сделан' : 'шага сделано'}` : 'основа'}</span>{open > 0 && <b>ждёт вашего выбора</b>}</span>
+        {more > 0 && <span className="dc-more">Ещё {more} по этому проекту</span>}
       </button>
       <div className="wp-body">
         {busy ? (

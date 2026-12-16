@@ -1387,3 +1387,75 @@ body { background: #FFFFFF; color: var(--ig-ink); }
 .step.v8 .mid { order: 1; }
 .step.v8 .owner-wrap { order: 2; flex: 0 0 auto; width: auto; min-width: 0; }
 .step.v8 .more { order: 3; }
+
+/* v9: колесо времени напоминания */
+.tw { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; height: 180px; margin: 10px 0 4px; border-radius: 16px; background: #F4F4F5; overflow: hidden; user-select: none; }
+.tw-band { position: absolute; left: 8px; right: 8px; top: 72px; height: 36px; border-radius: 10px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.06); pointer-events: none; }
+.tw-col { position: relative; height: 180px; width: 56px; overflow-y: scroll; scroll-snap-type: y mandatory; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent); outline: none; }
+.tw-col::-webkit-scrollbar { display: none; }
+.tw-col.wide { width: 128px; }
+.tw-pad { height: 72px; }
+.tw-it { height: 36px; line-height: 36px; text-align: center; scroll-snap-align: center; font-size: 17px; color: #8A8A90; cursor: pointer; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tw-it.on { color: #0B0B0C; font-weight: 600; }
+.tw-sep { position: relative; font-size: 18px; font-weight: 600; color: #0B0B0C; }
+
+/* v9: система колец — плашка «горит», кружки исполнителей, подпись в 2 строки */
+.sring.mono .sbadge { display: none; }
+.shot { position: absolute; top: -3px; right: -8px; padding: 2px 6px; border-radius: 9px; background: #0B0B0C; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 14px; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px #fff; white-space: nowrap; }
+.swhos { position: absolute; right: -4px; bottom: -2px; display: inline-flex; flex-direction: row-reverse; }
+.swhos .swho { position: relative; right: auto; bottom: auto; margin-left: -7px; }
+.swho.ai { background: #0B0B0C; color: #fff; }
+.swho.more { background: #fff; color: #0B0B0C; box-shadow: 0 0 0 1px #E4E4E7, 0 0 0 3px #fff; }
+.slab.two { display: flex; flex-direction: column; align-items: center; -webkit-line-clamp: unset; min-height: 2.44em; max-width: 84px; }
+.slab.two b { font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.slab.two span { font-size: 11px; color: #8A8A90; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.slab.two span.you { color: #0B0B0C; font-weight: 600; }
+.slab.two.imp b { font-weight: 700; }
+.sface.drawing { animation: glyph-wait 1.2s ease-in-out infinite; }
+@keyframes glyph-wait { 50% { opacity: .45; } }
+.ring .rbang { font-size: 13px; font-weight: 800; color: #0B0B0C; }
+.rpct, .ring .rdot { display: none; }
+
+/* метки исполнителей: ⚡ Ассистент — чёрная плашка */
+.owner.ai, .step.v8 .owner.ai { background: #0B0B0C; color: #fff; display: inline-flex; align-items: center; gap: 4px; }
+
+/* совет ассистента и «где остановились» */
+.advice { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 12px 40px 12px 14px; border-radius: 14px; background: #F4F4F5; border-left: 3px solid var(--lime); font-size: 14px; color: #0B0B0C; }
+.advice b { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: #6A6A70; }
+.advice .icon-btn { position: absolute; top: 6px; right: 6px; font-size: 18px; }
+.where { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid #E4E4E7; font-size: 14px; }
+.where b { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: #6A6A70; }
+.where-ai { font-size: 13px; color: #3A3A3E; }
+
+/* дело группе: строки участников */
+.grp { display: flex; flex-direction: column; gap: 10px; }
+.grp-h { display: flex; justify-content: space-between; align-items: baseline; }
+.grp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.grp-av { width: 32px; height: 32px; border-radius: 50%; background: #F1F1F3; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; flex: none; }
+.grp-n { flex: 1 1 120px; display: flex; flex-direction: column; }
+.grp-ok { font-weight: 700; padding: 0 8px; }
+.btn.sm { padding: 6px 10px; font-size: 13px; min-height: 32px; }
+
+/* свободный ответ с микрофоном */
+.free { flex-direction: column; align-items: stretch; }
+.free-row { display: flex; gap: 8px; align-items: center; }
+.free-row .inp { flex: 1 1 auto; min-width: 0; }
+.free-mic { width: 42px; height: 42px; border-radius: 50%; border: 1px solid #E4E4E7; background: #fff; color: #0B0B0C; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+.free-mic.live { background: #0B0B0C; color: var(--lime); border-color: #0B0B0C; animation: glyph-wait 1.2s ease-in-out infinite; }
+
+/* v9: карточка хода дела */
+.dc-addr { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #6A6A70; padding: 0 0 8px; background: none; border: 0; text-align: left; cursor: pointer; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: inherit; font-size: 12.5px; }
+.dc-addr b { color: #0B0B0C; font-weight: 600; }
+.dc-addr svg { flex: none; color: #0B0B0C; }
+.dc-now { display: block; font-size: 14px; color: #3A3A3E; margin-top: 4px; }
+.dc-now b { color: #0B0B0C; font-weight: 600; }
+.dc-more { display: block; font-size: 12.5px; color: #6A6A70; margin-top: 6px; }
+.dc-write { display: flex; gap: 8px; padding: 8px 0 0; }
+.dc-write .inp { flex: 1 1 auto; min-width: 0; }
+.feed-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: #F4F4F5; margin: 2px 0 4px; }
+.feed-tabs button { flex: 1; border: 0; background: none; padding: 8px 10px; border-radius: 9px; font: inherit; font-size: 14px; font-weight: 500; color: #6A6A70; cursor: pointer; }
+.feed-tabs button.on { background: #fff; color: #0B0B0C; box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 600; }
+.done-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #F1F1F3; }
+.done-row:first-of-type { border-top: 0; }
+.done-ck { width: 22px; height: 22px; border-radius: 50%; background: var(--lime); color: #0B0B0C; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; flex: none; }
+.done-t { display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; min-width: 0; }

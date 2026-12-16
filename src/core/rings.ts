@@ -32,12 +32,55 @@ export interface RingInfo {
   /** Срок для сортировки. */
   due?: string
   mine: boolean
+  /** Горит срок: текст плашки на кольце («19:00», «−2 д»). */
+  hot?: string
+  /** Важное: дуга толще, подпись жирнее. */
+  important?: boolean
+  /** Проект: дуга отрезками по шагам. */
+  segments?: { n: number; done: number }
+  /** Кто делает: id людей или 'ai'. Своё дело — пусто. */
+  who?: string[]
+  /** Вторая строка подписи: что сейчас («ваш ход», «через 40 мин», «Дина · пт»). */
+  now?: string
+  /** Короткое имя проекта для подписи. */
+  short?: string
 }
 
 const SILENT_MS = 48 * 3600e3
 const SOON_MS = 15 * 60e3
 
 const days = (n: number) => `${n} ${plural(n, ['день', 'дня', 'дней'])}`
+const HOT_MS = 3 * 3600e3
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** Горит ли срок: до него меньше 3 часов или он прошёл. Плашка и вторая строка подписи. */
+export function hotOf(t: Pick<Task, 'due' | 'hasTime' | 'status'>, now = new Date()): { badge: string; line: string } | null {
+  if (!t.due || t.status === 'done') return null
+  const at = new Date(t.due)
+  const ms = at.getTime() - now.getTime()
+  if (!t.hasTime) {
+    const dd = dayDiff(t.due, now)
+    return dd < 0 ? { badge: `−${-dd} д`, line: 'просрочено' } : null
+  }
+  if (ms < 0) {
+    const h = Math.floor(-ms / 3600e3)
+    return { badge: h >= 24 ? `−${Math.floor(h / 24)} д` : h >= 1 ? `−${h} ч` : `−${Math.max(1, Math.round(-ms / 60e3))} мин`, line: 'просрочено' }
+  }
+  if (ms > HOT_MS) return null
+  const m = Math.round(ms / 60e3)
+  return { badge: `${pad(at.getHours())}:${pad(at.getMinutes())}`, line: m < 60 ? `через ${Math.max(1, m)} мин` : `через ${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ''}` }
+}
+
+const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
+/** Срок коротко для подписи под кольцом: «19:00», «завтра», «пт», «28 дек». */
+function shortDue(iso: string, hasTime: boolean | undefined, now: Date): string {
+  const d = new Date(iso)
+  const dd = dayDiff(iso, now)
+  if (dd === 0) return hasTime ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : 'сегодня'
+  if (dd === 1) return 'завтра'
+  if (dd > 1 && dd < 7) return WD[d.getDay()]
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '')
+}
 
 /** Состояние одного дела: прогресс, знак и причина. */
 export function taskRing(t: Task, d: Pick<Data, 'people' | 'messages' | 'tasks'>, now = new Date()): RingInfo {
@@ -87,8 +130,17 @@ export function taskRing(t: Task, d: Pick<Data, 'people' | 'messages' | 'tasks'>
   const who = t.by === 'assistant' ? 'Ассистент' : p ? p.name : 'Вы'
   const when = t.status === 'done' ? 'готово' : t.due ? fmtDue(t.due, t.hasTime, now) : t.place ? `напомню ${PLACE_NEAR[t.place]}` : 'без срока'
   const stage = p && t.status !== 'done' ? stageOf(t, d, now) : null
-  return { id: 'task:' + t.id, kind: 'task', title: t.title, pct, flag, why, sub: `${who}${stage ? ` · ${stage.short}` : ''} · ${when}`, taskId: t.id, due: t.due, mine: !p }
+  const hot = t.status === 'done' ? null : hotOf(t, now)
+  const whoIds = t.by === 'assistant' ? ['ai'] : [...(p ? [p.id] : []), ...(t.withIds ?? []).filter((x) => x !== p?.id)]
+  const nowLine = flag === 'you' ? (dec?.kind === 'accept' ? 'принять работу' : dec?.kind === 'draft' || pending.length ? 'отправить' : 'ваш ход')
+    : hot ? hot.line
+    : flag === 'stuck' && why.includes('молчит') ? 'молчит'
+    : [name, t.due ? shortDue(t.due, t.hasTime, now) : t.place ? (t.place === 'home' ? 'дома' : 'на работе') : ''].filter(Boolean).join(' · ')
+  return { id: 'task:' + t.id, kind: 'task', title: t.title, pct, flag, why, sub: `${who}${stage ? ` · ${stage.short}` : ''} · ${when}`, taskId: t.id, due: t.due, mine: !p,
+    hot: hot?.badge, important: t.priority === 1, who: whoIds, now: nowLine }
 }
+
+const time = (iso?: string) => (iso ? new Date(iso).getTime() : Infinity)
 
 /** Проект: доля закрытых шагов; знак берётся от самого срочного шага. */
 export function goalRing(g: Goal, d: Pick<Data, 'people' | 'messages' | 'tasks'>, now = new Date()): RingInfo | null {
@@ -102,10 +154,21 @@ export function goalRing(g: Goal, d: Pick<Data, 'people' | 'messages' | 'tasks'>
   const top = you[0] ?? stuck[0]
   const n = you.length || stuck.length
   const why = top ? (n > 1 ? `${you.length ? 'Ждут вас' : 'Застряли'}: ${n}. Первое: ${top.title}` : `${top.title}. ${top.why}`) : ''
+  const openSteps = steps.filter((t) => t.status !== 'done')
+  const hotStep = openSteps.map((t) => ({ t, h: hotOf(t, now) })).filter((x) => x.h).sort((a, b) => time(a.t.due) - time(b.t.due))[0]
+  const ids = [...new Set(openSteps.flatMap((t) => (t.by === 'assistant' ? ['ai'] : t.assigneeId ? [t.assigneeId] : [])))]
+  // Дело группе: пока никто не ответил — «отправлено N, ждём», а не «0%»
+  const heard = (t: Task) => d.messages.some((m) => m.taskId === t.id && m.from === 'them') || t.status !== 'todo'
+  const waiting = g.group && !steps.some(heard) ? `отправлено ${steps.length}, ждём` : ''
+  const cur = openSteps.find((t) => t.status === 'doing') ?? openSteps.sort((a, b) => time(a.due) - time(b.due))[0]
+  const flag: Flag = you.length ? 'you' : stuck.length ? 'stuck' : 'none'
+  const nowLine = flag === 'you' ? 'ваш ход' : hotStep ? hotStep.h!.line : waiting || (g.group ? `${done} из ${steps.length} готово` : `${done}/${steps.length}${cur ? ` · ${cur.title.split(/\s+/)[0].toLowerCase()}` : ''}`)
   return {
     id: 'goal:' + g.id, kind: 'goal', title: g.title, pct: Math.round((done / steps.length) * 100),
-    flag: you.length ? 'you' : stuck.length ? 'stuck' : 'none', why,
+    flag, why,
     sub: `Проект · ${done} из ${steps.length}`, goalId: g.id, taskId: top?.taskId, due: top?.due ?? g.deadline, mine: true,
+    hot: hotStep?.h?.badge, segments: steps.length > 1 && steps.length <= 24 ? { n: steps.length, done } : undefined, who: ids, now: nowLine, short: g.short,
+    important: openSteps.some((t) => t.priority === 1 && !!t.due && dayDiff(t.due, now) <= 1),
   }
 }
 
@@ -138,8 +201,7 @@ export function buildRings(d: Pick<Data, 'tasks' | 'goals' | 'people' | 'message
     const r = memoRing(m, d, now)
     if (r) out.push(r)
   }
-  const time = (r: RingInfo) => (r.due ? new Date(r.due).getTime() : Infinity)
-  return out.sort((a, b) => ORDER[a.flag] - ORDER[b.flag] || time(a) - time(b))
+  return out.sort((a, b) => ORDER[a.flag] - ORDER[b.flag] || time(a.due) - time(b.due))
 }
 
 /** Дела, закрытые сегодня: их показываем свёрнуто, чтобы был виден итог дня. */

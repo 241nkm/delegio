@@ -83,6 +83,8 @@ export default function App() {
   const closeCompose = useCallback(() => setCompose(null), [])
   // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним
   useEffect(() => { if (ui.prefill !== null) setCompose('text') }, [ui.prefill])
+  // Открылся разбор плана: окно ввода закрыто, чтобы после «Запустить» или «Назад» микрофон сам не включился
+  useEffect(() => { if (ui.flow) setCompose(null) }, [ui.flow])
   useEffect(() => {
     // «/» на компьютере открывает новое дело
     const onKey = (e: KeyboardEvent) => {
