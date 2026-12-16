@@ -63,7 +63,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'OpenRouter',
     about: 'Один ключ к десяткам бесплатных моделей: DeepSeek, Llama, Qwen и другие. Сам выберет свободную.',
     url: 'https://openrouter.ai/settings/keys',
-    steps: ['Зарегистрируйтесь на openrouter.ai', 'В разделе Keys нажмите «Create Key»', 'Скопируйте ключ (начинается с sk-or-) и вставьте его ниже'],
+    steps: ['Откройте OpenRouter и войдите через Google', 'В разделе Keys нажмите «Create Key»', 'Скопируйте ключ (начинается с sk-or-) и вернитесь сюда'],
     model: 'openrouter/free',
   },
   {
@@ -71,7 +71,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'Groq',
     about: 'Бесплатно, очень быстро. Открытые модели GPT-OSS и Llama, по-русски понимают хорошо.',
     url: 'https://console.groq.com/keys',
-    steps: ['Зарегистрируйтесь на console.groq.com', 'В разделе API Keys нажмите «Create API Key»', 'Скопируйте ключ (начинается с gsk_) и вставьте его ниже'],
+    steps: ['Откройте Groq и войдите через Google (кнопка «Continue with Google»)', 'Нажмите «Create API Key», впишите любое имя и нажмите «Submit»', 'Нажмите «Copy» и вернитесь сюда'],
     model: 'openai/gpt-oss-120b',
   },
   {
@@ -79,7 +79,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'Mistral',
     about: 'Бесплатный тариф Experiment, нужен только телефон для подтверждения. Европейская компания.',
     url: 'https://console.mistral.ai/api-keys',
-    steps: ['Зарегистрируйтесь на console.mistral.ai и включите бесплатный план Experiment: Admin → Billing → Experiment, подтвердите телефон', 'Только после этого в разделе API Keys нажмите «Create new key»', 'Скопируйте ключ и вставьте его ниже. Новый ключ включается 1–3 минуты: подожду сам'],
+    steps: ['Зарегистрируйтесь на console.mistral.ai и включите бесплатный план Experiment: Admin → Billing → Experiment, подтвердите телефон', 'Только после этого в разделе API Keys нажмите «Create new key»', 'Скопируйте ключ и вернитесь сюда. Новый ключ включается 1–3 минуты: подожду сам'],
     model: 'mistral-small-latest',
   },
   {

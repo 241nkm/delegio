@@ -7,6 +7,7 @@ import { boot } from './ai/brain/engine'
 import { watchTasks } from './ai/brain/enhance'
 import { watchGlyphs } from './ai/brain/draw'
 import { startServerSync } from './core/server'
+import { finishOpenrouter } from './ai/brain/autokey'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -19,6 +20,8 @@ watchTasks()
 // Значок под каждое дело рисует ИИ (Gemini лучше всех из подключаемых)
 watchGlyphs()
 boot()
+// Вернулись со входа OpenRouter: меняем код на ключ
+void finishOpenrouter()
 // Связь приложений через сервер: поручения людям с аккаунтом, их отметки, пуши
 startServerSync()
 

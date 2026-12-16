@@ -16,6 +16,7 @@ import { Memory, MemoSheet } from './ui/Memory'
 import { More, MORE } from './ui/More'
 import { Onboarding } from './ui/Onboarding'
 import { KeySetup, keySkipped, setKeySkipped } from './ui/KeySetup'
+import { cameFromOpenrouter } from './ai/brain/autokey'
 import { prepareDue } from './ai/brain/enhance'
 import { allKeys, useCloud } from './ai/brain/cloud'
 import { People, PersonSheet } from './ui/People'
@@ -78,7 +79,7 @@ export default function App() {
   const [menu, setMenu] = useState(false)
   // Без ключа ИИ ассистент почти ничего не понимает: встречаем экраном подключения, пока человек не подключит или не отложит
   const keys = useCloud((s) => allKeys(s).length)
-  const [setup, setSetup] = useState(() => !keys && !keySkipped())
+  const [setup, setSetup] = useState(() => (!keys && !keySkipped()) || cameFromOpenrouter)
   const [compose, setCompose] = useState<null | 'voice' | 'hold' | 'text'>(null)
   const closeCompose = useCallback(() => setCompose(null), [])
   // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним

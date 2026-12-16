@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { allKeys, PROVIDERS, useCloud } from '../ai/brain/cloud'
 import { useStore } from '../store'
 import { FREE, KeyForm } from './KeyForm'
+import { cameFromOpenrouter, googleReady } from '../ai/brain/autokey'
 
 const SKIP = 'delegio:keyskip'
 export const keySkipped = () => { try { return !!localStorage.getItem(SKIP) } catch { return false } }
@@ -48,8 +49,8 @@ export function KeySetup({ onDone }: { onDone: () => void }) {
   return (
     <main className="onb keys in" aria-label="Подключить ассистента">
       <h1>{more ? 'Ещё один ИИ в команду' : 'Включим мозг ассистента'}</h1>
-      {!more && <p className="lead" style={{ marginTop: 0 }}>Нужен бесплатный ключ ИИ. Это минута, без карты. Ключ ваш личный: хранится только на этом устройстве, мы его не видим. Советую начать с Google Gemini.</p>}
-      <KeyForm first={more ? left[0] : 'gemini'} onConnected={() => setMore(false)} />
+      {!more && <p className="lead" style={{ marginTop: 0 }}>{googleReady() ? 'Нужен бесплатный ключ ИИ. Войдите через Google, и я сам создам его на вашем аккаунте: минута, без карты, копировать ничего не нужно. Ключ хранится только на этом устройстве, мы его не видим.' : 'Нужен бесплатный ключ ИИ. Это минута, без карты. Ключ ваш личный: хранится только на этом устройстве, мы его не видим. Советую начать с Google Gemini.'}</p>}
+      <KeyForm first={more ? left[0] : cameFromOpenrouter ? 'openrouter' : 'gemini'} onConnected={() => setMore(false)} />
       {more
         ? <button className="link muted" onClick={() => setMore(false)} style={{ alignSelf: 'center' }}>Готово, хватит</button>
         : <button className="link muted" onClick={() => { setKeySkipped(true); onDone() }} style={{ alignSelf: 'center' }}>Позже: пока без ИИ, только записи и напоминания</button>}
