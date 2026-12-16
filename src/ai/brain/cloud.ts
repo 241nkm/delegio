@@ -209,7 +209,7 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -221,7 +221,7 @@ async function gemini(p: CloudPrefs, c: Call): Promise<string> {
   const think = c.fast && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}
   const body = (cfg: object) => ({
     systemInstruction: { parts: [{ text: c.system }] },
-    contents: [{ role: 'user', parts: [{ text: c.user }] }],
+    contents: [{ role: 'user', parts: [...(c.image ? [{ inlineData: { mimeType: 'image/png', data: c.image } }] : []), { text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
     generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
   })
@@ -560,3 +560,36 @@ export function teamRoles(): { p: CloudPrefs; does: string }[] {
     return { p, does: xs.length ? xs.join(', ') : 'на подмене, если у других лимит' }
   })
 }
+
+// ───── Рисование значков ─────
+/** Кто рисует SVG лучше: Gemini (верх рейтинга SVG), затем OpenRouter (Kimi и др.), затем Mistral. Groq рисует слабо — не зовём. */
+const DRAWERS: Provider[] = ['gemini', 'openrouter', 'mistral']
+/** Лучшие бесплатные модели Gemini для рисования, по порядку; последней — модель самого человека. */
+const GEMINI_DRAW = ['gemini-3.8-flash', 'gemini-3.6-flash']
+const drawSkip = new Set<string>()
+
+/** Попросить нарисовать: идём по художникам и их сильным моделям. Лимит или нет модели — следующая модель, без паузы всего сервиса. */
+export async function drawAsk(c: Call): Promise<string> {
+  const keys = allKeys().filter(usable).filter((p) => DRAWERS.includes(p.provider)).sort((a, b) => DRAWERS.indexOf(a.provider) - DRAWERS.indexOf(b.provider))
+  if (!keys.length) throw new CloudError('off', 'auth')
+  let last: unknown
+  for (const p of keys) {
+    const models = p.provider === 'gemini' ? [...GEMINI_DRAW, p.model] : p.provider === 'mistral' ? ['mistral-large-latest', p.model] : [p.model]
+    for (const model of [...new Set(models.filter(Boolean))]) {
+      const id = `${p.provider}:${model}`
+      if (drawSkip.has(id)) continue
+      try {
+        return await once({ ...p, model }, c)
+      } catch (e) {
+        last = e
+        if (e instanceof CloudError && e.kind === 'model') { drawSkip.add(id); continue }
+        if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree' || e.kind === 'bad' || e.kind === 'net')) continue
+        break
+      }
+    }
+  }
+  throw last
+}
+
+/** Можно ли сейчас рисовать значки: есть ключ художника. */
+export const canDraw = () => allKeys().filter(usable).some((p) => DRAWERS.includes(p.provider))

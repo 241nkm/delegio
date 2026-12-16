@@ -4,7 +4,7 @@
 
 import {
   BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Bell, Trash2, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
-  Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
+  Sparkles, Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
 } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import type { LineItem } from '../core/line'
@@ -18,6 +18,9 @@ import type { Person, Task } from '../types'
 import { Sheet } from './kit'
 import { Picker } from './Assign'
 import { MediaSection, PhotoPick } from './Media'
+import { cleanGlyph } from '../ai/glyph'
+import { requestGlyph } from '../ai/brain/draw'
+import { canDraw } from '../ai/brain/cloud'
 
 export const STORY_ICONS: Record<string, LucideIcon> = {
   work: Briefcase, home: HomeIcon, doc: FileText, cart: ShoppingCart, book: BookOpen, car: Car,
@@ -25,84 +28,75 @@ export const STORY_ICONS: Record<string, LucideIcon> = {
   health: HeartPulse, trip: Plane, gift: Gift, slides: Presentation, store: StoreIcon, flag: Flag, people: Users, date: CalendarClock,
   film: Clapperboard, paint: Paintbrush, sport: Dumbbell, study: GraduationCap, factory: Factory, tech: Laptop, music: Music,
 }
-/** Яркие заливки внутри кольца: у каждой картинки свой градиент. */
-const ICON_BG: Record<string, string> = {
-  work: 'linear-gradient(135deg,#3D5AFE,#00B8FF)', home: 'linear-gradient(135deg,#FF8A00,#FF3D71)', doc: 'linear-gradient(135deg,#00C6FF,#0072FF)',
-  cart: 'linear-gradient(135deg,#FF3CAC,#784BA0)', book: 'linear-gradient(135deg,#2B86C5,#784BA0)', car: 'linear-gradient(135deg,#36D1DC,#5B86E5)',
-  health: 'linear-gradient(135deg,#FF5F6D,#FFB347)', trip: 'linear-gradient(135deg,#00C9A7,#0081CF)', gift: 'linear-gradient(135deg,#F857A6,#FF5858)',
-  slides: 'linear-gradient(135deg,#8E2DE2,#4A00E0)', store: 'linear-gradient(135deg,#11998E,#38D97D)', flag: 'linear-gradient(135deg,#4B3FF0,#B23CFF)',
-  people: 'linear-gradient(135deg,#4B3FF0,#FF3CAC)', date: 'linear-gradient(135deg,#FF9A44,#FC6076)',
-  money: 'linear-gradient(135deg,#00B09B,#96C93D)', phone: 'linear-gradient(135deg,#43E97B,#38B2F9)', food: 'linear-gradient(135deg,#F7971E,#FF4E50)',
-  task: 'linear-gradient(135deg,#5B6CFF,#8E7CFF)',
-  film: 'linear-gradient(135deg,#232526,#B31217)', paint: 'linear-gradient(135deg,#FC466B,#3F5EFB)', sport: 'linear-gradient(135deg,#F7971E,#FFD200)',
-  study: 'linear-gradient(135deg,#4776E6,#8E54E9)', factory: 'linear-gradient(135deg,#536976,#292E49)', tech: 'linear-gradient(135deg,#00C6FB,#005BEA)',
-  music: 'linear-gradient(135deg,#DA22FF,#9733EE)',
-}
-export const faceBg = (color: string) => `linear-gradient(135deg, color-mix(in oklab, ${color} 70%, #FFF), ${color} 70%)`
+/** Аватар человека в монохроме: светло-серый круг, чёрные инициалы. Цвет человека больше не красит интерфейс. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const faceBg = (_color?: string) => '#F1F1F3'
 
 type S = ReturnType<typeof useStore.getState>
 
 const C = (r: number) => 2 * Math.PI * r
 
-/** Что внутри кольца: своя картинка, лицо исполнителя или значок сферы. */
-function face(it: LineItem, s: S): { icon?: string; person?: Person; photo?: string } {
+/** Что внутри кольца: значок, нарисованный под дело, свой значок, своё фото (в ч/б) или значок по смыслу. Лица — маленьким кружком снизу. */
+function face(it: LineItem, s: S): { icon?: string; glyph?: string; person?: Person; photo?: string } {
   const r = it.ring
   const t = r.taskId ? s.tasks.find((x) => x.id === r.taskId) : undefined
   const g = r.kind === 'goal' ? s.goals.find((x) => x.id === r.goalId) : undefined
+  const p = t?.assigneeId ? s.people.find((x) => x.id === t.assigneeId) : undefined
+  const glyph = cleanGlyph(r.kind === 'goal' ? g?.glyph : t?.glyph)
   const own = r.kind === 'goal' ? g?.icon : t?.icon
-  if (t?.photo) return { photo: t.photo }
-  if (own && STORY_ICONS[own]) return { icon: own }
+  if (t?.photo) return { photo: t.photo, person: p }
+  if (glyph) return { glyph, person: p }
+  if (own && STORY_ICONS[own]) return { icon: own, person: p }
   if (r.kind === 'memo') return { icon: topicOf(r.title) ?? 'date' }
   if (r.kind === 'goal') return { icon: topicOf(g?.title ?? r.title) ?? 'flag' }
-  const p = t?.assigneeId ? s.people.find((x) => x.id === t.assigneeId) : undefined
-  if (p) return { person: p, photo: p.photo }
-  // Своё дело: значок по смыслу («резина» → машина), иначе нейтральный значок дела, а не портфель сферы
   const topic = topicOf(`${r.title} ${t?.notes ?? ''}`)
-  if (topic) return { icon: topic }
+  if (topic) return { icon: topic, person: p }
   const sp = s.spaces.find((x) => x.id === t?.spaceId)
-  return { icon: sp?.type === 'family' || /дом|семь/i.test(sp?.name ?? '') ? 'home' : 'task' }
+  return { icon: sp?.type === 'family' || /дом|семь/i.test(sp?.name ?? '') ? 'home' : 'task', person: p }
+}
+
+/** Значок дела: нарисованный ИИ (SVG 32×32 из линий) или встроенный. Всегда чёрный на белом. */
+export function DealIcon({ glyph, icon, size }: { glyph?: string; icon?: string; size: number }) {
+  const clean = cleanGlyph(glyph)
+  if (clean) {
+    return <svg className="glyph" width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.6}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: clean }} />
+  }
+  const Icon = STORY_ICONS[icon ?? 'task'] ?? ListTodo
+  return <Icon size={size} strokeWidth={1.6} />
 }
 
 /**
- * Кольцо как в историях: яркая обводка — нужен ваш ход (сине-розовая) или застряло (жёлто-красная, с треугольником).
- * Спокойное дело — тонкое серое кольцо, на нём зелёная дуга прогресса. size — внешний диаметр.
+ * Кольцо дела: белый круг с чёрным значком, вокруг тонкая лаймовая шкала выполнения.
+ * Чёрная точка сверху — ваш ход, пунктир и «!» — застряло, маленький кружок с буквами снизу — у кого дело.
  */
-/** Цвет шкалы по состоянию: ваш ход — фиолетовый, застряло — оранжевый, идёт — зелёный. */
-const GAUGE: Record<string, [string, string]> = { you: ['#7B2FF7', '#F107A3'], stuck: ['#FF9500', '#FF2D55'], none: ['#00C9A7', '#12B76A'] }
-
-/**
- * Кольцо дела — шкала выполнения: дуга растёт от 0 до 100 % по мере того, как дело делается.
- * Цвет дуги — состояние (ваш ход, застряло, идёт), внизу на кольце — процент.
- */
-export function StoryRing({ it, s, size = 84, chip = true }: { it: LineItem; s: S; size?: number; chip?: boolean }) {
+export function StoryRing({ it, s, size = 76, chip = true }: { it: LineItem; s: S; size?: number; chip?: boolean }) {
   const r = it.ring
   const f = face(it, s)
-  const Icon = f.icon ? STORY_ICONS[f.icon] : null
-  const w = size >= 70 ? 3 : 2.5
+  const w = size >= 60 ? 3 : 2.5
   const rad = size / 2 - w / 2
-  const inner = size - 2 * w - 8
+  const inner = size - 2 * w - 6
   const pct = Math.max(0, Math.min(100, Math.round(r.pct)))
-  const [c1, c2] = GAUGE[r.flag] ?? GAUGE.none
-  const gid = `g${r.id.replace(/[^a-z0-9]/gi, '')}${size}`
   const len = C(rad)
   const arc = (len * pct) / 100
+  const stuck = r.flag === 'stuck'
   return (
-    <span className={`sring gauge f-${r.flag}`} style={{ width: size, height: size }} aria-hidden="true">
+    <span className={`sring gauge mono f-${r.flag}`} style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <defs><linearGradient id={gid} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={c1} /><stop offset="1" stopColor={c2} /></linearGradient></defs>
-        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={r.flag === 'none' ? '#EEEEF2' : `${c2}24`} strokeWidth={w} />
-        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={`url(#${gid})`} strokeWidth={w} strokeLinecap="round"
+        <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke={stuck ? '#CFCFD4' : '#EEEEF0'} strokeWidth={stuck ? 1.5 : w}
+          strokeDasharray={stuck ? '3 4' : undefined} />
+        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w} strokeLinecap="round"
           strokeDasharray={`${arc} ${len}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
       </svg>
-      <span className="sface" style={{ width: inner, height: inner, background: f.person ? faceBg(f.person.color) : ICON_BG[f.icon ?? 'work'] }}>
+      <span className="sface" style={{ width: inner, height: inner }}>
         {f.photo ? <img className="sphoto" src={f.photo} alt="" />
-          : f.person ? <span className="sini" style={{ fontSize: Math.round(inner * 0.32) }}>{initials(f.person.name)}</span>
-          : Icon ? <Icon size={Math.round(inner * 0.42)} color="#FFF" strokeWidth={2} /> : null}
+          : <DealIcon glyph={f.glyph} icon={f.icon} size={Math.round(inner * 0.5)} />}
       </span>
-      {chip && <span className={`spct f-${r.flag}`} style={{ background: `linear-gradient(90deg, ${c1}, ${c2})` }}>{pct}%</span>}
-      {r.flag === 'stuck' && (
-        <span className="sbadge stuck">
-          <svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.2l3.8 7H1.2z" fill="#FFF" /></svg>
+      {chip && r.flag === 'you' && <span className="sbadge you" />}
+      {chip && stuck && <span className="sbadge stuck">!</span>}
+      {chip && f.person && size >= 56 && (
+        <span className="swho" style={{ width: Math.round(size * 0.32), height: Math.round(size * 0.32), fontSize: Math.round(size * 0.13) }}>
+          {f.person.photo ? <img src={f.person.photo} alt="" /> : initials(f.person.name)}
         </span>
       )}
     </span>
@@ -151,7 +145,7 @@ export function FilterButton({ f, s, onOpen, onReset }: { f: StoryFilter; s: S; 
     return (
       <span className="fbtn on">
         <button className="fbtn-main" onClick={onOpen} aria-label={`Фильтр: дела с ${p?.name ?? ''}. Сменить`}>
-          {p && <span className="fav" style={{ background: p.color }}>{p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}</span>}
+          {p && <span className="fav" style={{ background: faceBg(p.color) }}>{p.photo ? <img src={p.photo} alt="" /> : initials(p.name)}</span>}
           С {withName(firstName(p?.name ?? ''))}
         </button>
         <button className="fbtn-x" onClick={onReset} aria-label="Показать все дела"><X size={16} strokeWidth={2.4} /></button>
@@ -163,7 +157,7 @@ export function FilterButton({ f, s, onOpen, onReset }: { f: StoryFilter; s: S; 
     return (
       <span className="fbtn on">
         <button className="fbtn-main" onClick={onOpen} aria-label={`Фильтр: группа ${g?.name ?? ''}. Сменить`}>
-          <span className="fav" style={{ background: g?.color }}>{g?.name.slice(0, 1).toUpperCase()}</span>
+          <span className="fav" style={{ background: faceBg() }}>{g?.name.slice(0, 1).toUpperCase()}</span>
           {g?.name ?? 'Группа'}
         </button>
         <button className="fbtn-x" onClick={onReset} aria-label="Показать все дела"><X size={16} strokeWidth={2.4} /></button>
@@ -208,7 +202,7 @@ export function FilterSheet({ f, s, people, onPick, onClose }: {
         <div className="frows">
           {s.groups.filter((g) => g.memberIds.length).map((g) => {
             const on = f.kind === 'group' && f.id === g.id
-            return <button key={g.id} className={`frow grp ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick({ kind: 'group', id: g.id })}><i style={{ background: g.color }} />{g.name}</button>
+            return <button key={g.id} className={`frow grp ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => onPick({ kind: 'group', id: g.id })}><i style={{ background: '#0B0B0C' }} />{g.name}</button>
           })}
         </div>
       )}
@@ -266,7 +260,7 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
             <li key={x.task.id} className={`tl-i ${st}`}>
               <span className="tl-dot" aria-hidden="true" />
               <span className="tl-t"><b>{x.task.title}</b><span>{q ? firstName(q.name) : 'Вы'}{x.task.due ? ` · ${fmtDue(x.task.due, false, now)}` : ''}</span></span>
-              {q && <span className="tl-av" style={{ background: q.color }}>{q.photo ? <img src={q.photo} alt="" /> : initials(q.name)}</span>}
+              {q && <span className="tl-av" style={{ background: faceBg(q.color) }}>{q.photo ? <img src={q.photo} alt="" /> : initials(q.name)}</span>}
             </li>
           )
         })}
@@ -288,8 +282,8 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
 
   const chat = t ? s.messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled').slice(-2) : []
   const pick = (key: string) => {
-    if (g) s.updateGoal(g.id, { icon: key })
-    else if (t) s.updateTask(t.id, { icon: key, photo: undefined })
+    if (g) s.updateGoal(g.id, { icon: key, glyph: '' })
+    else if (t) s.updateTask(t.id, { icon: key, glyph: '', photo: undefined })
     setPics(false)
   }
 
@@ -388,8 +382,10 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
           <div className="spics" role="group" aria-label="Картинка в кольце">
             {t && <PhotoPick className="spic photo" label="Своё фото в кольце" onPick={(url) => { s.updateTask(t.id, { photo: url }, 'Фото в кольце'); setPics(false) }}><Camera size={20} /></PhotoPick>}
             {t?.photo && <button className="spic photo" aria-label="Убрать фото" onClick={() => { s.updateTask(t.id, { photo: undefined }); setPics(false) }}><X size={20} /></button>}
+            {canDraw() && (t || g) && <button className="spic redraw" aria-label="Нарисовать значок заново" title="Нарисовать заново"
+              onClick={() => { if (g) requestGlyph('goal', g, true); else if (t) requestGlyph('task', t, true); s.say('Рисую новый значок под это дело'); setPics(false) }}><Sparkles size={20} strokeWidth={1.6} /></button>}
             {Object.entries(STORY_ICONS).map(([k, I]) => (
-              <button key={k} className="spic" style={{ background: ICON_BG[k] }} onClick={() => pick(k)} aria-label={`Картинка: ${k}`}><I size={20} color="#FFF" /></button>
+              <button key={k} className="spic" onClick={() => pick(k)} aria-label={`Картинка: ${k}`}><I size={20} strokeWidth={1.6} /></button>
             ))}
           </div>
         ) : (r.kind !== 'memo' && <button className="link muted" onClick={() => setPics(true)}>Фото или значок в кольце</button>)}

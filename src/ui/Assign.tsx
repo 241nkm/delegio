@@ -21,7 +21,7 @@ export function AssignSlot({ task: t }: { task: Task }) {
   const label = person ? `Исполнитель: ${person.name}. Поменять` : ai ? 'Делает ассистент. Поручить человеку' : 'Делаете вы. Поручить'
   return (
     <>
-      <button className={`aslot ${person ? 'them' : ai ? 'ai' : 'mine'}`} style={person ? { background: person.color } : undefined} onClick={() => setOpen(true)} aria-label={label} title={label}>
+      <button className={`aslot ${person ? 'them' : ai ? 'ai' : 'mine'}`} style={person ? { background: '#F1F1F3' } : undefined} onClick={() => setOpen(true)} aria-label={label} title={label}>
         {person ? initials(person.name) : ai ? 'А' : <UserRound size={16} strokeWidth={2.2} />}
       </button>
       {open && createPortal(<Picker task={t} onClose={() => setOpen(false)} />, document.body)}
@@ -61,7 +61,7 @@ export function Picker({ task: t, onClose }: { task: Task; onClose: () => void }
     const on = t.assigneeId === id
     return (
       <button className={`apick ${on ? 'on' : ''} ${best ? 'best' : ''}`} onClick={() => pick(id)} aria-pressed={on}>
-        <span className="apick-c" style={{ background: p.color }}>{initials(p.name)}</span>
+        <span className="apick-c" style={{ background: '#F1F1F3' }}>{initials(p.name)}</span>
         <span className="apick-t">
           <b>{p.name}</b>
           <span>{best ? 'Советую · ' : ''}{hint} · {how(id)}</span>

@@ -12,7 +12,9 @@ import { buildRings, doneToday, type RingInfo } from '../core/rings'
 import { buildZones, quickAct, QUICK_LABEL, type FlowGroup, type QuickAct } from '../core/zones'
 import { buildPosts, dayScore, type Post } from '../core/posts'
 import { buildStories, peopleWithDeals, withName, type StoryFilter } from '../core/stories'
-import { FilterButton, FilterSheet, StoryRing, StorySheet, StoryStrip } from './Story'
+import { FilterButton, FilterSheet, StorySheet, StoryStrip } from './Story'
+import { bornLine, DealBadge, StepList, stepsOf, WhoMark } from './DealCard'
+import { topicOf } from '../core/meaning'
 import { firstName, fmtDue, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import { Tag, TaskRing, useNow } from './kit'
@@ -448,28 +450,35 @@ function PostCard({ p, s, now }: { p: Exclude<Post, { kind: 'work' }>; s: Return
   const isDone = p.kind === 'done' || t?.status === 'done'
   const state = isDone ? 'done' : shown?.flag ?? 'none'
   const when = ago(p.at, now)
+  const by = person ? 'person' : t?.by === 'assistant' ? 'assistant' : 'me'
+  const nowText = !t ? undefined : t.status === 'review' || act === 'accept' ? 'Проверить и принять — вы' : shown?.why ? shown.why : person ? `Делает ${name}` : 'Ваш ход'
+  const st0 = t ? stepsOf(t, nowText) : { steps: [], done: 0, total: 0 }
+  const count = t?.checklist?.length ? `${st0.done} из ${st0.total}` : `${pct}%`
   return (
-    <article className={`dcard s-${state}`}>
-      <button className="dc-main" onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
-        {shown ? <StoryRing it={{ ring: shown } as LineItem} s={s} size={60} chip={false} /> : <span className="dc-noring" />}
-        <span className="dc-body">
-          <span className="dc-who"><b>{person ? person.name : 'Вы'}</b>{sp ? ` · ${sp.name}` : ''} · {when}{when === 'сейчас' || when === 'вчера' ? '' : ' назад'}</span>
-          <span className="dc-title">{t?.title ?? (p.kind === 'reply' ? p.text : '')}</span>
-          {p.kind === 'reply' && t && <span className="dc-quote">{p.text}</span>}
-          {isDone && <span className="dc-quote ok"><Check size={14} strokeWidth={3} /> {name} {verb}</span>}
-          {!isDone && shown && (
-            <span className="dc-prog">
-              <span className="dc-bar"><i style={{ width: `${Math.max(pct, 3)}%` }} /></span>
-              <span className="dc-pct">{pct}%</span>
-            </span>
-          )}
-          {!isDone && shown?.why && <span className="dc-why">{shown.why}</span>}
+    <article className={`dcard v8 s-${state}`}>
+      <div className="dc-head">
+        <WhoMark person={person} assistant={by === 'assistant'} />
+        <span className="dc-hw">
+          <b>{by === 'assistant' ? 'Ассистент' : person ? person.name : 'Вы'}</b>
+          <span>{t ? bornLine(t, now, by) : `${when}${when === 'сейчас' || when === 'вчера' ? '' : ' назад'}`}{sp ? ` · ${sp.name}` : ''}</span>
         </span>
+        <DealBadge t={t} icon={t ? topicOf(t.title) : undefined} />
+      </div>
+      <button className="dc-main v8" onClick={() => t && s.openTask(t.id)} aria-label={t ? `Открыть дело: ${t.title}` : 'Открыть'}>
+        <span className="dc-title">{t?.title ?? (p.kind === 'reply' ? p.text : '')}</span>
+        {shown && (
+          <>
+            <span className="dc-bar"><i style={{ width: `${Math.max(isDone ? 100 : pct, 3)}%` }} /></span>
+            <span className="dc-barl"><span>{isDone ? `${name} ${verb}` : count}</span>{t?.due && !isDone && <b>{fmtDue(t.due, t.hasTime, now)}</b>}</span>
+          </>
+        )}
+        <StepList steps={st0.steps} now={now} />
+        {p.kind === 'reply' && t && <span className="dc-quote v8"><small>{name} · {when}{when === 'сейчас' || when === 'вчера' ? '' : ' назад'}</small>{p.text}</span>}
       </button>
       {t && person && p.kind === 'reply' && !isDone && <PeopleReact t={t} person={person} since={p.at} />}
       {t && (
         <div className="dc-acts">
-          {act && act !== 'open' && !isDone && <button className="dc-cta" onClick={runAct}>{QUICK_LABEL[act]}</button>}
+          {act && act !== 'open' && !isDone && <button className={`dc-cta ${act === 'accept' ? 'lime' : ''}`} onClick={runAct}>{QUICK_LABEL[act]}</button>}
           {!isDone && !(person && p.kind === 'reply') && <button className="dc-btn" onClick={() => s.openTask(t.id)}><MessageCircle size={17} /> Ответить</button>}
           {person && <button className={`dc-btn ic ${thanked ? 'on' : ''}`} disabled={thanked} aria-label={thanked ? 'Спасибо сказано' : `Сказать ${name} спасибо`} onClick={() => s.tell(t.id, 'Спасибо!')}><Heart size={18} fill={thanked ? 'currentColor' : 'none'} /></button>}
         </div>
