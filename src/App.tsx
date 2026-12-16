@@ -110,7 +110,9 @@ export default function App() {
   const waiting = rings.filter((r) => r.flag !== 'none').length
   // Новый знак в кольце — повод для оповещения, если владелец их включил
   useEffect(() => {
-    const fresh = freshFlags(rings)
+    // Оповещаем только о том, что горит: решение со сроком меньше 3 часов или горящий срок. Остальное ждёт открытия приложения.
+    const soon = (r: (typeof rings)[number]) => !!r.hot || (r.flag === 'you' && !!r.due && new Date(r.due).getTime() - Date.now() < 3 * 3600e3)
+    const fresh = freshFlags(rings).filter(soon)
     if (data.settings.notify) fresh.slice(0, 3).forEach(notify)
   }, [rings, data.settings.notify])
   const inbox = data.inbox.filter((i) => !i.processed).length

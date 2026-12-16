@@ -23,7 +23,7 @@ import { AssignSlot } from './Assign'
 import { InstallCard } from './Install'
 import { LearnFeed, PeopleReact, WorkPost } from './Social'
 import { attention, nextUp, summary } from '../core/attention'
-import { AutoRow, FocusCard, HeaderSummary, QueueRow, TimeRow, useAccentCheck } from './focus'
+import { AutoRow, FocusCard, HeaderSummary, QueueRow, runAnswer, TimeRow, useAccentCheck } from './focus'
 
 const SWIPE = 84
 
@@ -301,6 +301,30 @@ export function Home() {
   const fresh = !!firstId && prevFirst.current !== undefined && prevFirst.current !== firstId
   useEffect(() => { prevFirst.current = firstId }, [firstId])
   useAccentCheck(firstId)
+  // На компьютере: J/K — следующее и предыдущее решение, Enter — основной ответ, E — открыть дело, Z — отменить
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (e.metaKey || e.ctrlKey || e.altKey || (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable))) return
+      const st = useStore.getState()
+      if (st.ui.taskId || st.ui.chatTaskId) return
+      const rows = [...document.querySelectorAll<HTMLElement>('.fsec .fcard, .fsec .qrow')]
+      const at = rows.indexOf(document.activeElement as HTMLElement)
+      const k = e.key.toLowerCase()
+      if (k === 'j' || k === 'о') { e.preventDefault(); rows[Math.min(rows.length - 1, at + 1)]?.focus() }
+      else if (k === 'k' || k === 'л') { e.preventDefault(); rows[Math.max(0, at - 1)]?.focus() }
+      else if (k === 'z' || k === 'я') { const t = st.ui.toast; if (t?.action?.label === 'Отменить') { e.preventDefault(); useStore.setState((x) => ({ ui: { ...x.ui, toast: null } })); t.action.run() } }
+      else if (k === 'e' || k === 'у' || e.key === 'Enter') {
+        const a = att.decide[Math.max(0, at)]
+        if (!a || (e.key === 'Enter' && at < 0 && document.activeElement !== document.body)) return
+        e.preventDefault()
+        if (e.key === 'Enter' && a.answers?.[0]) runAnswer(a, a.answers[0])
+        else if (a.taskId) st.openTask(a.taskId)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [att.decide])
 
   if (list) return <AllDeals onBack={() => setList(false)} space={filter.kind === 'space' ? filter.id : null} />
 

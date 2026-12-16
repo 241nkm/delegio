@@ -23,7 +23,7 @@ import { makeEmpty, makeSeed } from './seed'
 import type { CalEvent, Channel, Data, Goal, Group, Memo, MediaRef, Message, Person, Recur, Space, SpaceType, Task, TaskStatus } from './types'
 
 export type Tab = 'today' | 'projects' | 'people' | 'memory'
-export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings'
+export type MoreView = 'menu' | 'tasks' | 'outbox' | 'calendar' | 'money' | 'inbox' | 'week' | 'plans' | 'settings' | 'profile'
 
 /** Цель, которую ассистент сейчас раскладывает на план. */
 export interface FlowSeed {
