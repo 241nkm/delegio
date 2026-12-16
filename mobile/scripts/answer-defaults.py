@@ -13,6 +13,8 @@ import sys
 import time
 
 PROMPT_MARKS = ('?', '›', '❯', '(Y/n)', '(y/N)')
+# Вопросы, на которые Enter не отвечает (нужен вход в Apple): сразу останавливаемся, а не крутимся в цикле.
+STOP_MARKS = ('Apple ID:', 'Password', 'Please Enter A Valid Value')
 
 
 def main() -> int:
@@ -37,6 +39,11 @@ def main() -> int:
             sys.stdout.flush()
             tail = (tail + text)[-400:]
             last = time.time()
+            if any(m in tail for m in STOP_MARKS):
+                sys.stdout.write('\n[answer-defaults] EAS просит вход в Apple — останавливаю, ключ API не подошёл\n')
+                os.kill(pid, 15)
+                os.waitpid(pid, 0)
+                return 1
             continue
         # Тишина 3 с и на экране вопрос — жмём Enter (не чаще раза в 3 с)
         quiet = time.time() - last

@@ -10,6 +10,10 @@ on:
         description: Отправить в TestFlight после сборки
         type: boolean
         default: true
+      only_submit:
+        description: Не собирать заново, отправить последнюю готовую сборку
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-build
@@ -60,6 +64,7 @@ jobs:
       - name: Проект в Expo (создаётся при первом запуске)
         run: eas init --non-interactive --force
       - name: Сборка
+        if: ${{ !inputs.only_submit }}
         env:
           EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -68,4 +73,22 @@ jobs:
           # Первый раз EAS создаёт сертификат и профиль Apple — это бывает только в интерактивном режиме.
           # Запускаем в псевдотерминале, на вопросы отвечаем вариантом по умолчанию («да, создать»).
           CI: ''
-        run: python3 scripts/answer-defaults.py eas build --platform ios --profile production ${{ inputs.submit && '--auto-submit' || '' }}
+        run: python3 scripts/answer-defaults.py eas build --platform ios --profile production --wait
+      # Отправка отдельным шагом: ключ API прописываем в профиль отправки, тогда EAS не просит вход в Apple.
+      - name: Отправка в TestFlight
+        if: ${{ inputs.submit || inputs.only_submit }}
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          d = json.load(open('eas.json'))
+          d['submit']['production']['ios'].update({
+              'ascApiKeyPath': os.path.join(os.environ['RUNNER_TEMP'], 'asc.p8'),
+              'ascApiKeyId': os.environ['KEY_ID'],
+              'ascApiKeyIssuerId': os.environ['ISSUER_ID'],
+          })
+          json.dump(d, open('eas.json', 'w'), indent=2)
+          PY
+          eas submit --platform ios --profile production --latest --non-interactive --wait
