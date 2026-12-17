@@ -1,14 +1,14 @@
-// «Я»: имя, ключ ИИ (бесплатный Gemini на своём ключе), напоминания, данные на телефоне.
+// «Я»: имя, ключи ИИ (Gemini, DeepSeek, Groq, OpenRouter, Mistral — командой, как на сайте), напоминания, данные на телефоне.
 import Constants from 'expo-constants'
 import * as Linking from 'expo-linking'
 import { Check, KeyRound } from 'lucide-react-native'
 import { useState } from 'react'
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native'
-import { connectCloud, disconnectCloud, providerByKey, providerOf, useCloud } from '../../../src/ai/brain/cloud'
+import { allKeys, connectCloud, disconnectCloud, PROVIDERS, providerOf, ROLE_ABOUT, teamRoles, useCloud, type Provider } from '../../../src/ai/brain/cloud'
 import { useStore } from '../../../src/store'
 import { askPermission } from '../reminders'
 import { C, F, t } from '../theme'
-import { Btn } from './kit'
+import { Btn, Chip } from './kit'
 
 export function Me({ top, bottom }: { top: number; bottom: number }) {
   const settings = useStore((s) => s.settings)
@@ -54,30 +54,61 @@ export function Me({ top, bottom }: { top: number; bottom: number }) {
 function KeyCard() {
   const c = useCloud()
   const [key, setKey] = useState('')
-  const info = providerOf(c.prefs)
+  const keys = allKeys(c)
+  const [pick, setPick] = useState<Provider | null>(null)
+  const have = new Set(keys.map((k) => k.provider))
+  const list = PROVIDERS.filter((x) => x.id !== 'custom')
+  const adding = pick ?? (keys.length ? null : 'gemini')
+  const info = adding ? list.find((x) => x.id === adding) : undefined
+  const roles = keys.length ? teamRoles() : []
+  const connect = async () => {
+    if (!adding || !key.trim()) return
+    const ok = await connectCloud({ provider: adding, key: key.trim() })
+    if (ok) { setKey(''); setPick(null) }
+  }
   return (
     <View style={st.card}>
       <View style={st.line}>
         <View style={st.ki}><KeyRound size={20} color={C.ink} /></View>
         <View style={{ flex: 1 }}>
           <Text style={t.h3}>Умный ассистент</Text>
-          <Text style={t.small}>{c.prefs ? `Подключён: ${info?.label ?? c.prefs.provider}` : 'Бесплатный ключ Google Gemini: без карты, 2 минуты. Без ключа ассистент понимает только простые фразы.'}</Text>
+          <Text style={t.small}>{keys.length ? `Подключено ИИ: ${keys.length}. Работают командой: если у одного кончился лимит, подменяет другой.` : 'Подключите свой ключ ИИ: Gemini бесплатно и без карты, 2 минуты. Без ключа ассистент понимает только простые фразы.'}</Text>
         </View>
-        {c.prefs && <Check size={20} color={C.ink} />}
       </View>
-      {!c.prefs ? (
-        <>
-          <Pressable onPress={() => void Linking.openURL('https://aistudio.google.com/apikey')}>
-            <Text style={st.link}>1. Открыть страницу ключей Google и нажать «Create API key»</Text>
+
+      {roles.map(({ p, does }) => (
+        <View key={p.provider} style={st.krow}>
+          <Check size={18} color={C.ink} />
+          <View style={{ flex: 1 }}>
+            <Text style={st.kname}>{providerOf(p)?.label ?? p.provider}</Text>
+            <Text style={t.small}>{does}</Text>
+          </View>
+          <Pressable hitSlop={8} onPress={() => Alert.alert(`Отключить ${providerOf(p)?.label ?? p.provider}?`, 'Ключ удалится с этого телефона.', [{ text: 'Отмена', style: 'cancel' }, { text: 'Отключить', style: 'destructive', onPress: () => disconnectCloud(p.provider) }])}>
+            <Text style={st.off}>Отключить</Text>
           </Pressable>
-          <Text style={[t.small, { marginTop: 6 }]}>2. Скопировать ключ и вставить сюда:</Text>
-          <TextInput value={key} onChangeText={setKey} placeholder="Ключ" placeholderTextColor={C.muted} style={[st.in, { marginTop: 8 }]} autoCapitalize="none" autoCorrect={false} />
-          {c.checking && <View style={st.line}><ActivityIndicator color={C.ink} /><Text style={t.small}>{c.step}</Text></View>}
-          {!!c.error && !c.checking && <Text style={[t.small, { color: C.ink }]}>{c.error}</Text>}
-          <Btn kind="dark" label="Подключить" disabled={!key.trim() || c.checking} onPress={() => void connectCloud({ provider: providerByKey(key), key })} style={{ marginTop: 6 }} />
-        </>
-      ) : (
-        <Btn label="Отключить ключ" onPress={() => disconnectCloud()} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
+        </View>
+      ))}
+
+      <Text style={[t.small, { marginTop: 10 }]}>{keys.length ? 'Добавить ещё ИИ в команду:' : 'Какой ИИ подключить:'}</Text>
+      <View style={st.chips}>
+        {list.map((x) => (
+          <Chip key={x.id} label={`${x.label}${have.has(x.id) ? ' ✓' : ''}`} on={adding === x.id} onPress={() => { setPick(adding === x.id && keys.length ? null : x.id); setKey('') }} />
+        ))}
+      </View>
+
+      {info && (
+        <View style={{ marginTop: 8 }}>
+          <Text style={t.small}>{info.about}</Text>
+          {!!ROLE_ABOUT[info.id] && <Text style={[t.small, { color: C.ink2, marginTop: 4 }]}>В команде: {ROLE_ABOUT[info.id]}</Text>}
+          {info.steps.map((x, i) => <Text key={i} style={[t.small, { color: C.ink, marginTop: 6 }]}>{i + 1}. {x}</Text>)}
+          <Pressable onPress={() => void Linking.openURL(info.url)}>
+            <Text style={st.link}>Открыть страницу ключей {info.label}</Text>
+          </Pressable>
+          <TextInput value={key} onChangeText={setKey} placeholder={`Ключ ${info.label}`} placeholderTextColor={C.muted} style={[st.in, { marginTop: 10 }]} autoCapitalize="none" autoCorrect={false} />
+          {c.checking && <View style={[st.line, { marginTop: 6 }]}><ActivityIndicator color={C.ink} /><Text style={t.small}>{c.step}</Text></View>}
+          {!!c.error && !c.checking && <Text style={[t.small, { color: C.ink, marginTop: 6 }]}>{c.error}</Text>}
+          <Btn kind="dark" label={`Подключить ${info.label}`} disabled={!key.trim() || c.checking} onPress={() => void connect()} style={{ marginTop: 10 }} />
+        </View>
       )}
     </View>
   )
@@ -89,5 +120,9 @@ const st = StyleSheet.create({
   card: { borderWidth: 1, borderColor: C.line, borderRadius: 22, padding: 16, marginTop: 16, gap: 6 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   ki: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.lime, alignItems: 'center', justifyContent: 'center' },
+  krow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: C.line },
+  kname: { fontFamily: F.semibold, fontSize: 15, color: C.ink },
+  off: { fontFamily: F.medium, fontSize: 13, color: C.muted },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   link: { fontFamily: F.medium, fontSize: 14, color: C.ink, textDecorationLine: 'underline', marginTop: 8 },
 })
