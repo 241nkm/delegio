@@ -2,7 +2,7 @@
 import { Onest_400Regular, Onest_500Medium, Onest_600SemiBold, Onest_700Bold, useFonts } from '@expo-google-fonts/onest'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useMemo, useState } from 'react'
-import { View } from 'react-native'
+import { AppState, View } from 'react-native'
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { watchGlyphs } from '../../src/ai/brain/draw'
 import { watchTasks } from '../../src/ai/brain/enhance'
@@ -10,6 +10,7 @@ import { prepareDue } from '../../src/ai/brain/enhance'
 import { outboxOf } from '../../src/core/channels'
 import { initials } from '../../src/lib/format'
 import { useStore } from '../../src/store'
+import { startServerSync, syncNow } from '../../src/core/server'
 import { watchReminders } from './reminders'
 import { C } from './theme'
 import { DealChat } from './ui/DealChat'
@@ -40,13 +41,15 @@ function Main() {
 
   // Фоновая работа ассистента: напоминания исполнителям, шаги плана, ответы бота, подготовка по ключу ИИ
   useEffect(() => {
-    if (!started) { started = true; watchTasks(); watchGlyphs() }
+    // Связь с родными и командой через сервер: поручения, ответы, общий чат шага, ИИ в фоне
+    if (!started) { started = true; watchTasks(); watchGlyphs(); startServerSync() }
+    const app = AppState.addEventListener('change', (st) => { if (st === 'active') void syncNow() })
     const a = useStore.getState
     const beat = () => { a().tick(); void a().pollBot(); prepareDue() }
     beat()
     const id = setInterval(beat, 5000)
     const stop = watchReminders((x) => { setTab('home'); setTarget(x) })
-    return () => { clearInterval(id); stop() }
+    return () => { clearInterval(id); stop(); app.remove() }
   }, [])
 
   if (!onboarded) return <Onboarding top={ins.top} bottom={ins.bottom} />

@@ -1,5 +1,6 @@
 // Лист дела: кольцо, почему стоит знак и решение, срок, кто делает, шаги, переписка, «Готово» и «Удалить».
-import { Check, MessageCircle, Plus, Send, Trash2 } from 'lucide-react-native'
+import { Check, MessageCircle, Plus, Send, Sparkles, Trash2 } from 'lucide-react-native'
+import { SharedBox, ReviewCard } from './Roles'
 import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { addDays } from '../../../src/ai/dates'
@@ -8,7 +9,7 @@ import { projectSteps } from '../../../src/core/line'
 import { projectStats, whereNow } from '../../../src/core/projects'
 import { goalRing, taskRing } from '../../../src/core/rings'
 import { firstName, fmtDate, fmtDue, fmtTime } from '../../../src/lib/format'
-import { messageState, useStore } from '../../../src/store'
+import { chatPersonOf, messageState, useStore } from '../../../src/store'
 import { C, F, t } from '../theme'
 import { Avatar, Bar, Btn, Chip, Sheet } from './kit'
 import { RingFace } from './Ring'
@@ -38,6 +39,7 @@ function TaskBody({ id, onClose }: { id: string; onClose: () => void }) {
   if (!task) return <Text style={t.small}>Дело удалено</Text>
   const ring = taskRing(task, state, now)
   const p = state.people.find((x) => x.id === task.assigneeId)
+  const cp = chatPersonOf(state.people, task)
   const stage = p ? stageOf(task, state, now) : null
   const msgs = state.messages.filter((m) => m.taskId === task.id && m.state !== 'cancelled')
   const dec = task.decision
@@ -58,6 +60,8 @@ function TaskBody({ id, onClose }: { id: string; onClose: () => void }) {
         </View>
       </View>
       <Bar pct={ring.pct} />
+      {task.share && <SharedBox task={task} />}
+      {task.review && !task.review.answer && task.review.by !== 'me' && task.status !== 'done' && <ReviewCard task={task} />}
 
       {(!!ring.why || stage) && (
         <View style={st.why}>
@@ -122,6 +126,12 @@ function TaskBody({ id, onClose }: { id: string; onClose: () => void }) {
         </View>
       )}
 
+      {!p && cp && (
+        <Btn kind="dark" label={`Чат с ${firstName(cp.name)}${msgs.length ? ` · ${msgs.length}` : ''}`} icon={<MessageCircle size={16} color={C.lime} />} onPress={() => { onClose(); setTimeout(() => useStore.getState().openChat(task.id), 350) }} style={{ marginTop: 18, alignSelf: 'flex-start' }} />
+      )}
+      {!cp && task.by !== 'assistant' && (
+        <Btn label={`Спросить ассистента${msgs.length ? ` · ${msgs.length}` : ''}`} icon={<Sparkles size={16} color={C.ink} />} onPress={() => { onClose(); setTimeout(() => useStore.getState().openChat(task.id), 350) }} style={{ marginTop: 18, alignSelf: 'flex-start' }} />
+      )}
       {p && (
         <>
           <Btn kind="dark" label={`Чат с ${firstName(p.name)}${msgs.length ? ` · ${msgs.length}` : ''}${msgs.some((m) => m.from === 'them' && !m.seen) ? ' · новое' : ''}`} icon={<MessageCircle size={16} color={C.lime} />} onPress={() => { onClose(); setTimeout(() => useStore.getState().openChat(task.id), 350) }} style={{ marginTop: 18, alignSelf: 'flex-start' }} />

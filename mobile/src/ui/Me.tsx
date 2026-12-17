@@ -1,5 +1,5 @@
 // «Я»: силы ассистента (ключи ИИ уровнями), самостоятельность, вы и рабочий день, напоминания, Telegram-бот, данные.
-// Место для «Семья и команда» и «ИИ в фоне» — сразу после «Сил ассистента» (переносит пакет правок).
+// Сразу после «Сил ассистента»: «Семья и команда», «ИИ в фоне», «Вход и защита» (Family.tsx).
 import Constants from 'expo-constants'
 import * as Linking from 'expo-linking'
 import { Send } from 'lucide-react-native'
@@ -12,6 +12,7 @@ import { askPermission } from '../reminders'
 import { C, F, t } from '../theme'
 import { Btn, Chip } from './kit'
 import { Powers } from './Powers'
+import { BgCard, FamilyCard, SecurityCard } from './Family'
 
 const LEVELS: [Autonomy, string, string][] = [
   [0, 'Спроси меня', 'Ничего не готовлю к отправке без вашего «да»: показываю сообщение и жду.'],
@@ -49,6 +50,9 @@ export function Me({ top, bottom }: { top: number; bottom: number }) {
       <Text style={t.h1}>Я</Text>
 
       <Powers />
+      <FamilyCard />
+      <BgCard />
+      <SecurityCard />
 
       <View style={st.card}>
         <Text style={t.h3}>Самостоятельность ассистента</Text>
