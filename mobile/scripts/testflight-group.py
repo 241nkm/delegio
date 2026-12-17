@@ -39,11 +39,16 @@ def call(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
 
 
 def main() -> int:
+    # NEWER_THAN: номер предыдущей сборки. Ждём именно новую, иначе Apple ещё не показал её
+    # и скрипт добавил бы в группу старую (так было со сборкой 6).
+    newer = int(os.environ.get('NEWER_THAN') or 0)
     build = None
-    for _ in range(60):  # до 30 минут
+    for _ in range(80):  # до 40 минут
         code, res = call('GET', f'/builds?filter[app]={APP_ID}&sort=-uploadedDate&limit=1')
         if code != 200 or not res.get('data'):
             print('Сборка ещё не видна в App Store Connect', code)
+        elif int(res['data'][0]['attributes'].get('version') or 0) <= newer:
+            print(f"Новая сборка ещё не видна (последняя {res['data'][0]['attributes'].get('version')})")
         else:
             b = res['data'][0]
             state = b['attributes'].get('processingState')
@@ -56,7 +61,7 @@ def main() -> int:
                 return 1
         time.sleep(30)
     if not build:
-        print('Apple обрабатывает сборку дольше 30 минут: добавьте её в группу позже')
+        print('Apple обрабатывает сборку дольше 40 минут: добавьте её в группу позже')
         return 1
     code, res = call('POST', f'/betaGroups/{GROUP_ID}/relationships/builds', {'data': [{'type': 'builds', 'id': build['id']}]})
     print('Добавлена в группу «Тест по ссылке»' if code in (200, 204) else f'Группа: {code} {res}')
@@ -69,5 +74,15 @@ def main() -> int:
     return 0
 
 
+def record() -> int:
+    """Запоминает номер последней сборки до начала новой (для NEWER_THAN)."""
+    code, res = call('GET', f'/builds?filter[app]={APP_ID}&sort=-uploadedDate&limit=1')
+    last = res['data'][0]['attributes'].get('version') if code == 200 and res.get('data') else '0'
+    print(f'Последняя сборка до запуска: {last}')
+    with open(os.environ['GITHUB_ENV'], 'a') as f:
+        f.write(f'NEWER_THAN={last}\n')
+    return 0
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(record() if '--record' in sys.argv else main())

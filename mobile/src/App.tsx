@@ -54,7 +54,7 @@ function Main() {
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      {tab === 'home' && <Home {...pad} onNew={() => setInput('text')} onOpen={(r) => setTarget(r.goalId && !r.taskId ? { goalId: r.goalId } : r.goalId ? { goalId: r.goalId } : r)} />}
+      {tab === 'home' && <Home {...pad} onNew={() => setInput('text')} onPowers={() => setTab('me')} onOpen={(r) => setTarget(r.goalId && !r.taskId ? { goalId: r.goalId } : r.goalId ? { goalId: r.goalId } : r)} />}
       {tab === 'people' && <People {...pad} />}
       {tab === 'outbox' && <Outbox {...pad} />}
       {tab === 'me' && <Me {...pad} />}

@@ -67,6 +67,14 @@ jobs:
           echo "EXPO_ASC_API_KEY_PATH=$RUNNER_TEMP/asc.p8" >> "$GITHUB_ENV"
       - name: Проект в Expo (создаётся при первом запуске)
         run: eas init --non-interactive --force
+      - name: Номер последней сборки в App Store Connect
+        if: ${{ !inputs.only_group && (inputs.submit || inputs.only_submit) }}
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]'
+          python3 scripts/testflight-group.py --record
       - name: Сборка
         if: ${{ !inputs.only_submit && !inputs.only_group }}
         env:

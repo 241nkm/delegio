@@ -3,7 +3,7 @@
 // Дело — Сам / Поручить / Разложить на карту → срок → записать. Как Bar.tsx на сайте.
 import { ArrowRight, Bell, Calendar, Map, Mic, Square, User } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { cloudReady } from '../../../src/ai/brain/cloud'
 import { prefetchQuestions } from '../../../src/ai/brain/goal'
 import { addDays } from '../../../src/ai/dates'
@@ -69,7 +69,9 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const [spoke, setSpoke] = useState(false)
   // «Назад к тексту» из разбора на несколько дел: для этого текста разбор больше не показываем
   const [noDump, setNoDump] = useState('')
-  const v = useVoice((said, final) => { setText(said); if (final) setSpoke(true) })
+  const v = useVoice((said, final) => { setText(said); if (final) setSpoke(true) }, { long: true })
+  const tail = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0
 
   useEffect(() => {
     if (!open) return
@@ -143,7 +145,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   }, [open, remind, spoke, v.listening, at, placeOnly])
 
   const mic = (
-    <Pressable onPress={() => (v.listening ? v.stop() : void v.start())} style={[st.mic, v.listening && { backgroundColor: C.ink }]} accessibilityLabel={v.listening ? 'Остановить запись' : 'Сказать голосом'}>
+    <Pressable onPress={() => (v.listening ? v.stop() : void v.start(text))} style={[st.mic, v.listening && { backgroundColor: C.ink }]} accessibilityLabel={v.listening ? 'Остановить запись' : 'Сказать голосом'}>
       {v.listening ? <Square size={16} color={C.lime} fill={C.lime} /> : <Mic size={20} color={C.ink} />}
     </Pressable>
   )
@@ -151,12 +153,20 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   return (
     <Sheet open={open} onClose={close}>
       <View style={st.input}>
-        <TextInput
-          ref={input} value={text} onChangeText={setText} placeholder={v.listening ? 'Слушаю…' : 'Что сделать, кому и когда?'} placeholderTextColor={C.muted}
-          multiline style={st.inputT} returnKeyType="done" blurOnSubmit onSubmitEditing={submit}
-        />
+        {v.listening && text.length > 90 ? (
+          // Длинная диктовка: текст растёт вниз и сам прокручивается к последним словам
+          <ScrollView ref={tail} style={st.long} onContentSizeChange={() => tail.current?.scrollToEnd({ animated: true })} keyboardShouldPersistTaps="handled">
+            <Pressable onPress={() => { v.stop(); setTimeout(() => input.current?.focus(), 300) }}><Text style={st.inputT}>{text}</Text></Pressable>
+          </ScrollView>
+        ) : (
+          <TextInput
+            ref={input} value={text} onChangeText={setText} placeholder={v.listening ? 'Слушаю…' : 'Что сделать, кому и когда?'} placeholderTextColor={C.muted}
+            multiline scrollEnabled style={[st.inputT, { maxHeight: 220 }]} returnKeyType={words > 25 ? 'default' : 'done'} blurOnSubmit={words <= 25} onSubmitEditing={words <= 25 ? submit : undefined}
+          />
+        )}
         {mic}
       </View>
+      {words > 25 && <Text style={st.wc}>{words} слов{v.listening ? ' · слушаю дальше, нажмите ■, когда закончите' : ' · разберу на отдельные дела'}</Text>}
       {!!v.error && <Text style={st.err}>{v.error}</Text>}
 
       {grp && (
@@ -254,6 +264,8 @@ function Opt({ icon, title, hint, on, rec, onPress }: { icon: React.ReactNode; t
 
 const st = StyleSheet.create({
   input: { borderWidth: 1.5, borderColor: C.ink, borderRadius: 20, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  long: { flex: 1, maxHeight: 220, paddingVertical: 10 },
+  wc: { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 6, marginLeft: 4 },
   inputT: { flex: 1, fontFamily: F.regular, fontSize: 17, lineHeight: 23, color: C.ink, minHeight: 44, paddingTop: 10, paddingBottom: 10 },
   mic: { width: 42, height: 42, borderRadius: 21, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   err: { fontFamily: F.regular, fontSize: 13, color: C.ink2, marginTop: 8 },

@@ -8,6 +8,7 @@ import { buildDone, doneCount } from '../../../src/core/posts'
 import { buildStories } from '../../../src/core/stories'
 import { buildZones } from '../../../src/core/zones'
 import { firstName, fmtDue, plural } from '../../../src/lib/format'
+import { allKeys, useCloud } from '../../../src/ai/brain/cloud'
 import { useStore } from '../../../src/store'
 import type { Task } from '../../../src/types'
 import { C, F, t } from '../theme'
@@ -17,8 +18,9 @@ import { useNow } from './useNow'
 
 type Open = (r: { taskId?: string; goalId?: string; memoId?: string }) => void
 
-export function Home({ top, bottom, onNew, onOpen }: { top: number; bottom: number; onNew: () => void; onOpen: Open }) {
+export function Home({ top, bottom, onNew, onOpen, onPowers }: { top: number; bottom: number; onNew: () => void; onOpen: Open; onPowers?: () => void }) {
   const state = useStore()
+  const noAi = allKeys(useCloud()).length === 0
   const now = useNow()
   const [all, setAll] = useState(false)
   const [doneOpen, setDoneOpen] = useState(false)
@@ -45,6 +47,12 @@ export function Home({ top, bottom, onNew, onOpen }: { top: number; bottom: numb
             <Text style={s.demoBT}>Начать своё</Text>
           </Pressable>
         </View>
+      )}
+      {!demo && noAi && onPowers && (
+        <Pressable style={s.demo} onPress={onPowers} accessibilityRole="button">
+          <Text style={s.demoT}>Откройте первую силу ассистента: с ИИ он понимает любые фразы и сам строит планы</Text>
+          <View style={s.demoB}><Text style={s.demoBT}>Открыть</Text></View>
+        </Pressable>
       )}
       <HeaderSummary decide={att.decide} summary={sum} />
 
