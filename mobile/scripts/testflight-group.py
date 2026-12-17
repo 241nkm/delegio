@@ -71,6 +71,14 @@ def main() -> int:
     else:
         errs = [e.get('detail', '') for e in res.get('errors', [])]
         print(f'Бета-проверка: {code} {errs}')
+    # Что Apple думает о сборке сейчас: уже на проверке, одобрена или чего-то ждёт (например, экспортного соответствия)
+    code, res = call('GET', f"/builds/{build['id']}/buildBetaDetail")
+    if code == 200:
+        a = res.get('data', {}).get('attributes', {})
+        print(f"Состояние для тестировщиков: внешние {a.get('externalBuildState')}, внутренние {a.get('internalBuildState')}")
+    code, res = call('GET', f"/builds/{build['id']}?fields[builds]=usesNonExemptEncryption,processingState,expired")
+    if code == 200:
+        print(f"Сборка: {res.get('data', {}).get('attributes')}")
     return 0
 
 
