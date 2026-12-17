@@ -12,13 +12,15 @@ import { goalActive, goalName } from '../core/projects'
 import { decideOf } from '../core/attention'
 import { ChatCount, Mark } from './focus'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
-import { channelName, useStore } from '../store'
+import { channelName, chatPersonOf, useStore } from '../store'
 import type { Prepared, Task } from '../types'
 import { Check, OwnerLabel, SendButtons, Sheet, StageTrack, TaskRing, useNow, type OwnerOption } from './kit'
 import { stageOf } from '../core/delegation'
 import { PLACE_NAME, PLACE_NEAR } from '../core/place'
 import { rememberPlace } from './Places'
 import { BrainHelp } from './BrainHelp'
+import { CrewBlock, NeedTable, ReviewCard, StepOptions, stepAddress } from './StepCabinet'
+import { isTeam } from '../core/team'
 
 function preparedText(p: Prepared): string {
   if (p.kind === 'text') return p.text ?? ''
@@ -62,6 +64,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const spaces = useStore((s) => s.spaces)
   const a = useStore.getState
   const person = people.find((p) => p.id === t.assigneeId)
+  // С кем чат: исполнитель моего поручения или тот, кто поручил мне
+  const chatWith = chatPersonOf(people, t)
   const [note, setNote] = useState('')
   const [answer, setAnswer] = useState('')
   const [draft, setDraft] = useState(t.decision?.kind === 'draft' ? t.decision.draft : '')
@@ -99,6 +103,10 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const fix = !done && !d && ring.flag !== 'none'
   const stage = stageOf(t, { people, messages }, now)
   const thread = messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled').sort((x, y) => x.at.localeCompare(y.at)).slice(-30)
+  const lastAuthor = (m: (typeof thread)[number]) => {
+    const id = m.authorId ?? (m.from === 'them' ? m.personId : 'me')
+    return id === 'me' ? 'Вы: ' : id === 'assistant' ? 'Ассистент: ' : `${firstName(people.find((p) => p.id === id)?.name ?? '')}: `
+  }
   const said = (text: string) => person && a().incoming(person.id, text, t.id)
   const setDue = (date: string, time: string) => a().updateTask(t.id, fromDateTimeInput(date, time))
 
@@ -107,12 +115,13 @@ export function TaskSheet({ task: t }: { task: Task }) {
       <div>
         <textarea ref={titleRef} className={`title-inp ${done && !ai ? 'strike' : ''}`} rows={1} value={t.title} onChange={(e) => a().updateTask(t.id, { title: e.target.value.replace(/\n/g, ' ') })} aria-label="Название дела" />
         <div className="small muted">
-          {goal ? <>Проект: <button className="link" style={{ padding: 0, fontWeight: 500 }} onClick={() => a().openGoal(goal.id)}>{goal.title}</button>{t.phase ? ` · этап «${t.phase}»` : ''}</> : null}
+          {goal ? <><button className="link" style={{ padding: 0, fontWeight: 500 }} onClick={() => a().openGoal(goal.id)}>{stepAddress(t, tasks, goal.title)}</button>{t.phase ? ` · этап «${t.phase}»` : ''}</> : null}
           {!goal && (done ? 'Готово' : isOverdue(t, now) ? <span className="bad">Срок прошёл</span> : t.due ? `Срок: ${fmtDue(t.due, t.hasTime, now)}` : t.place ? `Напомню ${PLACE_NEAR[t.place]}` : 'Без срока')}
         </div>
       </div>
 
       {t.share && <SharedBox task={t} />}
+      {t.review && !t.review.answer && t.review.by !== 'me' && !done && <ReviewCard task={t} />}
       {t.share?.role === 'assignee' && <p className="tiny muted" style={{ margin: 0 }}>Поручено через AI Assist Pro</p>}
 
       {t.place && !done && (
@@ -140,7 +149,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
           <span className="label">Где поручение</span>
           <StageTrack info={stage} />
           <span className="small" style={{ color: 'var(--text2)' }}>{stage.text}</span>
-          {person && !person.tgChat && (stage.stage === 'sent' || stage.stage === 'taken') && (
+          {person && !person.tgChat && !t.share && (stage.stage === 'sent' || stage.stage === 'taken') && (
             <div className="row">
               <span className="tiny muted" style={{ flex: '1 1 100%' }}>Ответ пришёл лично или в мессенджере? Отметьте его:</span>
               {stage.stage === 'sent' && <button className="btn line" onClick={() => said('Взял в работу')}>Взято в работу</button>}
@@ -224,6 +233,9 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
+      {!ai && t.share?.role !== 'assignee' && <CrewBlock task={t} />}
+      {!ai && <NeedTable task={t} />}
+
       {t.prepared && <PreparedBlock p={t.prepared} mine={ai || /^основа/.test(t.prepared.title)} />}
       {!ai && !done && <BrainHelp task={t} />}
 
@@ -281,12 +293,12 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {person && (
+      {!ai && (
         <div className="field">
           <button className="chat-open" onClick={() => a().openChat(t.id)}>
             <span className="grow">
-              <b>Чат с {firstName(person.name)}{thread.length ? ` · ${thread.length}` : ''}</b>
-              <span className="tiny muted">{thread.length ? `${thread[thread.length - 1].from === 'them' ? firstName(person.name) + ': ' : 'Вы: '}${thread[thread.length - 1].text || 'вложение'}` : 'Текст, фото, видео, файлы и голосовые'}</span>
+              <b>{isTeam(t) ? 'Общий чат шага' : chatWith ? `Чат с ${firstName(chatWith.name)}` : 'Спросить ассистента'}{thread.length ? ` · ${thread.length}` : ''}</b>
+              <span className="tiny muted">{thread.length ? `${lastAuthor(thread[thread.length - 1])}${thread[thread.length - 1].text || 'вложение'}` : chatWith ? 'Текст, фото, файлы, голосовые; ассистент тоже на связи' : 'Знает весь проект: что сделать первым, что написать, где найти'}</span>
             </span>
             <ChatCount taskId={t.id} />
           </button>
@@ -300,7 +312,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {person && !done && (full || !person.tgChat) && (
+      {person && !done && !t.share && (full || !person.tgChat) && (
         <div className="field">
           <span className="label">Ответ человека</span>
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (reply.trim()) { a().incoming(person.id, reply, t.id); setReply('') } }}>
@@ -318,6 +330,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
+      {full && !done && !ai && <StepOptions task={t} />}
       {full && !done && <MoveRow task={t} />}
 
       <div className="row" style={{ justifyContent: 'space-between' }}>

@@ -20,8 +20,9 @@ import { groupHit, membersOf } from '../core/groups'
 import { rememberPlace } from './Places'
 import { mergeSense, senseOf, SENSE_SCHEMA, SENSE_SYSTEM, type BrainSense } from '../ai/sense'
 import { askJson, useSmart } from '../ai/brain/engine'
-import { doBase } from '../ai/brain/enhance'
-import { cloudReady, PROVIDERS, useLastCall } from '../ai/brain/cloud'
+import { doBase, prefetchHelp } from '../ai/brain/enhance'
+import { memoGet, memoSet } from '../ai/brain/speed'
+import { cloudReady, PROVIDERS, useLastCall, warmCloud } from '../ai/brain/cloud'
 import { prefetchQuestions } from '../ai/brain/goal'
 
 export interface Recognition {
@@ -132,6 +133,14 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const [spoke, setSpoke] = useState(false)
   const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
+  // Длинная диктовка: строка растёт до ~9 строк, дальше прокручивается и держит в виду последние слова
+  useEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 9 * 22 + 16) + 'px'
+    if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight
+  })
   const rec = useRef<Recognition | null>(null)
   const timer = useRef<number | undefined>(undefined)
   // Запись идёт, пока человек сам её не закончит: паузы на подумать её не обрывают.
@@ -316,9 +325,17 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   useEffect(() => {
     if (!title || listening || !brainOn) return
     let live = true
+    // Эту фразу недавно уже понимали — ответ из памяти сразу, без запроса
+    const known = memoGet<BrainSense>('sense', title)
+    if (known) { setThink({ title, b: known, ms: 0 }); return }
     const id = window.setTimeout(() => {
       const t0 = performance.now()
-      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 700, timeoutMs: 30000, fast: true }).then((b) => { if (live) setThink({ title, b, ms: Math.round(performance.now() - t0), by: useLastCall.getState().provider }) })
+      // Помощь по делу начинаем готовить тут же: к нажатию «Записать» она часто уже готова
+      prefetchHelp(title)
+      void askJson<BrainSense>(SENSE_SYSTEM, `Дело: ${title}`, SENSE_SCHEMA, { maxTokens: 700, timeoutMs: 30000, fast: true }).then((b) => {
+        if (b) memoSet('sense', title, b)
+        if (live) setThink({ title, b, ms: Math.round(performance.now() - t0), by: useLastCall.getState().provider })
+      })
     }, 700)
     return () => { live = false; window.clearTimeout(id) }
   }, [title, listening, brainOn])
@@ -497,7 +514,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
           ) : (
             <textarea
               id="cmd" ref={input} value={text} autoComplete="off" enterKeyHint="send" rows={2}
-              onChange={(e) => { setText(e.target.value); setSpoke(false) }}
+              onChange={(e) => { setText(e.target.value); setSpoke(false); warmCloud() }}
+              onFocus={() => warmCloud()}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
               placeholder="Что, кому и когда"
             />
@@ -511,6 +529,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
             aria-label={listening ? 'Закончить запись' : text.trim() ? 'Надиктовать заново: нажмите или держите' : 'Сказать голосом: нажмите или держите'}><Mic size={22} strokeWidth={1.9} /></button>
         </div>
         <div className="under">
+          {listening && text.trim().split(/\s+/).length > 12 && <span className="tiny muted">{text.trim().split(/\s+/).length} слов · слушаю дальше</span>}
           {grp && !listening ? (
             <span className="heard"><b>Всей группе «{grp.group.name}»</b> · {grpCount} {plural(grpCount, ['человек', 'человека', 'человек'])} · {grpWhen}</span>
           ) : dump ? (
@@ -521,7 +540,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
                 <b>{project ? 'Проект' : heard.kind === 'Дело' && sense?.delegate === false && !sense.deadline ? 'Для себя' : heard.kind}</b>
                 {project && sense?.note ? ` · ${sense.note.replace(/^Проект\s+/, '')}` : heard.text && !(sense?.delegate === false && !sense.deadline && heard.text === 'вам · без срока') ? ` · ${heard.text}` : ''}
                 {!project && sense?.note && think?.title === title && <span className="sense-note">{sense.note}</span>}
-                {think?.title === title && think.b && think.ms !== undefined && <span className="sense-by">{think.by ? `${PROVIDERS.find((x) => x.id === think.by)?.label.replace('Google ', '')} · ` : ''}{(think.ms / 1000).toFixed(1).replace('.', ',')} с</span>}
+                {think?.title === title && think.b && think.ms !== undefined && <span className="sense-by">{think.by ? `${PROVIDERS.find((x) => x.id === think.by)?.label.replace('Google ', '')} · ` : ''}{think.ms === 0 ? 'из памяти' : `${(think.ms / 1000).toFixed(1).replace('.', ',')} с`}</span>}
                 {thinking && <span className="sense-think"><i className="dots" aria-hidden="true"><b /><b /><b /></i> думаю, чем помочь…</span>}
                 {!thinking && brainOn && think?.title === title && !think.b && <span className="sense-think">Помощник сейчас не ответил, записываю по правилам</span>}
               </span>

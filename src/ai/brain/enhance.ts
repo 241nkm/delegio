@@ -4,14 +4,41 @@
 // Подписка на хранилище, а не правка каждого места, где создаются дела: так ни одно новое дело не пропадёт.
 
 import { create } from 'zustand'
-import { useStore } from '../../store'
+import { setAssistantReply, useStore } from '../../store'
 import type { Prepared, Task } from '../../types'
 import { fmtDue, uid } from '../../lib/format'
 import { sphereOf } from '../parser'
 import { askJson, askText, brainReady, useBrain } from './engine'
 import { ANY_OFFER, execPrompt, liveBase, offerFor, preparedOf, readExec, workOf } from './executor'
 import { gather, queryOf, sourcesBlock, type Source } from './web'
+import { stepContext } from './context'
+import { blockedBy } from '../../core/team'
 import { readTaskAnswer, SPACE_TYPE, TASK_SCHEMA, taskPrompt, type TaskBrainResult } from './task'
+import { roomy } from './cloud'
+import { depthOf, memoGet, memoSet, normText } from './speed'
+
+// ───── Помощь по делу заранее ─────
+// Пока человек печатает, ассистент уже готовит помощь по этой фразе: к моменту, когда дело записано, она часто готова.
+// Только на платном главном ИИ (DeepSeek): бесплатные лимиты на догадки не тратим.
+const early = new Map<string, { at: number; p: Promise<unknown> }>()
+
+const helpOpts = (title: string, background?: boolean) => {
+  // Простые дела — быстрой моделью, важные — сильной: думать там, где это нужно
+  const deep = depthOf(title) === 'deep'
+  return { maxTokens: 600, quick: true, fast: !deep, background, profile: true, use: 'parse' as const }
+}
+
+/** Начать готовить помощь по фразе, которую человек сейчас печатает. */
+export function prefetchHelp(title: string) {
+  const t = title.trim()
+  if (t.length < 6 || !brainReady() || !roomy() || memoGet('help', t)) return
+  const k = normText(t)
+  const hit = early.get(k)
+  if (hit && Date.now() - hit.at < 120_000) return
+  const { system, user } = taskPrompt({ title: t })
+  early.set(k, { at: Date.now(), p: askJson(system, user, TASK_SCHEMA, helpOpts(t)) })
+  if (early.size > 12) early.delete(early.keys().next().value as string)
+}
 
 /** Дела, которые уже были, когда приложение открылось, или уже прошли через модель. */
 const seen = new Set<string>()
@@ -69,23 +96,35 @@ export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boo
   const t = s.tasks.find((x) => x.id === taskId)
   if (!t || !brainReady()) return false
   const person = s.people.find((p) => p.id === t.assigneeId)
+  const context = stepContext(t, s)
   const { system, user } = taskPrompt({
     title: t.title,
     notes: t.notes,
     assignee: person ? `${person.name}${person.role ? `, ${person.role}` : ''}` : undefined,
     due: t.due ? fmtDue(t.due, t.hasTime) : undefined,
+    context,
   })
-  const r = readTaskAnswer(await askJson(system, user, TASK_SCHEMA, { maxTokens: 600, quick: true, background: o.background, profile: true, use: 'parse' }))
+  // То же дело недавно уже разбирали — ответ из памяти сразу; заранее начатый ответ (пока печатал) — берём его
+  const plain = !t.notes?.trim() && !person && !o.force && !context
+  const k = normText(t.title)
+  const pre = plain ? early.get(k) : undefined
+  const remembered = plain ? memoGet<unknown>('help', t.title) : undefined
+  if (pre) early.delete(k)
+  const raw = remembered ?? (pre && Date.now() - pre.at < 120_000 ? await pre.p.catch(() => null) : null) ?? await askJson(system, user, TASK_SCHEMA, o.force || context ? { ...helpOpts(t.title, o.background), maxTokens: 1200, quick: false, fast: false } : helpOpts(t.title, o.background)).catch(() => null)
+  const r = readTaskAnswer(raw as Parameters<typeof readTaskAnswer>[0])
+  if (r?.prepared && plain && !remembered) memoSet('help', t.title, raw)
   const now = useStore.getState()
   const fresh = now.tasks.find((x) => x.id === taskId)
   if (!fresh) return false
-  if (!r || (!r.prepared && !o.force)) {
-    if (!o.quiet) now.say('Не получилось придумать помощь по этому делу. Попробуйте описать его подробнее')
+  // Нажали «Помоги» — никогда не молчим: если не вышло, говорим и даём повторить
+  const fail = () => {
+    if (!o.quiet || o.force) now.say('Не получилось подготовить помощь.', { label: 'Повторить', run: () => void helpWith(taskId, { force: true }) })
     return false
   }
+  if (!r || !r.prepared) return fail()
   const patch = patchFrom(fresh, r, { spaces: now.spaces, defaultSpaceId: now.ui.spaceId })
   if (o.force && fresh.prepared?.items?.length && r.prepared) patch.prepared = { ...r.prepared, links: fresh.prepared.links }
-  if (!Object.keys(patch).length) return false
+  if (!Object.keys(patch).length) return fail()
   now.updateTask(taskId, patch, r.prepared ? `Ассистент: ${r.say.toLowerCase().replace(/\.$/, '')}` : undefined)
   if (r.prepared) now.say(`${r.say}: «${fresh.title}»`, { label: 'Открыть', run: () => useStore.getState().openTask(taskId) })
   return true
@@ -110,6 +149,8 @@ export function watchTasks() {
       for (const t of st.tasks) seen.add(t.id)
       return
     }
+    // Закрытые шаги запускают следующие шаги ассистента
+    for (const t of st.tasks) if (t.status === 'done' && prev.tasks.find((x) => x.id === t.id)?.status !== 'done') startUnblocked(t.id)
     const now = Date.now()
     const fresh = st.tasks.filter((t) => worth(t, now))
     // Если одной фразой создано много дел (повторы, «3 раза в день»), дополняем только первое.
@@ -120,7 +161,8 @@ export function watchTasks() {
     if (o) {
       // Работу, которую ассистент может сделать сам, он предлагает, а не делает молча: это дольше и не всегда нужно.
       setTimeout(() => useStore.getState().say(`Могу сделать сам ${o.what}, примерно ${o.share}% работы`, { label: 'Сделай', run: () => { useStore.getState().openTask(first.id); void doBase(first.id) } }), 1800)
-    } else void helpWith(first.id, { quiet: true, background: true })
+    // На платном главном ИИ помощь готовится сразу, а не ждёт, пока человек перестанет пользоваться приложением
+    } else void helpWith(first.id, { quiet: true, background: !roomy() })
   })
 }
 
@@ -148,7 +190,7 @@ export async function doBase(taskId: string, opt: { any?: boolean; hint?: string
     sources = await gather([q], { book: o.web === 'book' }).catch(() => [])
     useWork.setState({ text: sources.length ? `Нашёл ${sources.length}: ${sources.map((x) => x.title).join(', ')}. Пишу основу…` : 'В открытых источниках ничего не нашёл, пишу по своим знаниям…' })
   }
-  const { system, user } = execPrompt(t, o, sources.length ? sourcesBlock(sources) : undefined, opt.hint)
+  const { system, user } = execPrompt(t, o, sources.length ? sourcesBlock(sources) : undefined, opt.hint, stepContext(t, s))
   const raw = await askText(system, user, { maxTokens: 1100, background: opt.background, onDelta: (x) => { const live = liveBase(x); if (live) useWork.setState({ text: live }) } }).finally(() => useWork.setState({ taskId: null, text: '' }))
   const r = raw ? readExec(raw, o.share) : null
   const now = useStore.getState()
@@ -173,10 +215,21 @@ export async function doBase(taskId: string, opt: { any?: boolean; hint?: string
 export async function runAssistant(ids: string[]): Promise<void> {
   for (const id of ids) {
     for (let i = 0; i < 600 && useWork.getState().taskId; i++) await new Promise((r) => setTimeout(r, 500))
-    const t = useStore.getState().tasks.find((x) => x.id === id)
+    const st = useStore.getState()
+    const t = st.tasks.find((x) => x.id === id)
     if (!t || t.prepared) continue
+    // Шаг не начинается, пока не готовы предыдущие: «ОКВЭД и пакет» ждёт сканы из шага 1.
+    // Он стартует сам, когда предыдущий закроют (startUnblocked).
+    if (blockedBy(t, st.tasks).length) continue
     await doBase(id, { any: true }).catch(() => false)
   }
+}
+
+/** Шаг закрыли: шаги ассистента, которые его ждали, стартуют сами и видят его материалы. */
+export function startUnblocked(doneId: string) {
+  const st = useStore.getState()
+  const ready = st.tasks.filter((t) => t.by === 'assistant' && !t.prepared && t.status !== 'done' && t.after?.includes(doneId) && !blockedBy(t, st.tasks).length)
+  if (ready.length) void runAssistant(ready.map((t) => t.id))
 }
 
 // ───── К напоминанию дело уже подготовлено ─────
@@ -205,3 +258,20 @@ export function prepareDue(now = Date.now()): string | null {
   else void helpWith(t.id, { quiet: true, background: true })
   return t.id
 }
+
+// ───── Ассистент в чате шага ─────
+// В своём шаге — напарник: советует, делает свою часть, даёт варианты. В шаге исполнителя — менеджер:
+// подсказывает, как узнать ход дела и что написать человеку, но сам людям не пишет.
+setAssistantReply(async (taskId, text) => {
+  const st = useStore.getState()
+  const t = st.tasks.find((x) => x.id === taskId)
+  if (!t || !brainReady()) return null
+  const mine = !t.assigneeId || (t.team ?? []).some((s) => s.who === 'me')
+  const role = mine
+    ? 'Ты напарник владельца по этому шагу: отвечай по существу, предлагай 2–3 варианта, где выбор неочевиден, и сразу делай свою часть (текст, список, расчёт).'
+    : 'Шаг делает другой человек, ты помогаешь владельцу как менеджер: подскажи, как узнать ход дела, что написать исполнителю, что можно сделать самому. Людям сам не пиши и не обещай этого.'
+  const system = `Ты — ассистент в приложении-задачнике. ${role} Пиши коротко, простыми словами, без вступлений. Если не хватает данных — задай один уточняющий вопрос.`
+  const ctx = stepContext(t, st)
+  const user = `Шаг: ${t.title}${t.notes ? `\nЗаметка: ${t.notes}` : ''}${ctx ? `\n${ctx}` : ''}\n\nВопрос владельца: ${text}`
+  return askText(system, user, { maxTokens: 900, use: 'parse' })
+})

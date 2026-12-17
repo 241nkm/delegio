@@ -27,7 +27,7 @@ import { Home } from './ui/Home'
 import { useNow } from './ui/kit'
 
 import { usePlanLabel } from './ui/Plans'
-import { pendingInvite } from './core/server'
+import { pendingInvite, useServer } from './core/server'
 
 // Всё остальное живёт в меню, чтобы на экране оставались только кольца
 const EXTRA: [Tab, string][] = [['projects', 'Проекты'], ['memory', 'Память о сроках']]
@@ -83,6 +83,7 @@ export default function App() {
   const keys = useCloud((s) => allKeys(s).length)
   // Пришёл по приглашению исполнителем: сначала его поручения, а не экран ключа ИИ и не оплата
   const invited = useStore((s) => s.tasks.some((t) => t.share?.role === 'assignee')) || !!pendingInvite()
+  const account = useServer((st) => st.account)
   const [setup, setSetup] = useState(() => (!keys && !keySkipped() && !invited) || cameFromOpenrouter)
   const [compose, setCompose] = useState<null | 'voice' | 'hold' | 'text'>(null)
   const closeCompose = useCallback(() => setCompose(null), [])
@@ -152,6 +153,11 @@ export default function App() {
   return (
     <div className="app">
 
+      {!account && pendingInvite()?.from && !ui.flow && (
+        <button className="keybar" onClick={() => a().openMore('settings')}>
+          <b>Вас пригласил @{pendingInvite()!.from}.</b> Придумайте ник, и вы на связи →
+        </button>
+      )}
       {!keys && !ui.flow && !invited && (
         <button className="keybar" onClick={() => { setKeySkipped(false); setSetup(true) }}>
           <b>Ассистент работает без ИИ.</b> Подключите бесплатный ключ за минуту →

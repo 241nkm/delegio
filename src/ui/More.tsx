@@ -3,6 +3,7 @@
 
 import { useMemo, useRef, useState } from 'react'
 import { AccountCard } from './AccountCard'
+import { BgCard, SecurityCard } from './Security'
 import { notifyState } from '../core/notify'
 import { isOverdue, sortTasks } from '../core/metrics'
 import { pulseOf } from '../core/pulse'
@@ -399,7 +400,7 @@ function Settings() {
   const spaces = useStore((x) => x.spaces)
   const a = useStore.getState
   const file = useRef<HTMLInputElement>(null)
-  const [confirm, setConfirm] = useState<'demo' | 'clear' | null>(null)
+  const [confirm, setConfirm] = useState<1 | 2 | null>(null)
   const [hasBackup, setHasBackup] = useState(() => !!loadBackup())
   const [newSpace, setNewSpace] = useState('')
   const [type, setType] = useState<SpaceType>('company')
@@ -432,10 +433,12 @@ function Settings() {
         </div>
       </div>
       <AccountCard />
+      <SecurityCard />
       <PlacesCard />
 
       <BrainCard />
       <CloudCard />
+      <BgCard />
       <BotCard />
       <NotifyCard />
 
@@ -486,18 +489,28 @@ function Settings() {
             if (!f) return
             try { a().say(a().importData(JSON.parse(await f.text())) ? 'Записи загружены' : 'Не получилось прочитать файл: это не копия Delegio') } catch { a().say('Не получилось прочитать файл') }
           }} />
-          {hasBackup && <button className="btn line" onClick={() => { a().say(a().restoreBackup() ? 'Вернул прежние записи' : 'Копии нет'); setHasBackup(!!loadBackup()) }}>Вернуть прежние записи</button>}
         </div>
-        {confirm ? (
+        {hasBackup && (
+          <div className="row" style={{ alignItems: 'center' }}>
+            <button className="btn line" onClick={() => { a().say(a().restoreBackup() ? 'Вернул удалённые дела' : 'Копии нет'); setHasBackup(!!loadBackup()) }}>Вернуть удалённые дела</button>
+            <span className="tiny muted grow">Вернёт всё, что было до последней очистки или загрузки копии. Нынешние записи при этом заменятся.</span>
+          </div>
+        )}
+        {confirm === 1 ? (
           <div className="note warn" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ flex: '1 1 220px' }}>{confirm === 'demo' ? 'Заменить ваши записи примером?' : 'Убрать все записи и начать с чистого листа?'} Нынешние записи сохранятся в копии: их можно будет вернуть здесь же.</span>
-            <button className="btn dark" onClick={() => { if (confirm === 'demo') a().resetDemo(); else a().clearAll(); setConfirm(null); setHasBackup(true); a().say(confirm === 'demo' ? 'Загрузил пример' : 'Начинаем с чистого листа') }}>Да</button>
+            <span style={{ flex: '1 1 220px' }}>Убрать все дела, людей и проекты и начать с чистого листа?</span>
+            <button className="btn dark" onClick={() => setConfirm(2)}>Да, убрать</button>
+            <button className="btn line" onClick={() => setConfirm(null)}>Отмена</button>
+          </div>
+        ) : confirm === 2 ? (
+          <div className="note warn" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ flex: '1 1 220px' }}><b>Точно?</b> Это {a().tasks.length} {plural(a().tasks.length, ['дело', 'дела', 'дел'])} и {a().people.length} {plural(a().people.length, ['человек', 'человека', 'человек'])}. Удалённое можно будет вернуть кнопкой «Вернуть удалённые дела» здесь же, пока вы не очистите заново.</span>
+            <button className="btn danger" onClick={() => { a().clearAll(); setConfirm(null); setHasBackup(true); a().say('Начинаем с чистого листа') }}>Точно, начать заново</button>
             <button className="btn line" onClick={() => setConfirm(null)}>Отмена</button>
           </div>
         ) : (
           <div className="row">
-            <button className="link muted" onClick={() => setConfirm('demo')}>Загрузить пример</button>
-            <button className="link muted" onClick={() => setConfirm('clear')}>Начать с чистого листа</button>
+            <button className="link muted" onClick={() => setConfirm(1)}>Начать с чистого листа</button>
           </div>
         )}
       </div>

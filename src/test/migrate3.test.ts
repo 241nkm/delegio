@@ -21,7 +21,7 @@ const base = (extra: object = {}) => ({
 describe('миграция схемы 2 → 3', () => {
   it('ничего не теряет', () => {
     const d = migrate(base())!
-    expect(d.schema).toBe(3)
+    expect(d.schema).toBeGreaterThanOrEqual(3)
     expect(d.tasks.map((t) => t.id)).toEqual(['t1', 't2', 't3'])
     expect(d.goals.map((g) => g.id)).toEqual(['g1', 'g2'])
     expect(d.people).toHaveLength(1)

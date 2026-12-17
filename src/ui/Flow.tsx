@@ -6,8 +6,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
 import { fmtAnswer, one, planStats, qDeadline, qWhen, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
-import { cloudReady } from '../ai/brain/cloud'
-import { aiArchetype, aiPlanDraft, aiQuestions, withDeadline } from '../ai/brain/goal'
+import { allKeys, cloudReady, roomy, useLastFail, warmCloud } from '../ai/brain/cloud'
+import { aiArchetype, aiPlanDraft, aiQuestions, answersText, withDeadline, type PlanProgress } from '../ai/brain/goal'
+import { savePlanExample } from '../ai/brain/plancheck'
 import { deadlineOf } from '../ai/planner'
 import { Mic } from 'lucide-react'
 import { useDictation } from './dictate'
@@ -89,6 +90,10 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   // С облачным ключом любую цель (завод, поездку, ремонт) ведёт ИИ: вопросы по сути и план под это дело, без шаблона
   const [aiMode] = useState(() => cloudReady() || (AI_FIRST.has(seed.fit === 'generic' ? 'generic' : seed.archetype) && brainReady()))
   const [aiQs, setAiQs] = useState<PlanQuestion[] | null>(null)
+  // Цель не из базы и ИИ не помог: честно говорим причину вместо пустого каркаса «Подготовка — Работа — Проверка»
+  const generic = seed.archetype === 'generic' || seed.fit === 'generic'
+  const [aiFailed, setAiFailed] = useState(false)
+  const [round, setRound] = useState(0)
   const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
   const bpRef = useRef<Blueprint | null>(null)
   const editedRef = useRef(false)
@@ -133,27 +138,52 @@ export function Flow({ seed }: { seed: FlowSeed }) {
         const all = parseDate(seed.title, new Date()).date ? qs : [...qs, dl]
         DYNAMIC.set('ai', aiArchetype(all, () => bpRef.current, archetypeById(seed.archetype)))
         setAiQs(all)
-      }
+      } else if (generic) { setAiFailed(true); return }
       setStage('ask')
     })
     return () => { live = false }
-  }, [aiMode, seed.title, seed.archetype])
+  }, [aiMode, seed.title, seed.archetype, round]) // eslint-disable-line react-hooks/exhaustive-deps
   // План пишется заранее: как только остался только вопрос про срок (он не меняет состав шагов).
   // Срок потом лишь ставит даты и, если не успеть, совет ассистента на карте.
   const draft = useRef<{ key: string; p: Promise<Blueprint | null> } | null>(null)
+  // Заранее начатые планы: по ответам, которые человек скорее всего даст (первые варианты), и по настоящим
+  const drafts = useRef(new Map<string, Promise<Blueprint | null>>())
+  // Каркас и готовые этапы по ключу ответов: показываем, пока план дописывается
+  const [prog, setProg] = useState<Record<string, PlanProgress>>({})
+  const big = seed.archetype !== 'generic' && seed.archetype !== 'buy' && seed.fit !== 'generic'
+  const keyOf = (a: Answers) => JSON.stringify(Object.entries(a).filter(([k]) => k !== 'when'))
   const startDraft = (a: Answers) => {
     if (!aiQs) return null
-    const key = JSON.stringify(Object.entries(a).filter(([k]) => k !== 'when'))
-    if (draft.current?.key === key) return draft.current.p
-    const p = aiPlanDraft(seed.title, aiQs, a, undefined, (fixed) => {
-      // Второй ИИ проверил план фоном: подменяем, только если человек ещё ничего не правил руками
-      if (editedRef.current || draft.current?.p !== p) return
-      bpRef.current = withDeadline(fixed, deadlineOf(answersRef.current.when?.[0] ?? '', now), now)
-      setReviewed((n) => n + 1)
-    })
+    const key = keyOf(a)
+    let p = drafts.current.get(key)
+    if (!p) {
+      p = aiPlanDraft(seed.title, aiQs, a, undefined, (fixed) => {
+        // План стал лучше фоном: подменяем, только если человек ещё ничего не правил руками
+        if (editedRef.current || draft.current?.key !== key) return
+        bpRef.current = withDeadline(fixed, deadlineOf(answersRef.current.when?.[0] ?? '', now), now)
+        setReviewed((n) => n + 1)
+      }, (pr) => setProg((m) => ({ ...m, [key]: pr })), { big })
+      drafts.current.set(key, p)
+    }
     draft.current = { key, p }
     return p
   }
+  // Пока человек отвечает на вопросы, план уже строится по самым вероятным ответам (первый вариант каждого).
+  // Ответил так же — план готов к последнему нажатию. Только на платном главном ИИ: бесплатные лимиты не тратим.
+  useEffect(() => {
+    if (stage !== 'ask' || !aiQs || !roomy()) return
+    const likely: Answers = {}
+    for (const x of aiQs) if (x.id !== 'when' && x.options[0] && !x.multi) likely[x.id] = [x.options[0].id]
+    if (Object.keys(likely).length === aiQs.filter((x) => x.id !== 'when').length) {
+      const key = keyOf(likely)
+      if (!drafts.current.has(key)) {
+        const keep = draft.current
+        void startDraft(likely)
+        draft.current = keep
+      }
+    }
+  }, [stage, aiQs]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { warmCloud() }, [])
   const answersRef = useRef(answers)
   answersRef.current = answers
   useEffect(() => {
@@ -164,6 +194,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     setAiState('busy')
     void (startDraft(answers) ?? Promise.resolve(null)).then((bp) => {
       bpRef.current = bp && withDeadline(bp, deadlineOf(answers.when?.[0] ?? '', now), now)
+      if (!bp && generic) { setAiFailed(true); return }
       setAiState('done')
     })
   }, [stage, aiQs, aiState, seed.title, answers, now]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -265,6 +296,17 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     const goalId = s.createPlan(plan, { raw: seed.raw, fromTaskId: seed.fromTaskId })
     // Без Pro и после пробного месяца проект не создан: открыт экран «Тариф»
     if (!goalId) return
+    // Принятый план (с правками человека) — образец для следующих похожих целей; убранные шаги — «так не надо»
+    if (aiQs) {
+      const who = (x: PlanStep) => (x.who === 'assistant' ? 'ai' : x.who === 'me' ? 'me' : 'team')
+      savePlanExample({
+        title: seed.title,
+        answers: answersText(aiQs.filter((x) => x.id !== 'when'), answers).replace(/\n/g, '; '),
+        phases: plan.phases,
+        steps: plan.steps.filter((x) => x.on).map((x) => ({ t: x.title, w: who(x), p: x.phase })),
+        dropped: plan.steps.filter((x) => !x.on).map((x) => x.title),
+      })
+    }
     const from = one(answers, 'from')
     if (seed.archetype === 'trip' && from && !s.settings.city) s.setSettings({ city: from })
     s.openGoal(goalId)
@@ -277,6 +319,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     if (!toast || !/Pro бесплатно/.test(toast.text)) s.say(auto ? `План запущен. Ассистент начал свои шаги: ${todo.length}` : 'План запущен')
   }
   const exit = () => useStore.getState().closeFlow()
+  const retry = () => { drafts.current.clear(); draft.current = null; setAiFailed(false); setAiQs(null); setAiState('idle'); setAnswers({}); setIdx(0); setStage(aiMode ? 'think' : 'ask'); setRound((n) => n + 1) }
+  if (generic && (!aiMode || aiFailed)) return <NoAi title={seed.title} onRetry={retry} onClose={exit} />
 
   if (stage === 'map') {
     const growing = shown < plan.phases.length
@@ -442,7 +486,26 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => { skipped.current = true; setStage('ask') }}>Не ждать, задать общие вопросы</button>
         </div>
       )}
-      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{BUILD[0]}</div>}
+      {stage === 'build' && (() => {
+        const pr = draft.current ? prog[draft.current.key] : undefined
+        if (!pr) return <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{BUILD[0]}</div>
+        const ready = pr.steps.filter(Boolean).length
+        return (
+          <div className="card draft in" aria-label="План строится">
+            <div className="tiny muted" style={{ fontWeight: 600 }}>
+              Каркас готов{pr.ms !== undefined ? ` за ${(pr.ms / 1000).toFixed(1).replace('.', ',')} с` : ''} · прорабатываю этапы {ready} из {pr.phases.length}
+            </div>
+            {pr.phases.map((name, i) => (
+              <div key={i} className="stack" style={{ gap: 4 }}>
+                <div className="ph"><span>{i + 1}. {name}</span><span>{pr.steps[i] ? `${pr.steps[i]!.length} ${plural(pr.steps[i]!.length, ['шаг', 'шага', 'шагов'])}` : ''}</span></div>
+                {pr.steps[i]
+                  ? pr.steps[i]!.slice(0, 6).map((t) => <div key={t} className="small" style={{ paddingLeft: 14, color: 'var(--text2)' }}>· {t}</div>)
+                  : <div className="small blink" style={{ paddingLeft: 14, color: 'var(--text2)' }}>прорабатываю…</div>}
+              </div>
+            ))}
+          </div>
+        )
+      })()}
       {stage === 'ask' && q && !aiQs && (
         <div className="card draft" aria-label="Черновик карты">
           <div className="tiny muted" style={{ fontWeight: 600 }}>Черновик карты · {arch.label.toLowerCase()} · уточняется с каждым ответом</div>
@@ -455,6 +518,35 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           </div>
         </div>
       )}
+    </section>
+  )
+}
+
+/** Цель не из встроенной базы, а ИИ нет или он не ответил: шаблон «Подготовка — Работа — Проверка» не показываем. */
+function NoAi({ title, onRetry, onClose }: { title: string; onRetry: () => void; onClose: () => void }) {
+  const fail = useLastFail()
+  const keys = allKeys().length
+  const recent = !!fail.at && Date.now() - fail.at < 10 * 60e3
+  const why = !keys ? 'ИИ не подключён, а без него я могу дать только пустой шаблон. Такую цель нужно разложить по смыслу.'
+    : recent && fail.kind === 'limit' ? 'Бесплатный лимит вашего ИИ на сейчас кончился. Второй ИИ подхватит, пока первый отдыхает.'
+      : recent && fail.kind === 'nofree' ? 'У ключа сейчас нулевой бесплатный лимит. Подключите второй ИИ, он подменит.'
+        : recent && fail.kind === 'auth' ? 'Ключ ИИ перестал подходить. Подключите его заново.'
+          : recent && fail.kind === 'net' ? 'Не удалось связаться с ИИ. Проверьте интернет и попробуйте ещё раз.'
+            : 'ИИ не ответил вовремя. Попробуйте ещё раз или подключите второй ИИ в команду.'
+  const powers = () => { onClose(); useStore.getState().openMore('settings'); setTimeout(() => document.getElementById('powers')?.scrollIntoView({ block: 'start' }), 300) }
+  return (
+    <section className="flow in" aria-label="Дорожная карта" style={{ gap: 16 }}>
+      <button className="back" onClick={onClose}>← Назад</button>
+      <div>
+        <div className="eyebrow">Дорожная карта</div>
+        <h1 className="map-h">{title}</h1>
+      </div>
+      <div className="advice"><b>{keys ? 'ИИ сейчас не помог' : 'Нужен ИИ'}</b><span>{why}</span></div>
+      <p className="small">С ИИ я задам 2–3 вопроса по делу и разложу цель на настоящие шаги: какие документы, куда идти, сколько стоит и что могу сделать сам.</p>
+      <div className="row">
+        <button className="btn dark big" onClick={powers}>{keys ? 'Подключить ещё один ИИ' : 'Подключить ИИ бесплатно'}</button>
+        {keys > 0 && <button className="btn line" onClick={onRetry}>Попробовать ещё раз</button>}
+      </div>
     </section>
   )
 }

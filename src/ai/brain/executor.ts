@@ -66,8 +66,9 @@ export const EXEC_SYSTEM = `Ты — личный ассистент, котор
 ПОДХОД: (одна фраза: почему начал именно так)
 ГОТОВО: (число от 10 до 90 — какую часть работы ты сделал)`
 
-export function execPrompt(t: Pick<Task, 'title' | 'notes'>, o: Offer, sources?: string, hint?: string): { system: string; user: string } {
+export function execPrompt(t: Pick<Task, 'title' | 'notes'>, o: Offer, sources?: string, hint?: string, context?: string): { system: string; user: string } {
   const lines = [`Задача: ${t.title.trim()}`, `Что нужно: ${o.brief}`]
+  if (context) lines.push(`Контекст (это шаг большого дела, опирайся на материалы и договорённости):\n${context}`)
   if (t.notes?.trim()) lines.push(`Заметка: ${t.notes.trim().slice(0, 400)}`)
   if (hint?.trim()) lines.push(`Владелец посмотрел прошлую версию и просит: ${hint.trim().slice(0, 400)}. Переделай с учётом этого.`)
   if (sources) lines.push(`Что я нашёл в интернете (опирайся на это, где уместно ставь номер источника, например [1]):\n${sources}`)
