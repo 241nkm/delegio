@@ -14,7 +14,7 @@ import { Bar } from './ui/Bar'
 import { Flow } from './ui/Flow'
 import { Memory, MemoSheet } from './ui/Memory'
 import { More, MORE } from './ui/More'
-import { Onboarding } from './ui/Onboarding'
+import { Onboarding, takeStartVoice } from './ui/Onboarding'
 import { KeySetup, keySkipped, setKeySkipped } from './ui/KeySetup'
 import { cameFromOpenrouter } from './ai/brain/autokey'
 import { prepareDue } from './ai/brain/enhance'
@@ -87,6 +87,8 @@ export default function App() {
   const [setup, setSetup] = useState(() => (!keys && !keySkipped() && !invited) || cameFromOpenrouter)
   const [compose, setCompose] = useState<null | 'voice' | 'hold' | 'text'>(null)
   const closeCompose = useCallback(() => setCompose(null), [])
+  // Только что познакомились по «Нажмите и скажите»: сразу запись (после экрана ключа, если он есть)
+  useEffect(() => { if (onboarded) { const m = takeStartVoice(); if (m) setCompose(m) } }, [onboarded])
   // Текст подставили из другого места (пример, «поручить») — открываем лист нового дела с ним
   useEffect(() => { if (ui.prefill !== null) setCompose('text') }, [ui.prefill])
   // Открылся разбор плана: окно ввода закрыто, чтобы после «Запустить» или «Назад» микрофон сам не включился

@@ -52,7 +52,7 @@ function Main() {
     return () => { clearInterval(id); stop(); app.remove() }
   }, [])
 
-  if (!onboarded) return <Onboarding top={ins.top} bottom={ins.bottom} />
+  if (!onboarded) return <Onboarding top={ins.top} bottom={ins.bottom} onDone={(next) => { if (next === 'login') setTab('me'); else setTimeout(() => setInput(next), 350) }} />
   const pad = { top: ins.top, bottom: ins.bottom + 90 }
 
   return (
