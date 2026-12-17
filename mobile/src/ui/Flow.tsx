@@ -5,7 +5,7 @@
 import { Check, Mic, Square, Zap } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import { cloudReady } from '../../../src/ai/brain/cloud'
+import { allKeys, cloudReady, useLastFail } from '../../../src/ai/brain/cloud'
 import { brainReady } from '../../../src/ai/brain/engine'
 import { runAssistant } from '../../../src/ai/brain/enhance'
 import { offerFor } from '../../../src/ai/brain/executor'
@@ -35,16 +35,20 @@ function applyOver(plan: Plan, over: Record<string, Over>): Plan {
   }
 }
 
-export function Flow({ raw, onClose, onDone }: { raw: string | null; onClose: () => void; onDone: (goalId: string) => void }) {
-  return raw ? <FlowBody key={raw} raw={raw} onClose={onClose} onDone={onDone} /> : <Sheet open={false} onClose={onClose}>{null}</Sheet>
+export function Flow({ raw, onClose, onDone, onPowers }: { raw: string | null; onClose: () => void; onDone: (goalId: string) => void; onPowers?: () => void }) {
+  const [round, setRound] = useState(0)
+  return raw ? <FlowBody key={raw + round} raw={raw} onClose={onClose} onDone={onDone} onRetry={() => setRound((n) => n + 1)} onPowers={onPowers} /> : <Sheet open={false} onClose={onClose}>{null}</Sheet>
 }
 
-function FlowBody({ raw, onClose, onDone }: { raw: string; onClose: () => void; onDone: (goalId: string) => void }) {
+function FlowBody({ raw, onClose, onDone, onRetry, onPowers }: { raw: string; onClose: () => void; onDone: (goalId: string) => void; onRetry: () => void; onPowers?: () => void }) {
   const state = useStore()
   const [now] = useState(() => new Date())
   const hit = useMemo(() => splitPlan(raw), [raw])
   const big = hit.archetype !== 'generic' && hit.archetype !== 'buy' && hit.fit !== 'generic'
   const [aiMode] = useState(() => cloudReady())
+  // Цель не из базы и ИИ не помог: честно говорим причину вместо пустого «каркаса» (17.12, «детский сад»)
+  const generic = hit.archetype === 'generic' || hit.fit === 'generic'
+  const [aiFailed, setAiFailed] = useState(false)
   const [aiQs, setAiQs] = useState<PlanQuestion[] | null>(null)
   const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
   const [reviewed, setReviewed] = useState(0)
@@ -77,7 +81,7 @@ function FlowBody({ raw, onClose, onDone }: { raw: string; onClose: () => void; 
         const all = parseDate(hit.title, new Date()).date ? qs : [...qs, dl]
         DYNAMIC.set('ai', aiArchetype(all, () => bpRef.current, archetypeById(hit.archetype)))
         setAiQs(all)
-      }
+      } else if (generic) setAiFailed(true)
       setStage('ask')
     })
     return () => { live = false }
@@ -107,6 +111,7 @@ function FlowBody({ raw, onClose, onDone }: { raw: string; onClose: () => void; 
     setAiState('busy')
     void (startDraft(answers) ?? Promise.resolve(null)).then((bp) => {
       bpRef.current = bp && withDeadline(bp, deadlineOf(answers.when?.[0] ?? '', now), now)
+      if (!bp && generic) setAiFailed(true)
       setAiState('done')
     })
   }, [stage, aiQs, aiState]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,6 +183,7 @@ function FlowBody({ raw, onClose, onDone }: { raw: string; onClose: () => void; 
   const close = () => { voice.stop(); onClose() }
 
   const stats = plan ? planStats(plan) : null
+  if (generic && (!aiMode || aiFailed)) return <NoAi title={hit.title} keys={allKeys().length} onRetry={onRetry} onPowers={onPowers && (() => { close(); onPowers() })} onClose={close} />
   return (
     <Sheet open onClose={close} full>
       <Text style={t.label}>Дорожная карта</Text>
@@ -290,6 +296,31 @@ function Stat({ v, k, last }: { v: number; k: string; last?: boolean }) {
       <Text style={st.v}>{v}</Text>
       <Text style={st.k}>{k}</Text>
     </View>
+  )
+}
+
+/** Цель не из встроенной базы, а ИИ нет или он не ответил: шаблон «Подготовка — Работа — Проверка» не показываем. */
+function NoAi({ title, keys, onRetry, onPowers, onClose }: { title: string; keys: number; onRetry: () => void; onPowers?: () => void; onClose: () => void }) {
+  const fail = useLastFail()
+  const recent = fail.at && Date.now() - fail.at < 10 * 60e3
+  const why = !keys ? 'ИИ не подключён, а без него я могу дать только пустой шаблон. Такую цель нужно разложить по смыслу.'
+    : recent && fail.kind === 'limit' ? 'Бесплатный лимит вашего ИИ на сейчас кончился. Второй ИИ подхватит, пока первый отдыхает.'
+      : recent && fail.kind === 'nofree' ? 'У ключа сейчас нулевой бесплатный лимит. Подключите второй ИИ, он подменит.'
+        : recent && fail.kind === 'auth' ? 'Ключ ИИ перестал подходить. Подключите его заново.'
+          : recent && fail.kind === 'net' ? 'Не удалось связаться с ИИ. Проверьте интернет и попробуйте ещё раз.'
+            : 'ИИ не ответил вовремя. Попробуйте ещё раз или подключите второй ИИ в команду.'
+  return (
+    <Sheet open onClose={onClose}>
+      <Text style={t.label}>Дорожная карта</Text>
+      <Text style={[t.h2, { marginTop: 4, marginBottom: 14 }]}>{title}</Text>
+      <View style={st.advice}>
+        <Text style={st.adviceH}>{keys ? 'ИИ сейчас не помог' : 'Нужен ИИ'}</Text>
+        <Text style={st.adviceT}>{why}</Text>
+      </View>
+      <Text style={[t.small, { marginTop: 12 }]}>С ИИ я задам 2–3 вопроса по делу и разложу цель на настоящие шаги: какие документы, куда идти, сколько стоит и что могу сделать сам.</Text>
+      {onPowers && <Btn kind="dark" big label={keys ? 'Подключить ещё один ИИ' : 'Подключить ИИ бесплатно'} onPress={onPowers} style={{ marginTop: 16 }} />}
+      {keys > 0 && <Btn label="Попробовать ещё раз" onPress={onRetry} style={{ marginTop: 10 }} />}
+    </Sheet>
   )
 }
 

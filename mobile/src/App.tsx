@@ -63,7 +63,7 @@ function Main() {
       <NewSheet open={!!input} voice={input === 'voice'} onClose={() => setInput(null)} onMap={(raw) => setTimeout(() => setMap(raw), 400)} />
       <TaskSheet target={target} onClose={() => setTarget(null)} onOpen={(x) => { setTarget(null); setTimeout(() => setTarget(x), 350) }} />
       <DealChat onOpenTask={(id) => setTarget({ taskId: id })} />
-      <Flow raw={map} onClose={() => setMap(null)} onDone={(goalId) => { setMap(null); setTimeout(() => setTarget({ goalId }), 400) }} />
+      <Flow raw={map} onPowers={() => { setMap(null); setTab('me') }} onClose={() => setMap(null)} onDone={(goalId) => { setMap(null); setTimeout(() => setTarget({ goalId }), 400) }} />
     </View>
   )
 }

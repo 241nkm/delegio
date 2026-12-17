@@ -338,6 +338,9 @@ async function once(p: CloudPrefs, c: Call): Promise<string> {
 /** Кто ответил последним и за сколько: видно человеку под ответом. */
 export const useLastCall = create<{ provider?: Provider; ms?: number }>(() => ({}))
 
+/** Последний отказ облака: показать человеку честную причину, а не молча подсунуть шаблон. */
+export const useLastFail = create<{ provider?: Provider; kind?: CloudKind; at?: number }>(() => ({}))
+
 async function timed(p: CloudPrefs, c: Call): Promise<string> {
   const t0 = performance.now()
   try {
@@ -346,6 +349,7 @@ async function timed(p: CloudPrefs, c: Call): Promise<string> {
     if (c.use) spend(c.use, p.provider)
     return out
   } catch (e) {
+    useLastFail.setState({ provider: p.provider, kind: e instanceof CloudError ? e.kind : 'net', at: Date.now() })
     if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) {
       useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
       if (p.provider === 'gemini' && e.kind === 'limit' && /day|daily|PerDay/i.test(e.detail)) limitHit('gemini')
