@@ -29,6 +29,8 @@ export function Home({ top, bottom, onNew, onOpen }: { top: number; bottom: numb
   const sum = summary(att.decide, nextUp(state, now), now)
   const doneN = useMemo(() => doneCount(state, now), [state, now])
   const rings = full ?? st.rings
+  // Пример с первого экрана: люди из примера (Дина Сафина, @dina). Выход — сразу на главном
+  const demo = state.people.some((p) => p.name === 'Дина Сафина' && p.contact === '@dina')
 
   const mineAll = [st.now, ...st.mine].filter((x): x is Task => !!x)
   const mine = moreMine ? mineAll : mineAll.slice(0, 3)
@@ -36,6 +38,14 @@ export function Home({ top, bottom, onNew, onOpen }: { top: number; bottom: numb
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingTop: top + 12, paddingBottom: bottom + 24 }}>
+      {demo && (
+        <View style={s.demo}>
+          <Text style={s.demoT}>Это пример с выдуманными делами</Text>
+          <Pressable style={s.demoB} onPress={() => { state.clearAll(); state.say('Пример убран. Скажите первое дело') }} accessibilityRole="button">
+            <Text style={s.demoBT}>Начать своё</Text>
+          </Pressable>
+        </View>
+      )}
       <HeaderSummary decide={att.decide} summary={sum} />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.rings}>
@@ -171,6 +181,10 @@ const s = StyleSheet.create({
   dt: { fontFamily: F.regular, fontSize: 15, color: C.ink },
   ds: { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 1 },
   back: { fontFamily: F.medium, fontSize: 13, color: C.muted },
+  demo: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginBottom: 8, padding: 12, paddingLeft: 16, borderRadius: 16, backgroundColor: C.ink },
+  demoT: { flex: 1, fontFamily: F.medium, fontSize: 14, color: '#fff' },
+  demoB: { backgroundColor: C.lime, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8 },
+  demoBT: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
   donerow: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 8, paddingVertical: 14, borderTopWidth: 1, borderTopColor: C.line },
   doneT: { flex: 1, fontFamily: F.medium, fontSize: 15, color: C.ink2 },
 })
