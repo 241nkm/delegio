@@ -1,14 +1,15 @@
 // Лист дела: кольцо, почему стоит знак и решение, срок, кто делает, шаги, переписка, «Готово» и «Удалить».
-import { Check, Plus, Send, Trash2 } from 'lucide-react-native'
+import { Check, MessageCircle, Plus, Send, Sparkles, Trash2 } from 'lucide-react-native'
+import { SharedBox, ReviewCard } from './Roles'
 import { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { addDays } from '../../../src/ai/dates'
 import { stageOf } from '../../../src/core/delegation'
 import { projectSteps } from '../../../src/core/line'
-import { whereNow } from '../../../src/core/projects'
+import { projectStats, whereNow } from '../../../src/core/projects'
 import { goalRing, taskRing } from '../../../src/core/rings'
 import { firstName, fmtDate, fmtDue, fmtTime } from '../../../src/lib/format'
-import { messageState, useStore } from '../../../src/store'
+import { chatPersonOf, messageState, useStore } from '../../../src/store'
 import { C, F, t } from '../theme'
 import { Avatar, Bar, Btn, Chip, Sheet } from './kit'
 import { RingFace } from './Ring'
@@ -38,6 +39,7 @@ function TaskBody({ id, onClose }: { id: string; onClose: () => void }) {
   if (!task) return <Text style={t.small}>Дело удалено</Text>
   const ring = taskRing(task, state, now)
   const p = state.people.find((x) => x.id === task.assigneeId)
+  const cp = chatPersonOf(state.people, task)
   const stage = p ? stageOf(task, state, now) : null
   const msgs = state.messages.filter((m) => m.taskId === task.id && m.state !== 'cancelled')
   const dec = task.decision
@@ -58,6 +60,8 @@ function TaskBody({ id, onClose }: { id: string; onClose: () => void }) {
         </View>
       </View>
       <Bar pct={ring.pct} />
+      {task.share && <SharedBox task={task} />}
+      {task.review && !task.review.answer && task.review.by !== 'me' && task.status !== 'done' && <ReviewCard task={task} />}
 
       {(!!ring.why || stage) && (
         <View style={st.why}>
@@ -122,8 +126,15 @@ function TaskBody({ id, onClose }: { id: string; onClose: () => void }) {
         </View>
       )}
 
+      {!p && cp && (
+        <Btn kind="dark" label={`Чат с ${firstName(cp.name)}${msgs.length ? ` · ${msgs.length}` : ''}`} icon={<MessageCircle size={16} color={C.lime} />} onPress={() => { onClose(); setTimeout(() => useStore.getState().openChat(task.id), 350) }} style={{ marginTop: 18, alignSelf: 'flex-start' }} />
+      )}
+      {!cp && task.by !== 'assistant' && (
+        <Btn label={`Спросить ассистента${msgs.length ? ` · ${msgs.length}` : ''}`} icon={<Sparkles size={16} color={C.ink} />} onPress={() => { onClose(); setTimeout(() => useStore.getState().openChat(task.id), 350) }} style={{ marginTop: 18, alignSelf: 'flex-start' }} />
+      )}
       {p && (
         <>
+          <Btn kind="dark" label={`Чат с ${firstName(p.name)}${msgs.length ? ` · ${msgs.length}` : ''}${msgs.some((m) => m.from === 'them' && !m.seen) ? ' · новое' : ''}`} icon={<MessageCircle size={16} color={C.lime} />} onPress={() => { onClose(); setTimeout(() => useStore.getState().openChat(task.id), 350) }} style={{ marginTop: 18, alignSelf: 'flex-start' }} />
           <Text style={st.lbl}>Переписка</Text>
           {msgs.length === 0 && <Text style={t.small}>Сообщений пока нет</Text>}
           <View style={{ gap: 8 }}>
@@ -172,6 +183,7 @@ function GoalBody({ id, onOpen, onClose }: { id: string; onOpen: (t: Target) => 
   if (!g) return <Text style={t.small}>Проект удалён</Text>
   const a = useStore.getState()
   const ring = goalRing(g, state, now)
+  const stats = projectStats(g, state.tasks, now)
   const steps = projectSteps(g, state, now)
   const list = state.tasks.filter((x) => x.goalId === g.id)
   const where = whereNow(g, state.tasks, state.people, now)
@@ -184,7 +196,8 @@ function GoalBody({ id, onOpen, onClose }: { id: string; onOpen: (t: Target) => 
       <Text style={t.label}>{g.group ? `Группа «${g.group}»` : 'Проект'}</Text>
       <Text style={[t.h2, { marginTop: 4, marginBottom: 10 }]}>{g.title}</Text>
       <Bar pct={ring?.pct ?? 0} />
-      <Text style={[t.small, { marginTop: 6 }]}>{ring?.now ?? ring?.sub}{g.deadline ? ` · до ${fmtDate(g.deadline)}` : ''}</Text>
+      <Text style={[t.small, { marginTop: 6 }]}>{stats.total ? `${stats.done} из ${stats.total} готово · ` : ''}{ring?.now ?? ring?.sub}{g.deadline ? ` · до ${fmtDate(g.deadline)}` : ''}</Text>
+      {(g.status ?? 'active') !== 'active' && <Text style={[t.label, { marginTop: 6, color: C.ink }]}>{g.status === 'done' ? 'Проект завершён' : g.status === 'cancelled' ? 'Проект отменён: исполнителям ушёл отбой' : 'Проект в архиве'}</Text>}
       {!!where && (
         <View style={st.why}>
           <Text style={[st.whyT, { fontFamily: F.semibold, marginBottom: 2 }]}>Где остановились</Text>
@@ -251,7 +264,16 @@ function GoalBody({ id, onOpen, onClose }: { id: string; onOpen: (t: Target) => 
           </View>
         ))}
       </View>
-      <Btn big label="Удалить проект" icon={<Trash2 size={18} color={C.ink} />} onPress={() => { a.deleteGoal(g.id); onClose() }} style={{ marginTop: 20 }} />
+      <View style={[st.acts, { marginTop: 20, flexWrap: 'wrap' }]}>
+        {(g.status ?? 'active') === 'active' ? (
+          <>
+            <Btn kind="dark" label="Завершить" icon={<Check size={16} color={C.lime} />} onPress={() => { a.finishGoal(g.id); onClose() }} />
+            <Btn label="Отменить" onPress={() => { a.cancelGoal(g.id); onClose() }} />
+            <Btn label="В архив" onPress={() => { a.archiveGoal(g.id); onClose() }} />
+          </>
+        ) : <Btn kind="dark" label="Вернуть в работу" onPress={() => a.reopenGoal(g.id)} />}
+      </View>
+      <Btn big label="Удалить проект" icon={<Trash2 size={18} color={C.ink} />} onPress={() => { a.deleteGoal(g.id); onClose() }} style={{ marginTop: 12 }} />
     </View>
   )
 }

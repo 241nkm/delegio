@@ -20,7 +20,10 @@
         "ITSAppUsesNonExemptEncryption": false,
         "NSMicrophoneUsageDescription": "Микрофон нужен, чтобы надиктовать дело голосом.",
         "NSSpeechRecognitionUsageDescription": "Распознавание речи превращает сказанное в текст дела.",
-        "CFBundleAllowMixedLocalizations": true
+        "CFBundleAllowMixedLocalizations": true,
+        "NSPhotoLibraryUsageDescription": "Доступ к фото нужен, только если вы сами решите прикрепить снимок к делу.",
+        "NSPhotoLibraryAddUsageDescription": "Приложение сохраняет в фото только то, что вы сами решили сохранить.",
+        "NSCameraUsageDescription": "Камера нужна, только если вы сами решите сфотографировать что-то для дела."
       }
     },
     "android": {
@@ -60,6 +63,9 @@
     ],
     "extra": {
       "eas": {}
+    },
+    "experiments": {
+      "tsconfigPaths": false
     }
   }
 }

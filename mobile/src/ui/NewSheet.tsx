@@ -3,20 +3,21 @@
 // Дело — Сам / Поручить / Разложить на карту → срок → записать. Как Bar.tsx на сайте.
 import { ArrowRight, Bell, Calendar, Map, Mic, Square, User } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { cloudReady } from '../../../src/ai/brain/cloud'
 import { prefetchQuestions } from '../../../src/ai/brain/goal'
 import { addDays } from '../../../src/ai/dates'
 import { splitPlan } from '../../../src/ai/plans'
-import { parsePhrase, splitTimes, type ParseResult } from '../../../src/ai/parser'
+import { parsePhrase, splitDeals, splitTimes, type ParseResult } from '../../../src/ai/parser'
 import { senseOf } from '../../../src/ai/sense'
 import { groupHit, membersOf } from '../../../src/core/groups'
 import { PLACE_NEAR } from '../../../src/core/place'
-import { fmtDate, fmtDue, fmtMoney, plural } from '../../../src/lib/format'
+import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../../../src/lib/format'
 import { useStore, type State } from '../../../src/store'
 import { C, F } from '../theme'
 import { useVoice } from '../voice'
 import { Avatar, Btn, Chip, Sheet } from './kit'
+import { DumpReview } from './DumpReview'
 import { TimeWheel } from './TimeWheel'
 
 type Mode = 'self' | 'assign' | 'map'
@@ -66,11 +67,15 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   // Откуда время на колесе: из слов, предложено или выбрано рукой (рука главнее всего)
   const [atSrc, setAtSrc] = useState<'words' | 'suggest' | 'manual' | null>(null)
   const [spoke, setSpoke] = useState(false)
-  const v = useVoice((said, final) => { setText(said); if (final) setSpoke(true) })
+  // «Назад к тексту» из разбора на несколько дел: для этого текста разбор больше не показываем
+  const [noDump, setNoDump] = useState('')
+  const v = useVoice((said, final) => { setText(said); if (final) setSpoke(true) }, { long: true })
+  const tail = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0
 
   useEffect(() => {
     if (!open) return
-    setText(''); setMode(null); setWho([]); setDays(undefined); setAt(null); setAtSrc(null); setSpoke(false)
+    setText(''); setMode(null); setWho([]); setDays(undefined); setAt(null); setAtSrc(null); setSpoke(false); setNoDump('')
     if (voice) void v.start()
     else setTimeout(() => input.current?.focus(), 350)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,6 +86,9 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const title = r?.kind === 'task' || r?.kind === 'plan' ? r.title : ''
   const sense = useMemo(() => (title ? senseOf(title, { people: state.people, tasks: state.tasks, spaceId: state.ui.spaceId }) : null), [title, state.people, state.tasks, state.ui.spaceId])
   const grp = useMemo(() => groupHit(text, state.groups), [text, state.groups])
+  // Выгрузили из головы: в тексте два и больше отдельных дел — показываем «Понял так: N дел»
+  const deals = useMemo(() => splitDeals(raw, state.people.map((p) => firstName(p.name))), [raw, state.people])
+  const dump = !v.listening && !grp && deals.length >= 2 && noDump !== raw && (r?.kind === 'task' || r?.kind === 'plan') && !(r.kind === 'task' && r.times?.length)
   const said = r ? describe(r, state) : null
   const isTask = r?.kind === 'task' && !grp
   const project = r?.kind === 'plan' || sense?.scale === 'project'
@@ -88,7 +96,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const chosen: Mode = mode ?? (r?.kind === 'task' && r.assigneeId ? 'assign' : rec)
 
   // Напоминание: колесо всегда на каком-то времени. Из слов («завтра в 15:30»), иначе предложенное. Повернули рукой — не трогаем
-  const remind = r?.kind === 'task' && !project && !r.assigneeId && !grp && (REMIND.test(raw) || !!r.place || (sense?.scale === 'quick' && sense?.delegate === false))
+  const remind = !dump && r?.kind === 'task' && !project && !r.assigneeId && !grp && (REMIND.test(raw) || !!r.place || (sense?.scale === 'quick' && sense?.delegate === false))
   const times = useMemo(() => remindTimes(), [remind]) // eslint-disable-line react-hooks/exhaustive-deps
   const wordsAt = r?.kind === 'task' && r.due ? (() => { const d = new Date(r.due); if (!r.hasTime) d.setHours(9, 0, 0, 0); return d.getTime() })() : 0
   const placeOnly = remind && r?.kind === 'task' && !!r.place && !wordsAt
@@ -110,7 +118,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const close = () => { v.stop(); onClose() }
 
   const submit = () => {
-    if (!raw) return
+    if (!raw || dump) return
     v.stop()
     const s = useStore.getState()
     if (grp) { s.sendToGroup(grp.group.id, grp.rest); onClose(); return }
@@ -137,7 +145,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   }, [open, remind, spoke, v.listening, at, placeOnly])
 
   const mic = (
-    <Pressable onPress={() => (v.listening ? v.stop() : void v.start())} style={[st.mic, v.listening && { backgroundColor: C.ink }]} accessibilityLabel={v.listening ? 'Остановить запись' : 'Сказать голосом'}>
+    <Pressable onPress={() => (v.listening ? v.stop() : void v.start(text))} style={[st.mic, v.listening && { backgroundColor: C.ink }]} accessibilityLabel={v.listening ? 'Остановить запись' : 'Сказать голосом'}>
       {v.listening ? <Square size={16} color={C.lime} fill={C.lime} /> : <Mic size={20} color={C.ink} />}
     </Pressable>
   )
@@ -145,18 +153,27 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   return (
     <Sheet open={open} onClose={close}>
       <View style={st.input}>
-        <TextInput
-          ref={input} value={text} onChangeText={setText} placeholder={v.listening ? 'Слушаю…' : 'Что сделать, кому и когда?'} placeholderTextColor={C.muted}
-          multiline style={st.inputT} returnKeyType="done" blurOnSubmit onSubmitEditing={submit}
-        />
+        {v.listening && text.length > 90 ? (
+          // Длинная диктовка: текст растёт вниз и сам прокручивается к последним словам
+          <ScrollView ref={tail} style={st.long} onContentSizeChange={() => tail.current?.scrollToEnd({ animated: true })} keyboardShouldPersistTaps="handled">
+            <Pressable onPress={() => { v.stop(); setTimeout(() => input.current?.focus(), 300) }}><Text style={st.inputT}>{text}</Text></Pressable>
+          </ScrollView>
+        ) : (
+          <TextInput
+            ref={input} value={text} onChangeText={setText} placeholder={v.listening ? 'Слушаю…' : 'Что сделать, кому и когда?'} placeholderTextColor={C.muted}
+            multiline scrollEnabled style={[st.inputT, { maxHeight: 220 }]} returnKeyType={words > 25 ? 'default' : 'done'} blurOnSubmit={words <= 25} onSubmitEditing={words <= 25 ? submit : undefined}
+          />
+        )}
         {mic}
       </View>
+      {words > 25 && <Text style={st.wc}>{words} слов{v.listening ? ' · слушаю дальше, нажмите ■, когда закончите' : ' · разберу на отдельные дела'}</Text>}
       {!!v.error && <Text style={st.err}>{v.error}</Text>}
 
       {grp && (
         <Text style={st.und}>Всей группе «{grp.group.name}»: {membersOf(grp.group, state.people).length} {plural(membersOf(grp.group, state.people).length, ['человек', 'человека', 'человек'])}</Text>
       )}
-      {said && !grp && (
+      {dump && <DumpReview text={raw} onDone={close} onBack={() => setNoDump(raw)} />}
+      {said && !grp && !dump && (
         <View style={st.undRow}>
           <View style={st.kind}><Text style={st.kindT}>{remind ? 'Напоминание' : said.kind}</Text></View>
           <Text style={st.und} numberOfLines={2}>{said.text}</Text>
@@ -181,7 +198,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
         </View>
       )}
 
-      {(isTask || r?.kind === 'plan') && !remind && (
+      {(isTask || r?.kind === 'plan') && !remind && !dump && (
         <>
           <Text style={st.lbl}>{sense?.note ?? (sense?.scale === 'quick' ? 'Быстрое дело' : 'Как поступим?')}</Text>
           <View style={{ gap: 10 }}>
@@ -227,7 +244,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
         </>
       )}
 
-      <Btn big kind="dark" label={chosen === 'map' && (isTask || r?.kind === 'plan') ? 'Разложить' : 'Записать'} onPress={submit} disabled={!raw} style={{ marginTop: 18 }} />
+      {!dump && <Btn big kind="dark" label={chosen === 'map' && (isTask || r?.kind === 'plan') ? 'Разложить' : 'Записать'} onPress={submit} disabled={!raw} style={{ marginTop: 18 }} />}
     </Sheet>
   )
 }
@@ -247,6 +264,8 @@ function Opt({ icon, title, hint, on, rec, onPress }: { icon: React.ReactNode; t
 
 const st = StyleSheet.create({
   input: { borderWidth: 1.5, borderColor: C.ink, borderRadius: 20, paddingLeft: 16, paddingRight: 8, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  long: { flex: 1, maxHeight: 220, paddingVertical: 10 },
+  wc: { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 6, marginLeft: 4 },
   inputT: { flex: 1, fontFamily: F.regular, fontSize: 17, lineHeight: 23, color: C.ink, minHeight: 44, paddingTop: 10, paddingBottom: 10 },
   mic: { width: 42, height: 42, borderRadius: 21, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   err: { fontFamily: F.regular, fontSize: 13, color: C.ink2, marginTop: 8 },

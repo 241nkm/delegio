@@ -1,13 +1,16 @@
 {
   "cli": {
     "version": ">= 16.0.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "remote",
+    "promptToConfigurePushNotifications": false
   },
   "build": {
     "development": {
       "developmentClient": true,
       "distribution": "internal",
-      "ios": { "simulator": false }
+      "ios": {
+        "simulator": false
+      }
     },
     "preview": {
       "distribution": "internal"
@@ -18,7 +21,10 @@
   },
   "submit": {
     "production": {
-      "ios": { "ascAppId": "6848018829", "appleTeamId": "P59N72XHJ5" }
+      "ios": {
+        "ascAppId": "6848018829",
+        "appleTeamId": "P59N72XHJ5"
+      }
     }
   }
 }

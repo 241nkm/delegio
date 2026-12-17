@@ -1,42 +1,60 @@
-// Главный экран: «Сегодня», кольца (не больше 7 + «+N»), свои дела на сегодня,
-// лента «В работе · Исполненные»: в работе — только где нужен ваш взгляд, на проект одна карточка.
-import { Check } from 'lucide-react-native'
+// Главный экран, как на сайте: шапка «Сегодня» с маркером ассистента, кольца (не больше 7 + «+N»),
+// «Решить сейчас», «Не упустить», свои дела на сегодня, «Идёт само» одной строкой, «Исполнено за неделю».
+import { Check, ChevronDown } from 'lucide-react-native'
 import { useMemo, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { buildDone, buildPosts, doneCount } from '../../../src/core/posts'
+import { attention, nextUp, summary } from '../../../src/core/attention'
+import { buildDone, doneCount } from '../../../src/core/posts'
 import { buildStories } from '../../../src/core/stories'
 import { buildZones } from '../../../src/core/zones'
 import { firstName, fmtDue, plural } from '../../../src/lib/format'
+import { allKeys, useCloud } from '../../../src/ai/brain/cloud'
 import { useStore } from '../../../src/store'
 import type { Task } from '../../../src/types'
 import { C, F, t } from '../theme'
-import { MoveCard } from './MoveCard'
+import { AutoRow, FocusCard, HeaderSummary, QueueRow, TimeRow, st as fs } from './focus'
 import { MoreRing, NewRing, Ring } from './Ring'
 import { useNow } from './useNow'
 
 type Open = (r: { taskId?: string; goalId?: string; memoId?: string }) => void
 
-export function Home({ top, bottom, onNew, onOpen }: { top: number; bottom: number; onNew: () => void; onOpen: Open }) {
+export function Home({ top, bottom, onNew, onOpen, onPowers }: { top: number; bottom: number; onNew: () => void; onOpen: Open; onPowers?: () => void }) {
   const state = useStore()
+  const noAi = allKeys(useCloud()).length === 0
   const now = useNow()
   const [all, setAll] = useState(false)
-  const [tab, setTab] = useState<'work' | 'done'>('work')
+  const [doneOpen, setDoneOpen] = useState(false)
+  const [moreMine, setMoreMine] = useState(false)
   const st = useMemo(() => buildStories(state, now), [state, now])
   const full = useMemo(() => (all && st.more ? [...st.rings, ...restOf(state, now, st.rings.map((x) => x.ring.id))] : null), [all, st, state, now])
-  const posts = useMemo(() => buildPosts(state, now), [state, now])
+  const att = useMemo(() => attention(state, now), [state, now])
+  const sum = summary(att.decide, nextUp(state, now), now)
   const doneN = useMemo(() => doneCount(state, now), [state, now])
-  const you = st.rings.filter((it) => it.ring.flag === 'you').length
   const rings = full ?? st.rings
+  // Пример с первого экрана: люди из примера (Дина Сафина, @dina). Выход — сразу на главном
+  const demo = state.people.some((p) => p.name === 'Дина Сафина' && p.contact === '@dina')
 
-  const mine = [st.now, ...st.mine].filter((x): x is Task => !!x)
-  const sub = st.total ? `${st.total} ${plural(st.total, ['дело', 'дела', 'дел'])}${you ? ` · ${you} ${plural(you, ['ждёт', 'ждут', 'ждут'])} вас` : ''}` : 'Пока пусто'
+  const mineAll = [st.now, ...st.mine].filter((x): x is Task => !!x)
+  const mine = moreMine ? mineAll : mineAll.slice(0, 3)
+  const empty = !st.total && !mineAll.length && !att.decide.length && !att.watch.length
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: C.bg }} contentContainerStyle={{ paddingTop: top + 12, paddingBottom: bottom + 24 }}>
-      <View style={s.top}>
-        <Text style={t.h1}>Сегодня</Text>
-        <Text style={s.sub}>{sub}</Text>
-      </View>
+      {demo && (
+        <View style={s.demo}>
+          <Text style={s.demoT}>Это пример с выдуманными делами</Text>
+          <Pressable style={s.demoB} onPress={() => { state.clearAll(); state.say('Пример убран. Скажите первое дело') }} accessibilityRole="button">
+            <Text style={s.demoBT}>Начать своё</Text>
+          </Pressable>
+        </View>
+      )}
+      {!demo && noAi && onPowers && (
+        <Pressable style={s.demo} onPress={onPowers} accessibilityRole="button">
+          <Text style={s.demoT}>Откройте первую силу ассистента: с ИИ он понимает любые фразы и сам строит планы</Text>
+          <View style={s.demoB}><Text style={s.demoBT}>Открыть</Text></View>
+        </Pressable>
+      )}
+      <HeaderSummary decide={att.decide} summary={sum} />
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.rings}>
         <NewRing onPress={onNew} />
@@ -47,43 +65,53 @@ export function Home({ top, bottom, onNew, onOpen }: { top: number; bottom: numb
       </ScrollView>
       <View style={s.hr} />
 
-      {mine.length > 0 && (
+      {att.decide.length > 0 && (
         <>
-          <Text style={s.sec}>Сегодня ваше</Text>
+          <Text style={fs.sec}>Решить сейчас{att.decide.length > 1 ? ` · 1 из ${att.decide.length}` : ''}</Text>
+          <FocusCard key={att.decide[0].id} a={att.decide[0]} open={onOpen} />
+          {att.decide.slice(1, 6).map((a, i) => <QueueRow key={a.id} a={a} marked={i === 0} s={state} open={onOpen} />)}
+        </>
+      )}
+
+      {att.watch.length > 0 && (
+        <>
+          <Text style={fs.sec}>Не упустить · {att.watch.length}</Text>
+          {att.watch.slice(0, 5).map((a) => <TimeRow key={a.id} a={a} open={onOpen} />)}
+        </>
+      )}
+
+      {mineAll.length > 0 && (
+        <>
+          <Text style={fs.sec}>Сегодня ваше</Text>
           {mine.map((x) => (
             <Pressable key={x.id} style={s.row} onPress={() => onOpen({ taskId: x.id })}>
-              <Pressable hitSlop={10} onPress={() => state.setStatus(x.id, 'done')} style={s.ck} accessibilityLabel={`Готово: ${x.title}`} />
+              <Pressable hitSlop={10} onPress={() => { state.setStatus(x.id, 'done'); state.say(`Готово: ${x.title}`) }} style={s.ck} accessibilityLabel={`Готово: ${x.title}`} />
               <Text style={[s.rowT, x.priority === 1 && { fontFamily: F.semibold }]} numberOfLines={1}>{x.title}</Text>
               {!!x.due && <Text style={s.rowD}>{fmtDue(x.due, x.hasTime, now)}</Text>}
             </Pressable>
           ))}
+          {mineAll.length > 3 && <Pressable onPress={() => setMoreMine((v) => !v)} style={{ paddingHorizontal: 20, paddingVertical: 8 }}><Text style={s.back}>{moreMine ? 'Свернуть' : `Ещё ${mineAll.length - 3}`}</Text></Pressable>}
         </>
       )}
 
-      <View style={s.tabs} accessibilityRole="tablist">
-        {([['work', 'В работе'], ['done', `Исполненные${doneN ? ` · ${doneN}` : ''}`]] as const).map(([k, l]) => (
-          <Pressable key={k} onPress={() => setTab(k)} style={[s.tab, tab === k && s.tabOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === k }}>
-            <Text style={[s.tabT, tab === k && s.tabTOn]}>{l}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <AutoRow items={att.auto} s={state} open={onOpen} />
 
-      {tab === 'done' ? <DoneList now={now} onOpen={onOpen} /> : posts.map((p) => (
-        <MoveCard key={p.id} post={p} state={state} now={now} onOpen={(id) => onOpen({ taskId: id })} onGoal={(id) => onOpen({ goalId: id })} />
-      ))}
+      {doneN > 0 && (
+        <Pressable style={s.donerow} onPress={() => setDoneOpen((v) => !v)} accessibilityState={{ expanded: doneOpen }}>
+          <Text style={s.doneT}>Исполнено за неделю · {doneN}</Text>
+          <ChevronDown size={18} color={C.muted} style={{ transform: [{ rotate: doneOpen ? '180deg' : '-90deg' }] }} />
+        </Pressable>
+      )}
+      {doneOpen && <DoneList now={now} onOpen={onOpen} />}
 
-      {tab === 'work' && st.total === 0 && posts.length === 0 && (
+      {empty ? (
         <View style={s.empty}>
           <View style={s.emptyI}><Check size={28} color={C.ink} /></View>
-          <Text style={t.h3}>Всё спокойно</Text>
-          <Text style={[t.small, { textAlign: 'center', marginTop: 6 }]}>Нажмите на микрофон и скажите дело: что, кому и когда. Например: «Ахмет, подготовь отчёт к пятнице» или «Напомни купить хлеб, когда приду домой».</Text>
+          <Text style={t.h3}>Скажите первое дело</Text>
+          <Text style={[t.small, { textAlign: 'center', marginTop: 6 }]}>Нажмите на микрофон и скажите дело: что, кому и когда. Можно всё сразу, одной длинной фразой: ассистент разложит на отдельные дела.</Text>
         </View>
-      )}
-      {tab === 'work' && (st.total > 0 || posts.length > 0) && (
-        <View style={s.end}>
-          <Text style={t.h3}>Вы всё посмотрели</Text>
-          {st.flow.count > 0 && <Text style={[t.small, { textAlign: 'center', marginTop: 4 }]}>Ещё {st.flow.count} {plural(st.flow.count, ['дело идёт', 'дела идут', 'дел идут'])} само у {st.flow.people} {plural(st.flow.people, ['человека', 'человек', 'человек'])}.</Text>}
-        </View>
+      ) : (
+        <View style={s.end}><Text style={t.small}>Вы всё посмотрели</Text></View>
       )}
     </ScrollView>
   )
@@ -161,4 +189,10 @@ const s = StyleSheet.create({
   dt: { fontFamily: F.regular, fontSize: 15, color: C.ink },
   ds: { fontFamily: F.regular, fontSize: 12, color: C.muted, marginTop: 1 },
   back: { fontFamily: F.medium, fontSize: 13, color: C.muted },
+  demo: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 16, marginBottom: 8, padding: 12, paddingLeft: 16, borderRadius: 16, backgroundColor: C.ink },
+  demoT: { flex: 1, fontFamily: F.medium, fontSize: 14, color: '#fff' },
+  demoB: { backgroundColor: C.lime, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8 },
+  demoBT: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
+  donerow: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 20, marginTop: 8, paddingVertical: 14, borderTopWidth: 1, borderTopColor: C.line },
+  doneT: { flex: 1, fontFamily: F.medium, fontSize: 15, color: C.ink2 },
 })

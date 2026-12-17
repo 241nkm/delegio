@@ -1,7 +1,7 @@
 // Общие детали интерфейса: лист снизу, кнопки, чипы, аватар, всплывающая подсказка.
 import { X } from 'lucide-react-native'
-import { useEffect, type ReactNode } from 'react'
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { initials } from '../../../src/lib/format'
 import { useStore } from '../../../src/store'
@@ -9,20 +9,35 @@ import { C, F } from '../theme'
 
 export function Sheet({ open, onClose, children, scroll = true, full }: { open: boolean; onClose: () => void; children: ReactNode; scroll?: boolean; full?: boolean }) {
   const ins = useSafeAreaInsets()
+  const kb = useKeyboard()
+  // Лист сам поднимается над клавиатурой. KeyboardAvoidingView в Modal со «slide» мерил кадр во время
+  // выезда и оставлял лист под клавиатурой (строка ввода нового дела не была видна).
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
         <Pressable style={s.shade} onPress={onClose} accessibilityLabel="Закрыть" />
-        <View style={[s.sheet, { paddingBottom: Math.max(ins.bottom, 16) + 8, maxHeight: full ? '94%' : '90%' }, full && { height: '94%' }]}>
+        <View style={[s.sheet, { bottom: kb, paddingBottom: kb ? 12 : Math.max(ins.bottom, 16) + 8, maxHeight: full ? '94%' : '90%' }, kb > 0 && { maxHeight: '88%' }, full && { height: kb ? '88%' : '94%' }]}>
           <View style={s.grab} />
           <Pressable onPress={onClose} style={s.x} hitSlop={10} accessibilityRole="button" accessibilityLabel="Закрыть лист">
             <X size={18} color={C.ink2} />
           </Pressable>
           {scroll ? <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>{children}</ScrollView> : children}
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   )
+}
+
+/** Высота клавиатуры (0, когда скрыта). */
+function useKeyboard() {
+  const [h, setH] = useState(0)
+  useEffect(() => {
+    const ios = Platform.OS === 'ios'
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setH(e.endCoordinates.height))
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setH(0))
+    return () => { show.remove(); hide.remove() }
+  }, [])
+  return h
 }
 
 type BtnKind = 'line' | 'dark' | 'lime'
