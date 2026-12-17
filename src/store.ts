@@ -124,7 +124,7 @@ interface Actions {
    * Сообщение в чате дела с файлами. Через бота уходит само; иначе возвращает 'manual' —
    * тогда экран чата предлагает «Поделиться» (телефон) или открывает мессенджер с текстом.
    */
-  sendInChat(taskId: string, text: string, files: File[], duration?: number): Promise<{ message: Message | null; via: 'bot' | 'manual' | 'none' }>
+  sendInChat(taskId: string, text: string, files: File[], duration?: number): Promise<{ message: Message | null; via: 'bot' | 'app' | 'manual' | 'none' }>
   /** Записать ответ исполнителя вручную, с файлами. */
   addTheirs(taskId: string, text: string, files: File[]): Promise<void>
   /** Написать человеку без дела: через бота, если подключён, иначе открыть его мессенджер с текстом. */
@@ -266,6 +266,25 @@ const MEMO_VERB: Record<string, string> = {
 
 let polling = false
 
+/**
+ * Связь приложений (core/server.ts подключает её при запуске). Человек на связи в приложении —
+ * сообщения ему уходят туда через сервер, а не готовятся для пересылки в мессенджер.
+ */
+export interface AppRelay {
+  linked(p: Person): boolean
+  /** Отправить текст в чат общего дела. Без сети сообщение ждёт и уйдёт при следующей синхронизации. */
+  send(t: Task, text: string, messageId: string): void
+}
+let appRelay: AppRelay | null = null
+export const setAppRelay = (r: AppRelay | null) => { appRelay = r }
+
+/** С кем чат по делу: у моего поручения — исполнитель, у поручения мне — тот, кто поручил. */
+export function chatPersonOf(people: Person[], t: Task | undefined): Person | undefined {
+  if (!t) return undefined
+  if (t.share?.role === 'assignee') return people.find((p) => p.login?.toLowerCase() === t.share!.nick)
+  return people.find((p) => p.id === t.assigneeId)
+}
+
 export const useStore = create<State>((set, get) => {
   const person = (id?: string) => get().people.find((p) => p.id === id)
   const task = (id?: string) => get().tasks.find((t) => t.id === id)
@@ -293,7 +312,7 @@ export const useStore = create<State>((set, get) => {
     const p = person(personId)
     if (!p || !canMessage(p)) return null
     const m = push({ personId, from: 'assistant', text, taskId, state: 'sent' })
-    return deliver(m) ? { ...m, sending: true } : m
+    return deliver(m) ? { ...(get().messages.find((x) => x.id === m.id) ?? m), sending: true } : m
   }
 
   /** Напоминание из лестницы: помечаем ступень, по ней ассистент выбирает следующее. */
@@ -301,7 +320,7 @@ export const useStore = create<State>((set, get) => {
     const p = person(personId)
     if (!p || !canMessage(p)) return null
     const m = push({ personId, from: 'assistant', text, taskId, state: 'sent', nudge: step })
-    return deliver(m) ? { ...m, sending: true } : m
+    return deliver(m) ? { ...(get().messages.find((x) => x.id === m.id) ?? m), sending: true } : m
   }
 
   /** Ребёнок сделал несколько дел за неделю: тихо подсказать родителю похвалить его лично. Не чаще раза в неделю. */
@@ -346,6 +365,13 @@ export const useStore = create<State>((set, get) => {
   /** Если человек подключён к боту владельца, сообщение уходит само. true — бот взял отправку на себя. */
   const deliver = (m: Message): boolean => {
     const p = person(m.personId)
+    // Человек на связи в приложении: поручение придёт к нему само, остальное уходит в чат дела
+    if (p && appRelay?.linked(p)) {
+      patchMessage(m.id, { handed: iso(), via: 'app' })
+      const t = m.taskId ? task(m.taskId) : undefined
+      if (t?.share) appRelay.send(t, m.text, m.id)
+      return true
+    }
     const token = get().settings.tgToken
     if (!p?.tgChat || !token || typeof fetch === 'undefined') return false
     if (!proNow()) return false
@@ -370,13 +396,13 @@ export const useStore = create<State>((set, get) => {
     }
   }
   /** Как назвать сделанное в журнале: бот отправил или текст только подготовлен. */
-  const did = (m: Message | null) => (m?.sending ? 'Отправил через бота' : 'Подготовил')
+  const did = (m: Message | null) => (m?.sending ? (m.via === 'app' ? 'Отправил в приложение' : 'Отправил через бота') : 'Подготовил')
 
   /** Подсказка с кнопкой, которая сразу открывает чат с готовым текстом. */
   const offer = (text: string, m: Message | null, fallback?: Toast['action']) => {
     const p = m ? person(m.personId) : undefined
     if (m?.sending) {
-      get().say(text.replace(/\.?\s*(Сообщение исполнителю готово|Сообщение готово|Ответ исполнителю готов)/, '').replace('Напоминание готово', 'Напоминание') + '. Отправил через бота')
+      get().say(text.replace(/\.?\s*(Сообщение исполнителю готово|Сообщение готово|Ответ исполнителю готов)/, '').replace('Напоминание готово', 'Напоминание') + (m.via === 'app' ? '. Ушло в приложение' : '. Отправил через бота'))
       return
     }
     get().say(text, m && p ? { label: handoff(p, m.text).label, run: () => get().handOff(m.id) } : fallback)
@@ -660,19 +686,19 @@ export const useStore = create<State>((set, get) => {
 
     tell: (taskId, text) => {
       const t = task(taskId)
-      const p = person(t?.assigneeId)
+      const p = chatPersonOf(get().people, t)
       const body = text.trim()
       if (!t || !p || !body) return
       patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}: «${body}»`)
       const m = post(p.id, body, taskId)
       if (!m) { get().say(`${p.name} ${NO_WRITE}`); return }
-      if (m.sending) { get().say(`Отправил ${firstName(p.name)} через бота`); return }
+      if (m.sending) { get().say(m.via === 'app' ? `Ушло ${firstName(p.name)} в приложение` : `Отправил ${firstName(p.name)} через бота`); return }
       get().handOff(m.id)
     },
 
     sendInChat: async (taskId, text, files, duration) => {
       const t = task(taskId)
-      const p = person(t?.assigneeId)
+      const p = chatPersonOf(get().people, t)
       const body = text.trim()
       if (!t || !p || (!body && !files.length)) return { message: null, via: 'none' }
       if (!canMessage(p)) { get().say(`${p.name} ${NO_WRITE}`); return { message: null, via: 'none' } }
@@ -684,6 +710,12 @@ export const useStore = create<State>((set, get) => {
       const m = push({ personId: p.id, from: 'assistant', text: body, taskId, state: 'sent', ...(media.length ? { media } : {}) })
       if (media.length) patchTask(taskId, { media: [...(t.media ?? []), ...media] })
       patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}${body ? `: «${clip(body)}»` : ''}${media.length ? ` + файлов: ${media.length}` : ''}`)
+      // Общее дело с человеком в приложении: текст уходит в его чат через сервер. Файлы пока только мессенджером
+      if (t.share && appRelay?.linked(p) && body && !media.length) {
+        patchMessage(m.id, { handed: iso(), via: 'app' })
+        appRelay.send(t, body, m.id)
+        return { message: { ...m, via: 'app' }, via: 'app' }
+      }
       const token = get().settings.tgToken
       if (p.tgChat && token && proNow() && typeof fetch !== 'undefined') {
         patchMessage(m.id, { sending: true })
@@ -706,7 +738,7 @@ export const useStore = create<State>((set, get) => {
 
     addTheirs: async (taskId, text, files) => {
       const t = task(taskId)
-      const p = person(t?.assigneeId)
+      const p = chatPersonOf(get().people, t)
       if (!t || !p) return
       const media: MediaRef[] = []
       for (const f of files) { try { media.push(await saveMedia(f)) } catch { /* слишком большой файл */ } }

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { decideOf } from '../core/attention'
 import { getBlob, useMediaUrl } from '../lib/media'
 import { firstName } from '../lib/format'
-import { channelName, useStore } from '../store'
+import { channelName, chatPersonOf, useStore } from '../store'
 import type { MediaRef, Message } from '../types'
 import { useDictation } from './dictate'
 import { Mark, runAnswer } from './focus'
@@ -43,7 +43,7 @@ function Attach({ r }: { r: MediaRef }) {
 export function DealChat({ taskId }: { taskId: string }) {
   const s = useStore()
   const t = s.tasks.find((x) => x.id === taskId)
-  const p = t ? s.people.find((x) => x.id === t.assigneeId) : undefined
+  const p = chatPersonOf(s.people, t)
   const [text, setText] = useState('')
   const [menu, setMenu] = useState(false)
   const [theirs, setTheirs] = useState(false)
@@ -135,7 +135,7 @@ export function DealChat({ taskId }: { taskId: string }) {
       <div className="ch">
         <header className="ch-h">
           <Face p={p} size={36} />
-          <span className="grow"><b>{p.name}</b><small>{t.title} · {p.tgChat && s.settings.tgToken ? 'Telegram-бот' : channelName(p.channel)}</small></span>
+          <span className="grow"><b>{p.name}</b><small>{t.title} · {t.share ? 'в приложении' : p.tgChat && s.settings.tgToken ? 'Telegram-бот' : channelName(p.channel)}</small></span>
           <button className="qbtn2" onClick={() => { close(); s.openTask(t.id) }}>Дело</button>
         </header>
         {fa?.mark && (

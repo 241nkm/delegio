@@ -13,7 +13,7 @@ import { involves, withName, type StoryFilter } from '../core/stories'
 import { ringLabel, topicOf } from '../core/meaning'
 import { quickAct, QUICK_LABEL } from '../core/zones'
 import { firstName, fmtDue, fmtShort, initials, plural } from '../lib/format'
-import { useStore } from '../store'
+import { chatPersonOf, useStore } from '../store'
 import type { Person, Task } from '../types'
 import { Sheet } from './kit'
 import { Picker } from './Assign'
@@ -314,6 +314,8 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
     ) : null
   }
 
+  // С кем переписка: исполнитель моего поручения или тот, кто поручил мне
+  const cp = chatPersonOf(s.people, t)
   const chat = t ? s.messages.filter((m) => m.taskId === t.id && m.state !== 'cancelled').slice(-2) : []
   const pick = (key: string) => {
     if (g) s.updateGoal(g.id, { icon: key, glyph: '' })
@@ -399,12 +401,12 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
 
         {timeline && <section><h3 className="slabel">Ход дела</h3>{timeline}</section>}
 
-        {p && t && (
+        {cp && t && (
           <section>
-            <h3 className="slabel">Переписка с {withName(firstName(p.name))}</h3>
+            <h3 className="slabel">Переписка с {withName(firstName(cp.name))}</h3>
             {chat.map((m) => <div key={m.id} className={`bub ${m.from === 'them' ? 'b-them' : 'b-me'}`}>{m.text}</div>)}
             <form className="schat" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { s.tell(t.id, text); setText('') } }}>
-              <input className="inp schat-inp" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Написать ${firstName(p.name)}…`} aria-label={`Сообщение для ${p.name}`} enterKeyHint="send" />
+              <input className="inp schat-inp" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Написать ${firstName(cp.name)}…`} aria-label={`Сообщение для ${cp.name}`} enterKeyHint="send" />
               <button className="schat-send" type="submit" disabled={!text.trim()} aria-label="Отправить"><Send size={20} /></button>
             </form>
           </section>

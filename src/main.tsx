@@ -6,9 +6,11 @@ import App from './App.tsx'
 import { boot } from './ai/brain/engine'
 import { watchTasks } from './ai/brain/enhance'
 import { watchGlyphs } from './ai/brain/draw'
-import { startServerSync } from './core/server'
+import { catchInviteFromUrl, startServerSync } from './core/server'
 import { finishOpenrouter } from './ai/brain/autokey'
 
+// Открыли по ссылке-приглашению: запоминаем её до первого экрана, чтобы знакомство сразу предложило ник
+catchInviteFromUrl()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
