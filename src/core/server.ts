@@ -10,7 +10,8 @@ import type { Message, Rel, Review, Task, TaskShare } from '../types'
 import { kindFor, relOf } from './rel'
 import { crew } from './team'
 
-export const API: string = import.meta.env.VITE_API ?? 'https://delegio-api.delegio.workers.dev'
+// В iPhone-приложении import.meta.env нет: там всегда боевой сервер
+export const API: string = (import.meta as unknown as { env?: { VITE_API?: string } }).env?.VITE_API ?? 'https://delegio-api.delegio.workers.dev'
 const ACCOUNT_KEY = 'delegio:account'
 const SEQ_KEY = 'delegio:sync-seq'
 
@@ -171,6 +172,7 @@ const INVITE_KEY = 'delegio:invite'
 /** Приложение открыли по ссылке-приглашению: запоминаем её до появления ника. */
 export function catchInviteFromUrl(): void {
   if (typeof location === 'undefined') return
+  if (typeof history === 'undefined' || typeof location === 'undefined' || !location.search) return
   const q = new URLSearchParams(location.search)
   const token = q.get('invite')
   if (!token) return
@@ -732,13 +734,17 @@ export function startServerSync(): void {
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => { void pushReminders(); void pushBgTasks() }, 3000)
   })
-  const tick = () => { if (document.visibilityState === 'visible') void syncNow() }
-  window.addEventListener('focus', tick)
-  window.addEventListener('online', tick)
-  document.addEventListener('visibilitychange', tick)
+  // В iPhone-приложении document нет: там синхронизацию по возвращению в приложение запускает AppState
+  const doc = typeof document !== 'undefined' ? document : null
+  const tick = () => { if (!doc || doc.visibilityState === 'visible') void syncNow() }
+  if (doc) {
+    window.addEventListener('focus', tick)
+    window.addEventListener('online', tick)
+    doc.addEventListener('visibilitychange', tick)
+    // Нажатие на уведомление открывает приложение: сразу подтягиваем свежее.
+    navigator.serviceWorker?.addEventListener?.('message', (e) => { if ((e.data as { type?: string })?.type === 'sync') void syncNow() })
+  }
   setInterval(tick, 15000)
-  // Нажатие на уведомление открывает приложение: сразу подтягиваем свежее.
-  navigator.serviceWorker?.addEventListener?.('message', (e) => { if ((e.data as { type?: string })?.type === 'sync') void syncNow() })
   tick()
 }
 
