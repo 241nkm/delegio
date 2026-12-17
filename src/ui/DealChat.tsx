@@ -1,10 +1,13 @@
-// Чат с исполнителем по одному делу: текст, фото, видео, файлы, голосовые и место.
-// Сверху закреплено решение, которое ждёт вас. Системные строки ассистента — серым по центру.
+// Чат в каждом деле: с исполнителем, со всеми участниками общего шага и с ассистентом.
+// Нет исполнителя — это разговор с ассистентом по шагу. Есть — адресат переключается «Человеку / Ассистенту».
+// Сверху закреплено решение, которое ждёт вас. Системные строки ассистента — серым по центру; заметки — карточкой.
 // Файлы хранятся на устройстве (IndexedDB). Через бота уходят сами; без бота — «Поделиться» на телефоне или мессенджер с текстом.
 
-import { Camera, File as FileIcon, Image as ImageIcon, MapPin, Mic, Play, Plus, Send } from 'lucide-react'
+import { Camera, File as FileIcon, Image as ImageIcon, MapPin, Mic, Play, Plus, Send, Sparkles, StickyNote } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { decideOf } from '../core/attention'
+import { fileUrl } from '../core/server'
+import { crewPeople, isTeam } from '../core/team'
 import { getBlob, useMediaUrl } from '../lib/media'
 import { firstName } from '../lib/format'
 import { channelName, chatPersonOf, useStore } from '../store'
@@ -40,6 +43,17 @@ function Attach({ r }: { r: MediaRef }) {
   return <button className="ch-file" onClick={open}><FileIcon size={16} /><span className="grow">{r.name}</span><small>{ext} · {size(r.size)}</small></button>
 }
 
+/** Файл общего шага, лежащий на сервере (пришёл от другого участника). */
+function ServerFile({ id }: { id: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [type, setType] = useState('')
+  useEffect(() => { let on = true; void fileUrl(id).then(async (u) => { if (!on || !u) return; setUrl(u); try { setType((await fetch(u).then((r) => r.blob())).type) } catch { /* */ } }); return () => { on = false } }, [id])
+  if (!url) return <span className="ch-file"><FileIcon size={16} /> Файл загружается…</span>
+  if (type.startsWith('image/')) return <a href={url} target="_blank" rel="noreferrer"><img className="ch-img" src={url} alt="Фото" /></a>
+  if (type.startsWith('audio/')) return <audio className="ch-audio" src={url} controls preload="metadata" />
+  return <a className="ch-file" href={url} download><FileIcon size={16} /><span className="grow">Файл</span></a>
+}
+
 export function DealChat({ taskId }: { taskId: string }) {
   const s = useStore()
   const t = s.tasks.find((x) => x.id === taskId)
@@ -47,6 +61,8 @@ export function DealChat({ taskId }: { taskId: string }) {
   const [text, setText] = useState('')
   const [menu, setMenu] = useState(false)
   const [theirs, setTheirs] = useState(false)
+  const [toAi, setToAi] = useState(false)
+  const [note, setNote] = useState(false)
   const [busy, setBusy] = useState(false)
   const [rec, setRec] = useState<{ r: AudioRec; at: number } | null>(null)
   const pick = useRef<HTMLInputElement>(null)
@@ -71,8 +87,19 @@ export function DealChat({ taskId }: { taskId: string }) {
     if (rows.some((r) => r.kind === 'msg' && r.m.from === 'them' && !r.m.seen)) s.openChat(taskId)
   }, [rows, taskId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!t || !p) return null
-  const name = p.callName || firstName(p.name)
+  if (!t) return null
+  // Без исполнителя — чат с ассистентом по шагу
+  const solo = !p
+  const ai = solo || toAi
+  const team = isTeam(t)
+  const crewList = crewPeople(t, s.people)
+  const name = p ? p.callName || firstName(p.name) : 'ассистенту'
+  const authorName = (m: Message) => {
+    const id = m.authorId ?? (m.from === 'them' ? m.personId : 'me')
+    if (id === 'assistant') return 'Ассистент'
+    if (id === 'me') return 'Вы'
+    return s.people.find((x) => x.id === id)?.name.split(' ')[0] ?? ''
+  }
   const fa = decideOf(t, s, now)
 
   const send = async (files: File[] = [], duration?: number) => {
@@ -81,6 +108,8 @@ export function DealChat({ taskId }: { taskId: string }) {
     if (!body.trim() && !files.length) return
     setBusy(true)
     try {
+      if (note) { s.addNote(t.id, body); setText(''); setNote(false); return }
+      if (ai) { setText(''); await s.askAssistant(t.id, body); return }
       if (theirs) { await s.addTheirs(t.id, body, files); setText(''); setTheirs(false); return }
       const res = await s.sendInChat(t.id, body, files, duration)
       setText('')
@@ -134,8 +163,9 @@ export function DealChat({ taskId }: { taskId: string }) {
     <Sheet tall onClose={close} title={undefined}>
       <div className="ch">
         <header className="ch-h">
-          <Face p={p} size={36} />
-          <span className="grow"><b>{p.name}</b><small>{t.title} · {t.share ? 'в приложении' : p.tgChat && s.settings.tgToken ? 'Telegram-бот' : channelName(p.channel)}</small></span>
+          {p ? <Face p={p} size={36} /> : <span className="ch-ai"><Sparkles size={18} /></span>}
+          <span className="grow"><b>{team ? `Вместе: ${crewList.map((x) => x.name.split(' ')[0]).join(', ')}` : p ? p.name : 'Ассистент'}</b>
+            <small>{t.title}{p ? ` · ${t.share ? 'в приложении' : p.tgChat && s.settings.tgToken ? 'Telegram-бот' : channelName(p.channel)}` : ' · помогает по шагу'}</small></span>
           <button className="qbtn2" onClick={() => { close(); s.openTask(t.id) }}>Дело</button>
         </header>
         {fa?.mark && (
@@ -145,20 +175,28 @@ export function DealChat({ taskId }: { taskId: string }) {
           </div>
         )}
         <div className="ch-list" aria-live="polite">
-          {!rows.length && <p className="ch-empty">Здесь будет переписка с {name} по этому делу: текст, фото, видео, файлы.</p>}
+          {!rows.length && <p className="ch-empty">{solo ? 'Спросите ассистента о шаге: что сделать первым, что написать, где найти. Он знает весь проект.' : team ? 'Общий чат шага: всё, что здесь пишут и присылают, видят все участники.' : `Здесь будет переписка с ${name} по этому делу: текст, фото, видео, файлы.`}</p>}
           {rows.map((r, i) => {
             const day = dayLabel(r.at, now)
             const sep = day !== lastDay ? <div className="ch-day" key={'d' + i}>{day}</div> : null
             lastDay = day
             if (r.kind === 'sys') return [sep, <div key={'s' + i} className="ch-sys">{r.text} · {hm(r.at)}</div>]
             const m = r.m
-            const out = m.from === 'assistant'
-            const state = out ? (m.sending ? 'отправляется' : m.via === 'bot' ? 'ушло через бота' : m.handed ? 'отправили вы' : 'не отправлено') : m.via === 'bot' ? 'Telegram' : 'записано вами'
+            if (m.kind === 'note') return [sep, (
+              <div key={m.id} className="ch-note"><StickyNote size={14} /> <span className="grow">{m.text}</span><small>{hm(m.at)} · видите только вы</small></div>
+            )]
+            const bySelf = m.authorId ? m.authorId === 'me' : m.from === 'assistant'
+            const isAi = m.authorId === 'assistant'
+            const out = bySelf
+            const state = out ? (!m.personId ? '' : m.sending ? 'отправляется' : m.via === 'bot' ? 'ушло через бота' : m.via === 'app' ? 'в приложении' : m.handed ? 'отправили вы' : 'не отправлено') : isAi ? '' : m.via === 'bot' ? 'Telegram' : m.via === 'app' ? '' : 'записано вами'
+            const who = !out && (team || isAi) ? authorName(m) : ''
             return [sep, (
-              <div key={m.id} className={`ch-msg ${out ? 'out' : 'in'}${out && !m.handed && m.via !== 'bot' && !m.sending ? ' draft' : ''}`}>
+              <div key={m.id} className={`ch-msg ${out ? 'out' : 'in'}${isAi ? ' ai' : ''}${out && m.personId && !m.handed && m.via !== 'bot' && !m.sending ? ' draft' : ''}`}>
+                {who && <div className="ch-who">{isAi && <Sparkles size={12} />} {who}</div>}
                 {m.media?.map((x) => <Attach key={x.id} r={x} />)}
+                {!m.media?.length && m.files?.map((id) => <ServerFile key={id} id={id} />)}
                 {m.text && <div className="ch-b">{m.text}</div>}
-                <div className="ch-src">{hm(m.at)} · {state}</div>
+                <div className="ch-src">{hm(m.at)}{state ? ` · ${state}` : ''}</div>
               </div>
             )]
           })}
@@ -166,17 +204,24 @@ export function DealChat({ taskId }: { taskId: string }) {
         </div>
         {menu && (
           <div className="attach-menu">
-            <button onClick={() => pick.current?.click()}><ImageIcon size={18} /> Фото или видео</button>
+            {!ai && <><button onClick={() => pick.current?.click()}><ImageIcon size={18} /> Фото или видео</button>
             <button onClick={() => cam.current?.click()}><Camera size={18} /> Снять сейчас</button>
             <button onClick={() => any.current?.click()}><FileIcon size={18} /> Файл</button>
-            <button onClick={place}><MapPin size={18} /> Место</button>
-            <button onClick={() => { setTheirs((v) => !v); setMenu(false) }}>{theirs ? 'Писать от себя' : `Записать ответ ${name}`}</button>
+            <button onClick={place}><MapPin size={18} /> Место</button></>}
+            <button onClick={() => { setNote((v) => !v); setMenu(false) }}><StickyNote size={18} /> {note ? 'Писать сообщение' : 'Заметка для себя'}</button>
+            {p && !team && !ai && <button onClick={() => { setTheirs((v) => !v); setMenu(false) }}>{theirs ? 'Писать от себя' : `Записать ответ ${name}`}</button>}
+          </div>
+        )}
+        {p && !note && !theirs && (
+          <div className="ch-to" role="radiogroup" aria-label="Кому">
+            <button type="button" className={!toAi ? 'on' : ''} onClick={() => setToAi(false)}>{team ? 'Всем' : name}</button>
+            <button type="button" className={toAi ? 'on' : ''} onClick={() => setToAi(true)}><Sparkles size={13} /> Ассистенту</button>
           </div>
         )}
         <form className="ch-in" onSubmit={(e) => { e.preventDefault(); void send() }}>
           <button type="button" className="ch-ib" aria-label="Вложить" onClick={() => setMenu((v) => !v)}><Plus size={22} /></button>
           <input className="inp grow" value={rec ? 'Запись… отпустите, чтобы отправить' : text} readOnly={!!rec} onChange={(e) => setText(e.target.value)}
-            placeholder={theirs ? `Что ответил(а) ${name}` : `Сообщение ${name}…`} enterKeyHint="send" aria-label="Сообщение" />
+            placeholder={note ? 'Заметка — увидите только вы' : theirs ? `Что ответил(а) ${name}` : ai ? 'Спросить ассистента…' : team ? 'Сообщение всем…' : `Сообщение ${name}…`} enterKeyHint="send" aria-label="Сообщение" />
           {text.trim() ? (
             <button type="submit" className="ch-ib send" aria-label="Отправить" disabled={busy}><Send size={20} /></button>
           ) : (

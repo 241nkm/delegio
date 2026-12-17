@@ -4,7 +4,7 @@
 import { defaultGroups } from '../core/groups'
 import type { Data, Decision, Settings, Space } from '../types'
 
-export const SCHEMA = 3
+export const SCHEMA = 4
 const KEY = 'delegio:v1' // имя ключа не меняется, версия формата лежит внутри записи
 
 const mem: Record<string, string> = {}
@@ -91,6 +91,13 @@ function v2to3(d: Any): Any {
   return { ...d, schema: 3, goals, messages, profile: Array.isArray(d.profile) ? d.profile : [] }
 }
 
+/** Схема 4: у сообщений есть автор (общий чат шага: вы, люди, ассистент). Остальное новое вычисляется по ходу. */
+function v3to4(d: Any): Any {
+  return { ...d, schema: 4, messages: (Array.isArray(d.messages) ? d.messages : []).map((m: Any) => (m.authorId ? m : { ...m, authorId: authorOf(m) })) }
+}
+
+const authorOf = (m: Any): string => (m.from === 'them' ? m.personId || 'me' : m.kind === 'system' ? 'assistant' : 'me')
+
 /** Приводит сохранённые данные любой прошлой версии к текущей схеме. null — данные не читаются. */
 export function migrate(raw: unknown): Data | null {
   if (!raw || typeof raw !== 'object') return null
@@ -98,6 +105,7 @@ export function migrate(raw: unknown): Data | null {
   if (!Array.isArray(d.tasks) || !d.settings) return null
   if ((d.schema ?? 1) < 2) d = v1to2(d)
   if ((d.schema ?? 1) < 3) d = v2to3(d)
+  if ((d.schema ?? 1) < 4) d = v3to4(d)
   // Подстраховка: новые поля получают значения по умолчанию, списки всегда существуют
   const spaces: Space[] = Array.isArray(d.spaces) && d.spaces.length ? d.spaces : DEFAULT_SPACES
   const list = (x: Any) => (Array.isArray(x) ? x : [])
@@ -107,7 +115,7 @@ export function migrate(raw: unknown): Data | null {
     groups: Array.isArray(d.groups) ? d.groups.map((g: Any) => ({ ...g, memberIds: list(g.memberIds) })) : defaultGroups(spaces, list(d.people)),
     tasks: list(d.tasks).map((t: Any) => ({ ...t, history: list(t.history) })),
     people: list(d.people).map((p: Any) => ({ ...p, facts: list(p.facts), promises: list(p.promises), skills: list(p.skills), formal: p.formal ?? true, consent: p.consent ?? { status: 'none' } })),
-    messages: list(d.messages).map((m: Any) => ({ ...m, state: m.state ?? 'sent', sending: undefined })),
+    messages: list(d.messages).map((m: Any) => ({ ...m, state: m.state ?? 'sent', sending: undefined, authorId: m.authorId ?? authorOf(m) })),
     txns: list(d.txns),
     goals: list(d.goals),
     events: list(d.events),

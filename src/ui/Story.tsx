@@ -2,6 +2,8 @@
 // Внутри кольца — лицо исполнителя, иначе значок сферы; свою картинку можно выбрать в листе дела.
 // Знаки кольца: чёрная дорожка — ваш ход, плашка со временем — горит срок, пунктир — застряло.
 
+import { SharedBox } from './SharedBox'
+import { ReviewCard } from './StepCabinet'
 import {
   BookOpen, Briefcase, CalendarClock, Car, ChevronDown, FileText, Flag, Gift, HeartPulse, Home as HomeIcon, ListTodo, Phone, UtensilsCrossed, Wallet, Bell, Trash2, Camera, Check, Clock, Maximize2, Pencil, Send, UserPlus,
   Sparkles, Zap, Plane, Presentation, Clapperboard, Paintbrush, Dumbbell, GraduationCap, Factory, Laptop, Music, ShoppingCart, Store as StoreIcon, Users, X, type LucideIcon,
@@ -398,6 +400,8 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
           </div>
         )}
         {assign && t && <Picker task={t} onClose={() => setAssign(false)} />}
+        {t?.share && <SharedBox task={t} />}
+        {t?.review && !t.review.answer && t.review.by !== 'me' && t.status !== 'done' && <ReviewCard task={t} />}
 
         {timeline && <section><h3 className="slabel">Ход дела</h3>{timeline}</section>}
 
@@ -409,7 +413,13 @@ export function StorySheet({ rings, index, s, filter, onIndex, onClose }: {
               <input className="inp schat-inp" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Написать ${firstName(cp.name)}…`} aria-label={`Сообщение для ${cp.name}`} enterKeyHint="send" />
               <button className="schat-send" type="submit" disabled={!text.trim()} aria-label="Отправить"><Send size={20} /></button>
             </form>
+            <button className="link" style={{ padding: 0 }} onClick={() => s.openChat(t.id)}>Весь чат · спросить ассистента</button>
           </section>
+        )}
+        {!cp && t && t.by !== 'assistant' && (
+          <button className="chat-open" onClick={() => s.openChat(t.id)}>
+            <Sparkles size={18} /><span className="grow"><b>Спросить ассистента</b><span className="tiny muted" style={{ display: 'block' }}>Знает весь проект: что сделать первым, что написать, где найти</span></span>
+          </button>
         )}
 
         {t && <MediaSection task={t} />}

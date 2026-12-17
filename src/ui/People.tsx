@@ -1,6 +1,7 @@
 // «Люди»: динамика владельца и тех, кому он поручает. Одна строка — один человек:
 // кольцо (доля дел в срок за 8 недель), чем занят сейчас, линия и тренд. Профиль открывается справа.
 
+import { RelationBlock } from './Relation'
 import * as say from '../ai/compose'
 import { PersonLink } from './PersonLink'
 import { GREETINGS } from '../ai/compose'
@@ -292,6 +293,8 @@ export function PersonSheet({ person }: { person: Person }) {
           </select>
         </div>
       </div>
+
+      <RelationBlock person={person} />
 
       <div className="field">
         <span className="label">Чем может помочь{!hints && <button className="link" style={{ padding: '0 0 0 8px', fontSize: 13 }} onClick={() => setHints(true)}>подсказать</button>}</span>

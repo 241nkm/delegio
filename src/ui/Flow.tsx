@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
 import { fmtAnswer, one, planStats, qDeadline, qWhen, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
-import { cloudReady, roomy, warmCloud } from '../ai/brain/cloud'
+import { allKeys, cloudReady, roomy, useLastFail, warmCloud } from '../ai/brain/cloud'
 import { aiArchetype, aiPlanDraft, aiQuestions, answersText, withDeadline, type PlanProgress } from '../ai/brain/goal'
 import { savePlanExample } from '../ai/brain/plancheck'
 import { deadlineOf } from '../ai/planner'
@@ -90,6 +90,10 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   // С облачным ключом любую цель (завод, поездку, ремонт) ведёт ИИ: вопросы по сути и план под это дело, без шаблона
   const [aiMode] = useState(() => cloudReady() || (AI_FIRST.has(seed.fit === 'generic' ? 'generic' : seed.archetype) && brainReady()))
   const [aiQs, setAiQs] = useState<PlanQuestion[] | null>(null)
+  // Цель не из базы и ИИ не помог: честно говорим причину вместо пустого каркаса «Подготовка — Работа — Проверка»
+  const generic = seed.archetype === 'generic' || seed.fit === 'generic'
+  const [aiFailed, setAiFailed] = useState(false)
+  const [round, setRound] = useState(0)
   const [aiState, setAiState] = useState<'idle' | 'busy' | 'done'>('idle')
   const bpRef = useRef<Blueprint | null>(null)
   const editedRef = useRef(false)
@@ -134,11 +138,11 @@ export function Flow({ seed }: { seed: FlowSeed }) {
         const all = parseDate(seed.title, new Date()).date ? qs : [...qs, dl]
         DYNAMIC.set('ai', aiArchetype(all, () => bpRef.current, archetypeById(seed.archetype)))
         setAiQs(all)
-      }
+      } else if (generic) { setAiFailed(true); return }
       setStage('ask')
     })
     return () => { live = false }
-  }, [aiMode, seed.title, seed.archetype])
+  }, [aiMode, seed.title, seed.archetype, round]) // eslint-disable-line react-hooks/exhaustive-deps
   // План пишется заранее: как только остался только вопрос про срок (он не меняет состав шагов).
   // Срок потом лишь ставит даты и, если не успеть, совет ассистента на карте.
   const draft = useRef<{ key: string; p: Promise<Blueprint | null> } | null>(null)
@@ -190,6 +194,7 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     setAiState('busy')
     void (startDraft(answers) ?? Promise.resolve(null)).then((bp) => {
       bpRef.current = bp && withDeadline(bp, deadlineOf(answers.when?.[0] ?? '', now), now)
+      if (!bp && generic) { setAiFailed(true); return }
       setAiState('done')
     })
   }, [stage, aiQs, aiState, seed.title, answers, now]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -314,6 +319,8 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     if (!toast || !/Pro бесплатно/.test(toast.text)) s.say(auto ? `План запущен. Ассистент начал свои шаги: ${todo.length}` : 'План запущен')
   }
   const exit = () => useStore.getState().closeFlow()
+  const retry = () => { drafts.current.clear(); draft.current = null; setAiFailed(false); setAiQs(null); setAiState('idle'); setAnswers({}); setIdx(0); setStage(aiMode ? 'think' : 'ask'); setRound((n) => n + 1) }
+  if (generic && (!aiMode || aiFailed)) return <NoAi title={seed.title} onRetry={retry} onClose={exit} />
 
   if (stage === 'map') {
     const growing = shown < plan.phases.length
@@ -511,6 +518,35 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           </div>
         </div>
       )}
+    </section>
+  )
+}
+
+/** Цель не из встроенной базы, а ИИ нет или он не ответил: шаблон «Подготовка — Работа — Проверка» не показываем. */
+function NoAi({ title, onRetry, onClose }: { title: string; onRetry: () => void; onClose: () => void }) {
+  const fail = useLastFail()
+  const keys = allKeys().length
+  const recent = !!fail.at && Date.now() - fail.at < 10 * 60e3
+  const why = !keys ? 'ИИ не подключён, а без него я могу дать только пустой шаблон. Такую цель нужно разложить по смыслу.'
+    : recent && fail.kind === 'limit' ? 'Бесплатный лимит вашего ИИ на сейчас кончился. Второй ИИ подхватит, пока первый отдыхает.'
+      : recent && fail.kind === 'nofree' ? 'У ключа сейчас нулевой бесплатный лимит. Подключите второй ИИ, он подменит.'
+        : recent && fail.kind === 'auth' ? 'Ключ ИИ перестал подходить. Подключите его заново.'
+          : recent && fail.kind === 'net' ? 'Не удалось связаться с ИИ. Проверьте интернет и попробуйте ещё раз.'
+            : 'ИИ не ответил вовремя. Попробуйте ещё раз или подключите второй ИИ в команду.'
+  const powers = () => { onClose(); useStore.getState().openMore('settings'); setTimeout(() => document.getElementById('powers')?.scrollIntoView({ block: 'start' }), 300) }
+  return (
+    <section className="flow in" aria-label="Дорожная карта" style={{ gap: 16 }}>
+      <button className="back" onClick={onClose}>← Назад</button>
+      <div>
+        <div className="eyebrow">Дорожная карта</div>
+        <h1 className="map-h">{title}</h1>
+      </div>
+      <div className="advice"><b>{keys ? 'ИИ сейчас не помог' : 'Нужен ИИ'}</b><span>{why}</span></div>
+      <p className="small">С ИИ я задам 2–3 вопроса по делу и разложу цель на настоящие шаги: какие документы, куда идти, сколько стоит и что могу сделать сам.</p>
+      <div className="row">
+        <button className="btn dark big" onClick={powers}>{keys ? 'Подключить ещё один ИИ' : 'Подключить ИИ бесплатно'}</button>
+        {keys > 0 && <button className="btn line" onClick={onRetry}>Попробовать ещё раз</button>}
+      </div>
     </section>
   )
 }

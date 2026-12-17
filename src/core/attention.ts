@@ -109,6 +109,16 @@ export function decideOf(t: Task, d: D, now: Date = new Date()): Attn | null {
     const lead = `Поручение «${short(t)}» готово.`
     return { ...base, kind: 'draft', lead, mark: name ? `Отправить ${name}?` : 'Отправить?', brief: { text: clip(dec.draft.replace(/\s+/g, ' '), 140) }, answers: [{ label: 'Отправить', act: 'send' }, { label: 'Не отправлять', act: 'reject' }], why: 'Пока не отправлено, человек не знает о деле', rank }
   }
+  // Исполнитель просит пересмотреть моё поручение — мой ход
+  if (t.review && !t.review.answer && t.review.by !== 'me') {
+    const by = d.people.find((x) => x.id === t.review!.by)
+    const who = by ? firstName(by.name) : name || 'Исполнитель'
+    return { ...base, kind: 'question', lead: `${who} просит пересмотреть «${short(t)}».`, mark: 'Пересмотреть или оставить?', brief: { text: clip(`${t.review.reason}${t.review.offer?.text ? ' · ' + t.review.offer.text : ''}`, 140) }, answers: [{ label: 'Ответить', act: 'answer' }], why: 'Человек ждёт ответа, чтобы планировать', rank }
+  }
+  // Меня просят решить (сотрудник → руководитель) — мой ход, пока не утвердил или не ответил «Не сейчас»
+  if (t.share?.role === 'assignee' && t.share.kind === 'decision' && (t.share.status === 'todo' || t.share.status === 'doing')) {
+    return { ...base, kind: 'question', lead: `Просят вашего решения: «${short(t)}».`, mark: `Утвердить${until(t, now)}?`, brief: { text: `Просит @${t.share.nick}` }, answers: [{ label: 'Открыть', act: 'answer' }], why: 'Без вашего решения дело стоит', rank }
+  }
   const open = t.work?.decisions.filter((x) => !x.verdict) ?? []
   if (open.length) {
     const first = open[0]
