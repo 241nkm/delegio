@@ -1,0 +1,151 @@
+/* Первый экран знакомства (макет v6, выбран 17.12): живая сцена «вы говорите → ассистент раскладывает и делает часть сам». */
+.ob6{--ink:#0B0B0C;--ink2:#36363A;--muted:#6E6E74;--line:#E6E6EA;--soft:#F4F4F5;--lime:#D4FF3A;max-width:430px;margin:0 auto;min-height:100dvh;display:flex;flex-direction:column;background:#fff;color:var(--ink);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.ob6 .ob-top{height:52px;flex:none;display:flex;justify-content:flex-end;align-items:center;padding:0 12px}
+.ob6 .ob-login{font-size:17px;font-weight:500;color:var(--ink2);background:none;border:0;padding:10px 12px;border-radius:12px;font-family:inherit}
+.ob6 .ob-copy{padding:20px 24px 0;flex:1}
+.ob6 .ob-foot{padding:16px 20px 28px;flex:none}
+.ob6 .ob-stage{max-width:calc(100% - 40px)}
+@media (max-height:760px){.ob6 .ob-stage{transform:scale(.86);transform-origin:top center;margin-bottom:-55px}}
+.ob6.ob-reduce .ob-L{animation-play-state:paused!important;animation-delay:-8s!important}
+/* шаг 2: ассистент спрашивает имя */
+.ob6 .ob-ask{flex:1;padding:24px;display:flex;flex-direction:column;gap:18px;justify-content:center}
+.ob6 .ob-q{background:var(--soft);border-radius:22px 22px 22px 6px;padding:16px 18px;font-size:20px;line-height:28px;align-self:flex-start;max-width:92%}
+.ob6 .ob-q b{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted);font-weight:600;margin-bottom:4px}
+.ob6 .ob-name{height:60px;border-radius:18px;border:1.5px solid #CFCFD6;padding:0 18px;font-size:20px;font-family:inherit;outline:none}
+.ob6 .ob-name:focus{border-color:var(--ink)}
+.ob6 .ob-skip{background:none;border:0;color:var(--muted);font-size:16px;font-family:inherit;padding:10px;align-self:center}
+
+
+/* status bar */
+
+/* top row: only "Войти" for returning users — out of the way, but readable */
+
+/* ---------- demo stage ---------- */
+.ob-stage{position:relative;height:392px;margin:4px 20px 0;flex:none}
+.ob-sc{position:absolute;inset:0;animation:20s linear infinite both}
+.scA{animation-name:ob-scA}.scB{animation-name:ob-scB}
+@keyframes ob-scA{0%,49.99%{opacity:1}50%,100%{opacity:0}}
+@keyframes ob-scB{0%,49.99%{opacity:0}50%,100%{opacity:1}}
+
+/* voice bubble: big, dark text, vertically centred in the stage — no empty hole */
+.ob-bubble{position:absolute;left:0;right:0;top:74px;min-height:206px;background:var(--soft);border-radius:26px;padding:20px 22px 22px;opacity:0}
+.ob-wave{display:flex;align-items:center;gap:3px;height:36px;margin-bottom:14px}
+.ob-mic{width:36px;height:36px;border-radius:50%;background:var(--ink);display:grid;place-items:center;margin-right:10px;position:relative;flex:none}
+.ob-mic:after{content:"";position:absolute;inset:-5px;border-radius:50%;border:1.5px solid var(--ink);opacity:.25;animation:ob-ring 1.2s ease-out infinite}
+.ob-mic svg{width:17px;height:17px;fill:none;stroke:var(--lime);stroke-width:2;stroke-linecap:round}
+.ob-wave em{display:block;width:3px;height:22px;border-radius:2px;background:var(--ink);transform:scaleY(.25);animation:ob-bar .9s ease-in-out infinite alternate}
+.ob-said{font-size:21px;line-height:29px;color:var(--ink);letter-spacing:-.2px}
+.ob-said span{opacity:0}
+
+/* cards */
+.ob-card{position:absolute;left:0;right:0;height:76px;border:1px solid var(--line);border-radius:20px;background:#fff;padding:12px 12px 0 58px;opacity:0}
+.ob-card.ob-c0{top:0}.ob-card.ob-c1{top:84px}
+.ob-card.ob-c2{top:168px;height:170px;border:1.5px solid #CFCFD6;box-shadow:0 8px 24px rgba(0,0,0,.06)}
+.ob-chk{position:absolute;left:16px;top:12px;width:28px;height:28px;border-radius:50%;border:1.5px solid #CFCFD4}
+.ob-chk i{position:absolute;inset:-1.5px;border-radius:50%;background:var(--lime);display:grid;place-items:center;opacity:0;transform:scale(.4)}
+.ob-chk svg{width:15px;height:15px;fill:none;stroke:var(--ink);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.ob-ttl{font-size:18px;font-weight:600;letter-spacing:-.3px;line-height:24px;white-space:nowrap}
+.ob-res{position:relative;height:22px;margin-top:4px;font-size:16px;line-height:22px;color:var(--ink2)}
+.ob-res .ob-sk{position:absolute;left:0;top:8px;height:8px;border-radius:4px;width:62%;overflow:hidden;opacity:0}
+.ob-res .ob-sk:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--soft) 0%,#E2E2E6 50%,var(--soft) 100%);background-size:200% 100%;animation:ob-shim 1.1s linear infinite}
+.ob-res .ob-r{position:absolute;left:0;top:0;white-space:nowrap;letter-spacing:-.2px;opacity:0}
+
+/* star card: mini-plan, each step ticks on its own */
+.ob-plan{margin-top:6px}
+.ob-step{position:relative;height:28px;padding-left:28px;font-size:16px;line-height:28px;color:var(--ink2);white-space:nowrap;letter-spacing:-.2px}
+.ob-step .ob-dot{position:absolute;left:0;top:5px;width:18px;height:18px;border-radius:50%;border:1.5px solid #D6D6DB}
+.ob-step .ob-dot i{position:absolute;inset:-1.5px;border-radius:50%;background:var(--lime);display:grid;place-items:center;opacity:0}
+.ob-step .ob-dot svg{width:11px;height:11px;fill:none;stroke:var(--ink);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.ob-step .ob-sk{position:absolute;left:28px;top:10px;height:8px;border-radius:4px;width:60%;overflow:hidden;opacity:0}
+.ob-step .ob-sk:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--soft) 0%,#E2E2E6 50%,var(--soft) 100%);background-size:200% 100%;animation:ob-shim 1.1s linear infinite}
+.ob-step .ob-t{opacity:0}
+
+/* finale */
+.ob-done{position:absolute;left:0;right:0;top:348px;display:flex;justify-content:center;opacity:0}
+.ob-done span{background:var(--lime);color:var(--ink);font-size:18px;font-weight:700;padding:12px 22px;border-radius:999px;letter-spacing:-.2px}
+
+/* ---------- copy ---------- */
+.ob6 h1{font-size:36px;line-height:40px;font-weight:700;letter-spacing:-1.1px}
+.ob-sub{font-size:19px;line-height:27px;color:var(--ink2);margin-top:12px;letter-spacing:-.2px}
+.ob-promise{list-style:none;margin:6px 0 0;padding:0}
+.ob-promise li{font-size:19px;line-height:30px;color:var(--ink);letter-spacing:-.2px;display:flex;align-items:center;gap:10px}
+.ob-promise li::before{content:"";width:8px;height:8px;border-radius:50%;background:#C6F432;box-shadow:0 0 0 1.5px #0B0B0C;flex:0 0 auto}
+/* primary action = the product itself: tap and speak */
+.ob-btn{display:flex;align-items:center;justify-content:center;gap:16px;width:100%;height:68px;border:0;border-radius:22px;background:var(--ink);color:#fff;font-family:inherit;font-size:20px;font-weight:600;line-height:1;letter-spacing:-.3px;cursor:pointer;transition:transform .15s}
+.ob-btn:active{transform:scale(.98)}
+.ob-btn b{width:40px;height:40px;border-radius:50%;background:var(--lime);display:grid;place-items:center;position:relative;flex:none}
+.ob-btn b:after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--lime);opacity:0;animation:ob-cta 2.4s ease-out infinite}
+.ob-btn svg{width:20px;height:20px;fill:none;stroke:var(--ink);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- timeline: 10 s loop, 1 s = 10%; two stories alternate (20 s) ---------- */
+.ob-L{animation-duration:10s;animation-iteration-count:infinite;animation-timing-function:cubic-bezier(.2,.7,.2,1);animation-fill-mode:both}
+.ob-bubble{animation-name:ob-bub}
+@keyframes ob-bub{0%{opacity:0;transform:translateY(10px)}4%{opacity:1;transform:none}30%{opacity:1;transform:none}35%{opacity:0;transform:scale(.96)}100%{opacity:0;transform:scale(.96)}}
+.ob-c0{animation-name:ob-c0}.ob-c1{animation-name:ob-c1}.ob-c2{animation-name:ob-c2}
+@keyframes ob-c0{0%,32%{opacity:0;transform:translateY(40px) scale(.96)}37%{opacity:1;transform:none}92%{opacity:1;transform:none}96%,100%{opacity:0;transform:none}}
+@keyframes ob-c1{0%,34.5%{opacity:0;transform:translateY(-20px) scale(.96)}39.5%{opacity:1;transform:none}92%{opacity:1;transform:none}96%,100%{opacity:0;transform:none}}
+@keyframes ob-c2{0%,37%{opacity:0;transform:translateY(-80px) scale(.96)}42%{opacity:1;transform:none}92%{opacity:1;transform:none}96%,100%{opacity:0;transform:none}}
+.ob-k0{animation-name:ob-k0}.ob-k1{animation-name:ob-k1}.ob-k2{animation-name:ob-k2}
+@keyframes ob-k0{0%,36%{opacity:0}38%{opacity:1}45%{opacity:1}47%,100%{opacity:0}}
+@keyframes ob-k1{0%,38.5%{opacity:0}40.5%{opacity:1}53%{opacity:1}55%,100%{opacity:0}}
+@keyframes ob-k2{0%,41%{opacity:0}43%{opacity:1}61%{opacity:1}63%,100%{opacity:0}}
+.ob-r0{animation-name:ob-r0}.ob-r1{animation-name:ob-r1}.ob-r2{animation-name:ob-r2}
+@keyframes ob-r0{0%,45%{opacity:0;transform:translateX(-6px)}48%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-r1{0%,53%{opacity:0;transform:translateX(-6px)}56%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-r2{0%,61%{opacity:0;transform:translateX(-6px)}64%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+.ob-x0{animation-name:ob-x0}.ob-x1{animation-name:ob-x1}.ob-x2{animation-name:ob-x2}
+@keyframes ob-x0{0%,45%{opacity:0;transform:scale(.4)}47.5%{opacity:1;transform:scale(1.15)}49%,100%{opacity:1;transform:none}}
+@keyframes ob-x1{0%,53%{opacity:0;transform:scale(.4)}55.5%{opacity:1;transform:scale(1.15)}57%,100%{opacity:1;transform:none}}
+@keyframes ob-x2{0%,61%{opacity:0;transform:scale(.4)}63.5%{opacity:1;transform:scale(1.15)}65%,100%{opacity:1;transform:none}}
+.ob-done{animation-name:ob-dn}
+@keyframes ob-dn{0%,69%{opacity:0;transform:translateY(10px) scale(.9)}72%{opacity:1;transform:scale(1.06)}74%{transform:none}92%{opacity:1;transform:none}96%,100%{opacity:0;transform:none}}
+
+/* v5-2 timeline */
+@keyframes ob-k1{0%,38.5%{opacity:0}40.5%{opacity:1}50%{opacity:1}52%,100%{opacity:0}}
+@keyframes ob-r1{0%,50%{opacity:0;transform:translateX(-6px)}53%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-x1{0%,50%{opacity:0;transform:scale(.4)}52.5%{opacity:1;transform:scale(1.15)}54%,100%{opacity:1;transform:none}}
+@keyframes ob-x2{0%,73%{opacity:0;transform:scale(.4)}75.5%{opacity:1;transform:scale(1.15)}77%,100%{opacity:1;transform:none}}
+@keyframes ob-dn{0%,77%{opacity:0;transform:translateY(10px) scale(.9)}80%{opacity:1;transform:scale(1.06)}82%{transform:none}92%{opacity:1;transform:none}96%,100%{opacity:0;transform:none}}
+.ob-sk0{animation-name:ob-sk0}.ob-t0{animation-name:ob-t0}.ob-d0{animation-name:ob-d0}
+@keyframes ob-sk0{0%,41%{opacity:0}43%{opacity:1}54%{opacity:1}56%,100%{opacity:0}}
+@keyframes ob-t0{0%,55%{opacity:0;transform:translateX(-6px)}58%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-d0{0%,55%{opacity:0;transform:scale(.4)}57.5%{opacity:1;transform:scale(1.2)}59%,100%{opacity:1;transform:none}}
+.ob-sk1{animation-name:ob-sk1}.ob-t1{animation-name:ob-t1}.ob-d1{animation-name:ob-d1}
+@keyframes ob-sk1{0%,41%{opacity:0}43%{opacity:1}59%{opacity:1}61%,100%{opacity:0}}
+@keyframes ob-t1{0%,60%{opacity:0;transform:translateX(-6px)}63%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-d1{0%,60%{opacity:0;transform:scale(.4)}62.5%{opacity:1;transform:scale(1.2)}64%,100%{opacity:1;transform:none}}
+.ob-sk2{animation-name:ob-sk2}.ob-t2{animation-name:ob-t2}.ob-d2{animation-name:ob-d2}
+@keyframes ob-sk2{0%,41%{opacity:0}43%{opacity:1}64%{opacity:1}66%,100%{opacity:0}}
+@keyframes ob-t2{0%,65%{opacity:0;transform:translateX(-6px)}68%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-d2{0%,65%{opacity:0;transform:scale(.4)}67.5%{opacity:1;transform:scale(1.2)}69%,100%{opacity:1;transform:none}}
+.ob-sk3{animation-name:ob-sk3}.ob-t3{animation-name:ob-t3}.ob-d3{animation-name:ob-d3}
+@keyframes ob-sk3{0%,41%{opacity:0}43%{opacity:1}69%{opacity:1}71%,100%{opacity:0}}
+@keyframes ob-t3{0%,70%{opacity:0;transform:translateX(-6px)}73%{opacity:1;transform:none}100%{opacity:1;transform:none}}
+@keyframes ob-d3{0%,70%{opacity:0;transform:scale(.4)}72.5%{opacity:1;transform:scale(1.2)}74%,100%{opacity:1;transform:none}}
+@keyframes ob-bar{to{transform:scaleY(1)}}
+@keyframes ob-ring{from{transform:scale(.9);opacity:.35}to{transform:scale(1.5);opacity:0}}
+@keyframes ob-cta{0%{transform:scale(.95);opacity:.7}70%,100%{transform:scale(1.28);opacity:0}}
+@keyframes ob-shim{to{background-position:-200% 0}}
+@media (prefers-reduced-motion: reduce){.ob-btn b:after,.ob-mic:after{animation:none;opacity:0}}
+
+/* v6: what the assistant did itself is lime; what it delegated/checks is outlined */
+.ob-me{display:inline-flex;align-items:center;gap:4px;background:var(--lime);color:var(--ink);font-weight:600;border-radius:7px;padding:0 6px 0 4px;margin-right:2px}
+.ob-me svg{width:13px;height:13px}
+.ob-step.ob-me{background:none;padding-left:28px;border-radius:0;font-weight:400;display:block;margin:0;color:var(--ink2)}
+.ob-hl{font-weight:600;color:var(--ink);background:linear-gradient(transparent 55%,rgba(212,255,58,.85) 55%);padding:0 1px}
+.ob-step b{font-weight:600;color:var(--ink);background:linear-gradient(transparent 55%,rgba(212,255,58,.85) 55%);padding:0 1px}
+.ob-step.ob-me .ob-dot svg{width:12px;height:12px}
+.ob-step.ob-to .ob-dot i{background:#fff;box-shadow:inset 0 0 0 1.5px var(--ink)}
+.ob-step.ob-to .ob-dot svg{width:11px;height:11px;stroke-width:2.6}
+.ob-done span{display:inline-flex;align-items:center;gap:8px}
+.ob-done .ob-spk{width:16px;height:16px}
+@media (max-height:700px){
+  .ob6 .ob-stage{transform:scale(.76);margin-bottom:-94px}
+  .ob6 .ob-top{height:40px}
+  .ob6 .ob-copy{padding-top:6px}
+  .ob6 h1{font-size:30px;line-height:34px}
+  .ob6 .ob-sub{font-size:17px;line-height:24px;margin-top:8px}
+  .ob6 .ob-promise li{font-size:17px;line-height:26px}
+  .ob6 .ob-foot{padding:10px 20px 14px}
+  .ob6 .ob-btn{height:60px}
+}

@@ -12,7 +12,7 @@ const skipKey = async p => { if (await p.locator('text=Позже: пока бе
 async function phone(name) {
   const ctx = await b.newContext({ ...devices['Pixel 7'], locale: 'ru-RU' })
   const p = await ctx.newPage(); p.on('pageerror', e => console.log(name, 'ERR', e.message))
-  await p.goto(URL); await p.fill('#onb-name', name); await p.click('text=Создать профиль'); await p.waitForTimeout(500); await skipKey(p); await p.waitForTimeout(300)
+  await p.goto(URL); await p.click('text=Нажмите и скажите'); await p.fill('#onb-name', name); await p.click('text=Лучше напишу текстом'); await p.keyboard.press('Escape'); await p.waitForTimeout(500); await skipKey(p); await p.waitForTimeout(300)
   return p
 }
 const settings = async p => { await p.goto(URL); await skipKey(p); await p.click('.nv.me'); await p.click('.menu >> text=Настройки'); await p.waitForSelector('#account') }
