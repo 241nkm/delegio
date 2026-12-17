@@ -12,6 +12,31 @@ import { askJson, askText, brainReady, useBrain } from './engine'
 import { ANY_OFFER, execPrompt, liveBase, offerFor, preparedOf, readExec, workOf } from './executor'
 import { gather, queryOf, sourcesBlock, type Source } from './web'
 import { readTaskAnswer, SPACE_TYPE, TASK_SCHEMA, taskPrompt, type TaskBrainResult } from './task'
+import { roomy } from './cloud'
+import { depthOf, memoGet, memoSet, normText } from './speed'
+
+// ───── Помощь по делу заранее ─────
+// Пока человек печатает, ассистент уже готовит помощь по этой фразе: к моменту, когда дело записано, она часто готова.
+// Только на платном главном ИИ (DeepSeek): бесплатные лимиты на догадки не тратим.
+const early = new Map<string, { at: number; p: Promise<unknown> }>()
+
+const helpOpts = (title: string, background?: boolean) => {
+  // Простые дела — быстрой моделью, важные — сильной: думать там, где это нужно
+  const deep = depthOf(title) === 'deep'
+  return { maxTokens: 600, quick: true, fast: !deep, background, profile: true, use: 'parse' as const }
+}
+
+/** Начать готовить помощь по фразе, которую человек сейчас печатает. */
+export function prefetchHelp(title: string) {
+  const t = title.trim()
+  if (t.length < 6 || !brainReady() || !roomy() || memoGet('help', t)) return
+  const k = normText(t)
+  const hit = early.get(k)
+  if (hit && Date.now() - hit.at < 120_000) return
+  const { system, user } = taskPrompt({ title: t })
+  early.set(k, { at: Date.now(), p: askJson(system, user, TASK_SCHEMA, helpOpts(t)) })
+  if (early.size > 12) early.delete(early.keys().next().value as string)
+}
 
 /** Дела, которые уже были, когда приложение открылось, или уже прошли через модель. */
 const seen = new Set<string>()
@@ -75,7 +100,15 @@ export async function helpWith(taskId: string, o: { quiet?: boolean; force?: boo
     assignee: person ? `${person.name}${person.role ? `, ${person.role}` : ''}` : undefined,
     due: t.due ? fmtDue(t.due, t.hasTime) : undefined,
   })
-  const r = readTaskAnswer(await askJson(system, user, TASK_SCHEMA, { maxTokens: 600, quick: true, background: o.background, profile: true, use: 'parse' }))
+  // То же дело недавно уже разбирали — ответ из памяти сразу; заранее начатый ответ (пока печатал) — берём его
+  const plain = !t.notes?.trim() && !person && !o.force
+  const k = normText(t.title)
+  const pre = plain ? early.get(k) : undefined
+  const remembered = plain ? memoGet<unknown>('help', t.title) : undefined
+  if (pre) early.delete(k)
+  const raw = remembered ?? (pre && Date.now() - pre.at < 120_000 ? await pre.p.catch(() => null) : null) ?? await askJson(system, user, TASK_SCHEMA, helpOpts(t.title, o.background))
+  const r = readTaskAnswer(raw as Parameters<typeof readTaskAnswer>[0])
+  if (r?.prepared && plain && !remembered) memoSet('help', t.title, raw)
   const now = useStore.getState()
   const fresh = now.tasks.find((x) => x.id === taskId)
   if (!fresh) return false
@@ -120,7 +153,8 @@ export function watchTasks() {
     if (o) {
       // Работу, которую ассистент может сделать сам, он предлагает, а не делает молча: это дольше и не всегда нужно.
       setTimeout(() => useStore.getState().say(`Могу сделать сам ${o.what}, примерно ${o.share}% работы`, { label: 'Сделай', run: () => { useStore.getState().openTask(first.id); void doBase(first.id) } }), 1800)
-    } else void helpWith(first.id, { quiet: true, background: true })
+    // На платном главном ИИ помощь готовится сразу, а не ждёт, пока человек перестанет пользоваться приложением
+    } else void helpWith(first.id, { quiet: true, background: !roomy() })
   })
 }
 

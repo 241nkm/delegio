@@ -5,6 +5,7 @@ import './index.css'
 import App from './App.tsx'
 import { boot } from './ai/brain/engine'
 import { watchTasks } from './ai/brain/enhance'
+import { warmCloud } from './ai/brain/cloud'
 import { watchGlyphs } from './ai/brain/draw'
 import { catchInviteFromUrl, startServerSync } from './core/server'
 import { finishOpenrouter } from './ai/brain/autokey'
@@ -19,6 +20,8 @@ createRoot(document.getElementById('root')!).render(
 
 // Умный помощник: если он был включён, поднимаем модель из кэша, когда первый экран уже открыт
 watchTasks()
+// Соединение с ИИ открываем сразу при запуске: первый ответ приходит на 0,2–0,6 с быстрее
+setTimeout(() => warmCloud(), 1500)
 // Значок под каждое дело рисует ИИ (Gemini лучше всех из подключаемых)
 watchGlyphs()
 boot()

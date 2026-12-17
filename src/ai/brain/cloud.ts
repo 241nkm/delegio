@@ -6,6 +6,7 @@
 
 import { create } from 'zustand'
 import { limitHit, quotaOk, spend, type Use } from './quota'
+import { hedgeDelay, noteLatency, warmUp } from './speed'
 
 export type Provider = 'gemini' | 'openrouter' | 'groq' | 'mistral' | 'deepseek' | 'custom'
 
@@ -153,6 +154,15 @@ export function routeOf(kind: 'fast' | 'heavy' | 'review'): CloudPrefs[] {
 }
 
 export const teamSize = () => allKeys().filter(usable).length
+
+/** Главный сервис платный и без жёсткого лимита запросов в минуту (DeepSeek): можно думать заранее и параллельно. */
+export const roomy = () => routeOf('fast')[0]?.provider === 'deepseek'
+
+/** Открыть соединение с подключёнными сервисами заранее (при запуске и когда человек начал печатать). */
+export function warmCloud() {
+  const xs = routeOf('fast')
+  if (xs.length) warmUp(xs)
+}
 
 export type CloudKind = 'auth' | 'disabled' | 'region' | 'nofree' | 'limit' | 'model' | 'cors' | 'net' | 'bad'
 
@@ -342,7 +352,10 @@ async function timed(p: CloudPrefs, c: Call): Promise<string> {
   const t0 = performance.now()
   try {
     const out = await once(p, c)
-    useLastCall.setState({ provider: p.provider, ms: Math.round(performance.now() - t0) })
+    const ms = Math.round(performance.now() - t0)
+    useLastCall.setState({ provider: p.provider, ms })
+    // Замеряем только быстрые ответы: по ним решаем, когда звать запасного
+    if (c.fast && !c.onDelta && !c.ping && c.maxTokens <= SHORT_TOKENS) noteLatency(p.provider, ms)
     if (c.use) spend(c.use, p.provider)
     return out
   } catch (e) {
@@ -358,6 +371,8 @@ async function timed(p: CloudPrefs, c: Call): Promise<string> {
 const HEDGE_MS = 2500
 /** DeepSeek главный и думает дольше Groq: запасного зовём, только если DeepSeek совсем завис. */
 const HEDGE_DEEPSEEK_MS = 9000
+/** Короткие ответы (понять дело, вопросы): по ним копим замеры времени. Длинные (этап плана) сравнивать с ними нельзя. */
+const SHORT_TOKENS = 700
 
 /** Просьба найти что-то в интернете: свежие факты нужны из поиска, а не из памяти модели. */
 export const wantsSearch = (text: string) => /в\s+интернете|в\s+сети|загугл|погугл|поищи|найди|найти|узнай|свеж\S*\s+(?:данн|новост|цен)|актуальн/i.test(text)
@@ -392,7 +407,9 @@ export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review'; s
   } else if (search && route[0].provider === 'gemini' && !c.json) {
     c = { ...c, grounded: true }
   }
-  const hedgeMs = route[0].provider === 'deepseek' ? HEDGE_DEEPSEEK_MS : HEDGE_MS
+  // Запасного зовём, когда главный превысил своё обычное время на этом устройстве (по замерам), а не по жёсткому таймеру
+  const fixed = route[0].provider === 'deepseek' ? HEDGE_DEEPSEEK_MS : HEDGE_MS
+  const hedgeMs = c.maxTokens <= SHORT_TOKENS ? hedgeDelay(route[0].provider, fixed) : fixed
   if ((c.role ?? (c.fast ? 'fast' : 'heavy')) === 'fast' && route.length > 1 && !c.onDelta) {
     // Быстрый ответ: каждому не больше 12 с, запасной стартует, если первый молчит 2,5 с
     const short = { ...c, timeoutMs: Math.min(c.timeoutMs, route[0].provider === 'deepseek' ? 25000 : 12000) }

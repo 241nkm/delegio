@@ -391,7 +391,9 @@ function useCloudFor(o: AskOpts): boolean {
 }
 
 function cloudSystem(system: string, o: AskOpts, schema?: object): string {
-  return [PERSONA, contextLine(), o.profile ? profileLine() : '', 'Задача:', system, o.examples ?? '', schema ? `Ответ — один JSON-объект по этой схеме: ${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n')
+  // Сначала то, что не меняется от запроса к запросу (рамка, задача, примеры, схема), потом то, что меняется.
+  // Одинаковое начало запроса DeepSeek и Gemini узнают и не перечитывают: первый ответ быстрее и почти бесплатно.
+  return [PERSONA, 'Задача:', system, o.examples ?? '', schema ? `Ответ — один JSON-объект по этой схеме: ${JSON.stringify(schema)}` : '', contextLine(), o.profile ? profileLine() : ''].filter(Boolean).join('\n\n')
 }
 
 // Модель отвечает по одному запросу за раз: очередь, чтобы ответы не перемешались.

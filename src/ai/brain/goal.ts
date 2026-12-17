@@ -6,7 +6,9 @@
 import { deadlineOf, fmtAnswer, st, type Answers, type Archetype, type Blueprint, type PlanQuestion, type StepDef } from '../planner'
 import { roleOfText } from '../roles'
 import { askJson } from './engine'
-import { cloudReady, teamSize } from './cloud'
+import { cloudReady, roomy, teamSize, useLastCall } from './cloud'
+import { applyFixes, checkPlan, noteQuality, ownExamples, REPAIR_SCHEMA, REPAIR_SYSTEM, type PlanStepRaw } from './plancheck'
+import { depthOf, type Depth } from './speed'
 import { offerFor } from './executor'
 import { PLAN_EXAMPLES } from './persona'
 import { STYLE, styleOf, type Style } from '../style'
@@ -162,7 +164,7 @@ const REVIEW_SYSTEM = `Ты — придирчивый эксперт, пров�
 - у каждого шага done (как понять, что готово), у шагов "ai" — out (что ассистент отдаст).
 Верни исправленный план целиком в том же JSON. Пиши по-русски.`
 
-interface RawStep { title?: string; phase?: number; days?: number; who?: string; sub?: unknown[]; done?: unknown; out?: unknown }
+type RawStep = PlanStepRaw
 
 /** Переводит ответ модели в Blueprint. null — ответ негодный. */
 export function readPlan(raw: RawPlan | null, o: { trustAi?: boolean } = {}): Blueprint | null {
@@ -171,7 +173,7 @@ export function readPlan(raw: RawPlan | null, o: { trustAi?: boolean } = {}): Bl
   if (!phases.length) return null
   const steps: StepDef[] = []
   const byPhase: string[][] = phases.map(() => [])
-  for (const [i, s] of (raw.steps ?? []).slice(0, 18).entries()) {
+  for (const [i, s] of (raw.steps ?? []).slice(0, 24).entries()) {
     const title = clean(s.title, 120)
     if (!title || !CYR.test(title)) continue
     const phase = Math.max(0, Math.min(phases.length - 1, Math.round(Number(s.phase) || 0)))
@@ -184,7 +186,10 @@ export function readPlan(raw: RawPlan | null, o: { trustAi?: boolean } = {}): Bl
     const before = phase > 0 ? byPhase.slice(0, phase).reverse().find((x) => x.length) : undefined
     const done = clean(s.done, 80)
     const out = who === 'ai' ? clean(s.out, 120) : ''
-    steps.push(st(key, phase, title, days, who, { sub: sub.length ? sub : undefined, after: before ? [...before] : undefined, crit: done && CYR.test(done) ? done : undefined, note: out && CYR.test(out) ? `Ассистент отдаст: ${out}` : undefined }))
+    // Честная уверенность: факт, в котором ИИ не уверен (цена, адрес, срок ведомства), помечен «проверить», а не выдан за правду
+    const check = clean(s.check, 120)
+    const note = [out && CYR.test(out) ? `Ассистент отдаст: ${out}` : '', check && CYR.test(check) ? `Проверить: ${check}` : ''].filter(Boolean).join('. ')
+    steps.push(st(key, phase, title, days, who, { sub: sub.length ? sub : undefined, after: before ? [...before] : undefined, crit: done && CYR.test(done) ? done : undefined, note: note || undefined }))
     byPhase[phase].push(key)
   }
   if (steps.length < 2) return null
@@ -213,7 +218,7 @@ function planSave(k: string, raw: RawPlan) {
   try {
     const all = planCache()
     all[k] = { at: Date.now(), raw }
-    const keep = Object.entries(all).filter(([, v]) => Date.now() - v.at < 7 * 864e5).sort((x, y) => y[1].at - x[1].at).slice(0, 30)
+    const keep = Object.entries(all).filter(([, v]) => Date.now() - v.at < 30 * 864e5).sort((x, y) => y[1].at - x[1].at).slice(0, 30)
     localStorage.setItem(PLAN_KEY, JSON.stringify(Object.fromEntries(keep)))
   } catch { /* место кончилось — без кэша */ }
 }
@@ -241,29 +246,186 @@ export function withDeadline(bp: Blueprint, due: Date | undefined, now = new Dat
   return out
 }
 
-/** План от ИИ без срока: стартует, пока человек ещё выбирает срок (срок не меняет состав шагов).
- * Повтор той же цели с теми же ответами за неделю — из памяти, мгновенно. */
-export async function aiPlanDraft(title: string, qs: PlanQuestion[], a: Answers, style: Style = styleOf(), onReviewed?: (bp: Blueprint) => void): Promise<Blueprint | null> {
+// ───── Быстрый план: каркас за 1–2 с, этапы параллельно ─────
+// Один большой ответ на весь план — это 25–40 с пустого экрана. Поэтому сначала быстрая модель даёт только
+// каркас (этапы и срок), он сразу на экране; потом каждый этап прорабатывается отдельным запросом, все
+// одновременно. Время — как у самого долгого этапа, а не сумма. Каждый запрос думает над одним этапом,
+// видит весь каркас и чем заняты соседние этапы, поэтому шаги точнее и не повторяются.
+
+const SK_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    short: { type: 'string' },
+    phases: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, goal: { type: 'string' } }, required: ['name', 'goal'] } },
+    typicalDays: { type: 'array', items: { type: 'integer' } },
+    realistic: { type: 'string' },
+    assumptions: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['title', 'phases'],
+}
+
+function skSystem(style: Style): string {
+  return `Ты — сильный руководитель проектов. Человек описал дело. Дай только КАРКАС плана, без шагов: этапы по смыслу именно этого дела, в правильном порядке (сначала то, что снимает главный риск и неясность).
+- title: название плана до 6 слов; short: 1–2 слова для кольца («Кафе», «Куртка сыну»).
+- phases: небольшое дело — 1–2 этапа, большая цель — 3–5. name — до 4 слов, не «подготовка / работа / итог»; goal — одной фразой, какой результат у этапа («Выбрана линия и подписан договор поставки»).
+- typicalDays: [от, до] — сколько дней такое дело занимает у практиков целиком.
+- realistic: одна фраза, сколько это занимает на самом деле и почему, если желаемый срок нереален или дело долгое; иначе пусто.
+- assumptions: 0–2 допущения, от которых зависит план.
+${STYLE[style].say}
+Пиши по-русски. Ответ — JSON.`
+}
+
+const PH_SCHEMA = {
+  type: 'object',
+  properties: {
+    steps: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' }, days: { type: 'integer' }, who: { type: 'string', enum: ['me', 'ai', 'team'] },
+          sub: { type: 'array', items: { type: 'string' } }, done: { type: 'string' }, out: { type: 'string' }, check: { type: 'string' },
+        },
+        required: ['title', 'days', 'who'],
+      },
+    },
+  },
+  required: ['steps'],
+}
+
+/** Задача одного этапа: те же правила, что для целого плана, но шаги только этого этапа. */
+function phSystem(style: Style): string {
+  return pSystem(style).replace(/\n\nФормат:[\s\S]*$/, `
+
+Сейчас ты прорабатываешь ОДИН этап из каркаса. Шаги других этапов делают коллеги: не повторяй их работу.
+Формат ответа: steps — шаги только этого этапа по порядку.
+- title — с глагола, конкретно, с данными из ответов, с названиями, марками, площадками, цифрами. days — сколько дней займёт. who — "ai", "me" или "team". sub — 0–3 мелких действия по порядку. done — как понять, что шаг сделан, до 10 слов. out — только для "ai": что ассистент отдаст.
+- check — только если в шаге есть факт, в котором ты не уверен (цена, адрес, срок ведомства, наличие): что именно проверить, до 8 слов. Иначе пусто.
+Нельзя: общие шаги («изучить рынок», «выбрать подходящий вариант», «обратиться к специалисту»); шаги-мысли без того, что решить и из чего выбрать; вода.
+${STYLE[style].say}
+Пиши по-русски. Ответ — JSON.`)
+}
+
+/** Что видно на экране, пока план строится: этапы сразу, шаги этапа — как только он готов. */
+export interface PlanProgress { phases: string[]; steps: (string[] | null)[]; ms?: number }
+
+type Skeleton = { title?: string; short?: unknown; phases?: { name?: unknown; goal?: unknown }[]; typicalDays?: unknown[]; realistic?: unknown; assumptions?: unknown[] }
+
+/** Сколько этапов прорабатывать одновременно: у DeepSeek нет жёсткого лимита запросов в минуту, у бесплатных ключей есть. */
+const parallel = () => (roomy() ? 5 : 2)
+
+async function pool<T, R>(xs: T[], n: number, run: (x: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(xs.length)
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => {
+    while (next < xs.length) { const i = next++; out[i] = await run(xs[i], i) }
+  }))
+  return out
+}
+
+/** Сколько шагов просить на этап: всего у небольшого дела 3–7, у большой цели 8–16. */
+const perPhase = (phases: number, depth: Depth) => Math.max(2, Math.min(6, Math.ceil((depth === 'simple' ? 6 : depth === 'normal' ? 10 : 15) / Math.max(1, phases))))
+
+/** Каркас и этапы параллельно. null — не вышло, тогда план одним запросом, как раньше. */
+export async function fastPlan(user: string, style: Style, depth: Depth, examples: string, onProgress?: (p: PlanProgress) => void): Promise<RawPlan | null> {
+  const t0 = Date.now()
+  const sk = await askJson<Skeleton>(skSystem(style), user, SK_SCHEMA, { maxTokens: 450, timeoutMs: 30000, fast: true, profile: true, use: 'plan', examples: examples || undefined })
+  const ph = (sk?.phases ?? []).map((p) => ({ name: clean(p?.name, 40), goal: clean(p?.goal, 160) })).filter((p) => p.name && CYR.test(p.name)).slice(0, 5)
+  if (!sk || !ph.length) return null
+  const prog: PlanProgress = { phases: ph.map((p) => p.name), steps: ph.map(() => null), ms: Date.now() - t0 }
+  onProgress?.({ ...prog, steps: [...prog.steps] })
+  const outline = ph.map((p, i) => `${i + 1}. ${p.name} — ${p.goal}`).join('\n')
+  const n = perPhase(ph.length, depth)
+  // Глубокие и важные дела — сильной моделью; остальные — быстрой, с коротким размышлением
+  const opts = depth === 'deep'
+    ? { heavy: true, quick: true }
+    : depth === 'normal' ? { heavy: true, quick: true, fast: true } : { fast: true }
+  const one = (i: number) => askJson<{ steps?: RawStep[] }>(phSystem(style), `${user}\nКаркас плана:\n${outline}\nПрорабатываешь этап ${i + 1}: «${ph[i].name}» — ${ph[i].goal}. От 1 до ${n} шагов.`, PH_SCHEMA, { maxTokens: Math.max(800, 260 * n), timeoutMs: 60000, profile: true, use: 'plan', examples: examples || undefined, ...opts })
+  const parts = await pool(ph, parallel(), async (_, i) => {
+    let r = await one(i)
+    // Этап не пришёл или пришёл мусором — ещё раз, второй раз уже следующим сервисом связки
+    if (!r?.steps?.length) r = await one(i)
+    const steps = (r?.steps ?? []).filter((x) => x && typeof x.title === 'string')
+    prog.steps[i] = steps.length ? steps.map((x) => clean(x.title, 120)) : []
+    onProgress?.({ ...prog, steps: [...prog.steps] })
+    return steps
+  })
+  if (parts.some((p) => !p.length)) return null
+  return {
+    title: sk.title,
+    short: sk.short,
+    phases: ph.map((p) => p.name),
+    steps: parts.flatMap((xs, i) => xs.map((x) => ({ ...x, phase: i }))),
+    assumptions: sk.assumptions,
+    realistic: sk.realistic,
+    typicalDays: sk.typicalDays,
+  }
+}
+
+/** План одним запросом (прежний способ): запас, если каркас не вышел, и для сравнения в «Проверить ИИ». */
+export async function singlePlan(user: string, style: Style, examples = ''): Promise<RawPlan | null> {
+  return askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2400, timeoutMs: 180000, heavy: true, quick: true, examples: [examples, PLAN_EXAMPLES].filter(Boolean).join('\n\n'), profile: true, use: 'plan' })
+}
+
+/** Код проверил план и нашёл плохие шаги — ИИ переделывает только их (1–2 с, а не новый план). */
+export async function repairPlan(raw: RawPlan, user: string): Promise<{ raw: RawPlan; issues: number; fixed: number }> {
+  const steps = raw.steps ?? []
+  const issues = checkPlan(steps)
+  if (!issues.length) return { raw, issues: 0, fixed: 0 }
+  const list = issues.map((x) => `${x.i}. «${steps[x.i]?.title ?? ''}» — ${x.why}`).join('\n')
+  const plan = steps.map((x, i) => `${i}. [${raw.phases?.[x.phase ?? 0] ?? ''}] ${x.title} (${x.who})`).join('\n')
+  const fixes = await askJson(REPAIR_SYSTEM, `${user}\nПлан:\n${plan}\nПлохие шаги:\n${list}`, REPAIR_SCHEMA, { maxTokens: 140 * issues.length + 200, timeoutMs: 30000, fast: true, use: 'plan' })
+  if (!fixes) return { raw, issues: issues.length, fixed: 0 }
+  const next = applyFixes(steps, issues, fixes)
+  const left = checkPlan(next).length
+  return { raw: { ...raw, steps: next }, issues: issues.length, fixed: Math.max(0, issues.length - left) }
+}
+
+/** Текст запроса о цели: дело, уровень человека и его ответы. */
+export function planUser(title: string, qs: PlanQuestion[], a: Answers): string {
   const lvl = levelOf(qs, a)
-  const user = `Дело: ${title}${lvl ? `\nУровень: ${lvl}` : ''}\nОтветы человека:\n${answersText(qs.filter((q) => q.id !== 'when' && !q.id.startsWith('lvl')), a) || 'уточнять не понадобилось'}`
+  return `Дело: ${title}${lvl ? `\nУровень: ${lvl}` : ''}\nОтветы человека:\n${answersText(qs.filter((q) => q.id !== 'when' && !q.id.startsWith('lvl')), a) || 'уточнять не понадобилось'}`
+}
+
+/** План от ИИ без срока: стартует, пока человек ещё отвечает (срок не меняет состав шагов).
+ * Повтор той же цели с теми же ответами за месяц — из памяти, мгновенно.
+ * onReviewed — план стал лучше фоном (код нашёл и ИИ переделал плохие шаги, второй ИИ проверил);
+ * onProgress — каркас и готовые этапы по мере появления. */
+export async function aiPlanDraft(title: string, qs: PlanQuestion[], a: Answers, style: Style = styleOf(), onReviewed?: (bp: Blueprint) => void, onProgress?: (p: PlanProgress) => void, o: { noCache?: boolean; big?: boolean } = {}): Promise<Blueprint | null> {
+  const user = planUser(title, qs, a)
   const key = norm(user + style)
-  const hit = planCache()[key]
-  if (hit && Date.now() - hit.at < 7 * 864e5) {
+  const hit = o.noCache ? undefined : planCache()[key]
+  if (hit && Date.now() - hit.at < 30 * 864e5) {
     const bp = readPlan(hit.raw, { trustAi: cloudReady() })
     if (bp) return bp
   }
-  const first = await askJson<RawPlan>(pSystem(style), user, P_SCHEMA, { maxTokens: 2400, timeoutMs: 180000, heavy: true, quick: true, examples: PLAN_EXAMPLES, profile: true, use: 'plan' })
+  const depth = depthOf(title, o.big)
+  const examples = ownExamples(title)
+  let first = await fastPlan(user, style, depth, examples, onProgress).catch(() => null)
+  let by = useLastCall.getState().provider
+  if (!readPlan(first, { trustAi: true })) { first = await singlePlan(user, style, examples); by = useLastCall.getState().provider }
   const bp = readPlan(first, { trustAi: cloudReady() })
   if (!bp || !first) return null
   planSave(key, first)
-  if (teamSize() > 1 && onReviewed) {
-    void askJson<RawPlan>(REVIEW_SYSTEM, `${user}\nПлан коллеги:\n${JSON.stringify(first)}`, P_SCHEMA, { maxTokens: 2400, timeoutMs: 120000, heavy: true, quick: true, review: true }).then((fixed) => {
-      const b2 = readPlan(fixed, { trustAi: cloudReady() })
-      if (!b2 || !fixed) return
-      planSave(key, fixed)
-      onReviewed({ ...b2, short: b2.short ?? bp.short, typicalDays: b2.typicalDays ?? bp.typicalDays })
-    }).catch(() => {})
-  }
+  // Улучшение фоном: план уже на экране, плохие шаги тихо переделываются, затем (для важного) второй ИИ проверяет
+  void (async () => {
+    let cur = first
+    const r = await repairPlan(cur, user).catch(() => null)
+    noteQuality(by, cur.steps?.length ?? 0, r?.issues ?? 0)
+    let better = false
+    if (r && r.fixed > 0) { cur = r.raw; better = true }
+    if (teamSize() > 1 && depth !== 'simple') {
+      const fixed = await askJson<RawPlan>(REVIEW_SYSTEM, `${user}\nПлан коллеги:\n${JSON.stringify(cur)}`, P_SCHEMA, { maxTokens: 2400, timeoutMs: 120000, heavy: true, quick: true, review: true }).catch(() => null)
+      // Проверку берём, только если она не хуже по той же проверке кодом
+      if (fixed && readPlan(fixed, { trustAi: cloudReady() }) && checkPlan(fixed.steps ?? []).length <= checkPlan(cur.steps ?? []).length) { cur = fixed; better = true }
+    }
+    if (!better) return
+    const b2 = readPlan(cur, { trustAi: cloudReady() })
+    if (!b2) return
+    planSave(key, cur)
+    onReviewed?.({ ...b2, short: b2.short ?? bp.short, typicalDays: b2.typicalDays ?? bp.typicalDays })
+  })().catch(() => {})
   return bp
 }
 
