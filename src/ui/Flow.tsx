@@ -6,8 +6,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { archetypeById, buildPlan, DYNAMIC, questionsFor } from '../ai/plans'
 import { fmtAnswer, one, planStats, qDeadline, qWhen, type Answers, type Blueprint, type Plan, type PlanContext, type PlanQuestion, type PlanStep } from '../ai/planner'
 import { brainReady } from '../ai/brain/engine'
-import { cloudReady } from '../ai/brain/cloud'
-import { aiArchetype, aiPlanDraft, aiQuestions, withDeadline } from '../ai/brain/goal'
+import { cloudReady, roomy, warmCloud } from '../ai/brain/cloud'
+import { aiArchetype, aiPlanDraft, aiQuestions, answersText, withDeadline, type PlanProgress } from '../ai/brain/goal'
+import { savePlanExample } from '../ai/brain/plancheck'
 import { deadlineOf } from '../ai/planner'
 import { Mic } from 'lucide-react'
 import { useDictation } from './dictate'
@@ -141,19 +142,44 @@ export function Flow({ seed }: { seed: FlowSeed }) {
   // План пишется заранее: как только остался только вопрос про срок (он не меняет состав шагов).
   // Срок потом лишь ставит даты и, если не успеть, совет ассистента на карте.
   const draft = useRef<{ key: string; p: Promise<Blueprint | null> } | null>(null)
+  // Заранее начатые планы: по ответам, которые человек скорее всего даст (первые варианты), и по настоящим
+  const drafts = useRef(new Map<string, Promise<Blueprint | null>>())
+  // Каркас и готовые этапы по ключу ответов: показываем, пока план дописывается
+  const [prog, setProg] = useState<Record<string, PlanProgress>>({})
+  const big = seed.archetype !== 'generic' && seed.archetype !== 'buy' && seed.fit !== 'generic'
+  const keyOf = (a: Answers) => JSON.stringify(Object.entries(a).filter(([k]) => k !== 'when'))
   const startDraft = (a: Answers) => {
     if (!aiQs) return null
-    const key = JSON.stringify(Object.entries(a).filter(([k]) => k !== 'when'))
-    if (draft.current?.key === key) return draft.current.p
-    const p = aiPlanDraft(seed.title, aiQs, a, undefined, (fixed) => {
-      // Второй ИИ проверил план фоном: подменяем, только если человек ещё ничего не правил руками
-      if (editedRef.current || draft.current?.p !== p) return
-      bpRef.current = withDeadline(fixed, deadlineOf(answersRef.current.when?.[0] ?? '', now), now)
-      setReviewed((n) => n + 1)
-    })
+    const key = keyOf(a)
+    let p = drafts.current.get(key)
+    if (!p) {
+      p = aiPlanDraft(seed.title, aiQs, a, undefined, (fixed) => {
+        // План стал лучше фоном: подменяем, только если человек ещё ничего не правил руками
+        if (editedRef.current || draft.current?.key !== key) return
+        bpRef.current = withDeadline(fixed, deadlineOf(answersRef.current.when?.[0] ?? '', now), now)
+        setReviewed((n) => n + 1)
+      }, (pr) => setProg((m) => ({ ...m, [key]: pr })), { big })
+      drafts.current.set(key, p)
+    }
     draft.current = { key, p }
     return p
   }
+  // Пока человек отвечает на вопросы, план уже строится по самым вероятным ответам (первый вариант каждого).
+  // Ответил так же — план готов к последнему нажатию. Только на платном главном ИИ: бесплатные лимиты не тратим.
+  useEffect(() => {
+    if (stage !== 'ask' || !aiQs || !roomy()) return
+    const likely: Answers = {}
+    for (const x of aiQs) if (x.id !== 'when' && x.options[0] && !x.multi) likely[x.id] = [x.options[0].id]
+    if (Object.keys(likely).length === aiQs.filter((x) => x.id !== 'when').length) {
+      const key = keyOf(likely)
+      if (!drafts.current.has(key)) {
+        const keep = draft.current
+        void startDraft(likely)
+        draft.current = keep
+      }
+    }
+  }, [stage, aiQs]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { warmCloud() }, [])
   const answersRef = useRef(answers)
   answersRef.current = answers
   useEffect(() => {
@@ -265,6 +291,17 @@ export function Flow({ seed }: { seed: FlowSeed }) {
     const goalId = s.createPlan(plan, { raw: seed.raw, fromTaskId: seed.fromTaskId })
     // Без Pro и после пробного месяца проект не создан: открыт экран «Тариф»
     if (!goalId) return
+    // Принятый план (с правками человека) — образец для следующих похожих целей; убранные шаги — «так не надо»
+    if (aiQs) {
+      const who = (x: PlanStep) => (x.who === 'assistant' ? 'ai' : x.who === 'me' ? 'me' : 'team')
+      savePlanExample({
+        title: seed.title,
+        answers: answersText(aiQs.filter((x) => x.id !== 'when'), answers).replace(/\n/g, '; '),
+        phases: plan.phases,
+        steps: plan.steps.filter((x) => x.on).map((x) => ({ t: x.title, w: who(x), p: x.phase })),
+        dropped: plan.steps.filter((x) => !x.on).map((x) => x.title),
+      })
+    }
     const from = one(answers, 'from')
     if (seed.archetype === 'trip' && from && !s.settings.city) s.setSettings({ city: from })
     s.openGoal(goalId)
@@ -442,7 +479,26 @@ export function Flow({ seed }: { seed: FlowSeed }) {
           <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => { skipped.current = true; setStage('ask') }}>Не ждать, задать общие вопросы</button>
         </div>
       )}
-      {stage === 'build' && <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{BUILD[0]}</div>}
+      {stage === 'build' && (() => {
+        const pr = draft.current ? prog[draft.current.key] : undefined
+        if (!pr) return <div className="in blink" style={{ fontSize: 18, color: 'var(--text2)' }}>{BUILD[0]}</div>
+        const ready = pr.steps.filter(Boolean).length
+        return (
+          <div className="card draft in" aria-label="План строится">
+            <div className="tiny muted" style={{ fontWeight: 600 }}>
+              Каркас готов{pr.ms !== undefined ? ` за ${(pr.ms / 1000).toFixed(1).replace('.', ',')} с` : ''} · прорабатываю этапы {ready} из {pr.phases.length}
+            </div>
+            {pr.phases.map((name, i) => (
+              <div key={i} className="stack" style={{ gap: 4 }}>
+                <div className="ph"><span>{i + 1}. {name}</span><span>{pr.steps[i] ? `${pr.steps[i]!.length} ${plural(pr.steps[i]!.length, ['шаг', 'шага', 'шагов'])}` : ''}</span></div>
+                {pr.steps[i]
+                  ? pr.steps[i]!.slice(0, 6).map((t) => <div key={t} className="small" style={{ paddingLeft: 14, color: 'var(--text2)' }}>· {t}</div>)
+                  : <div className="small blink" style={{ paddingLeft: 14, color: 'var(--text2)' }}>прорабатываю…</div>}
+              </div>
+            ))}
+          </div>
+        )
+      })()}
       {stage === 'ask' && q && !aiQs && (
         <div className="card draft" aria-label="Черновик карты">
           <div className="tiny muted" style={{ fontWeight: 600 }}>Черновик карты · {arch.label.toLowerCase()} · уточняется с каждым ответом</div>
