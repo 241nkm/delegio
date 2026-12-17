@@ -97,19 +97,31 @@ export function StoryRing({ it, s, size = 76, chip = true }: { it: LineItem; s: 
   return (
     <span className={`sring gauge mono f-${r.flag}`} style={{ width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={cx} cy={cx} r={rad} fill="none" stroke={you ? '#0B0B0C' : stuck ? '#9A9AA0' : '#E6E6E8'} strokeWidth={stuck ? 1.5 : w}
+        {/* Несделанное — тонкая серая дорожка; застряло — пунктир. Знак «нужны вы» — одна чёрная точка, дорожку не чернит */}
+        <circle cx={cx} cy={cx} r={rad} fill="none" stroke={stuck ? '#9A9AA0' : '#DADADF'} strokeWidth={stuck ? 1.5 : 1.25}
           strokeDasharray={stuck ? '3 4' : seg ? `${piece} ${gap}` : undefined} transform={seg ? `rotate(-90 ${cx} ${cx})` : undefined} />
+        {/* Сделанное — лайм с тонким чёрным контуром: видно и при солнце, и без различения цвета (WCAG 1.4.11) */}
         {seg ? Array.from({ length: seg.done }, (_, i) => (
-          <circle key={i} cx={cx} cy={cx} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w}
-            strokeDasharray={`${piece} ${len - piece}`} strokeDashoffset={-(i * (piece + gap))} transform={`rotate(-90 ${cx} ${cx})`} />
-        )) : pct > 0 && <circle cx={cx} cy={cx} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w} strokeLinecap="round"
-          strokeDasharray={`${(len * pct) / 100} ${len}`} transform={`rotate(-90 ${cx} ${cx})`} />}
+          <g key={i}>
+            <circle cx={cx} cy={cx} r={rad} fill="none" stroke="#0B0B0C" strokeWidth={w + 1}
+              strokeDasharray={`${piece} ${len - piece}`} strokeDashoffset={-(i * (piece + gap))} transform={`rotate(-90 ${cx} ${cx})`} />
+            <circle cx={cx} cy={cx} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w - 0.5}
+              strokeDasharray={`${Math.max(0, piece - 1)} ${len - piece + 1}`} strokeDashoffset={-(i * (piece + gap)) - 0.5} transform={`rotate(-90 ${cx} ${cx})`} />
+          </g>
+        )) : pct > 0 && (
+          <>
+            <circle cx={cx} cy={cx} r={rad} fill="none" stroke="#0B0B0C" strokeWidth={w + 1} strokeLinecap="round"
+              strokeDasharray={`${(len * pct) / 100} ${len}`} transform={`rotate(-90 ${cx} ${cx})`} />
+            <circle cx={cx} cy={cx} r={rad} fill="none" stroke="var(--lime)" strokeWidth={w - 0.5} strokeLinecap="round"
+              strokeDasharray={`${(len * pct) / 100} ${len}`} transform={`rotate(-90 ${cx} ${cx})`} />
+          </>
+        )}
       </svg>
       <span className={`sface ${drawing ? 'drawing' : ''}`} style={{ width: inner, height: inner }}>
         {f.photo ? <img className="sphoto" src={f.photo} alt="" />
           : <DealIcon glyph={f.glyph} icon={f.icon} size={Math.round(inner * 0.5)} />}
       </span>
-      {chip && r.hot && size >= 56 && <span className="shot">{r.hot}</span>}
+      {chip && you && size >= 40 && <span className={`sdot ${(r.need ?? 0) > 1 ? 'n' : ''}`} aria-hidden="true">{(r.need ?? 0) > 1 ? r.need : null}</span>}
       {chip && size >= 56 && who.length > 0 && (
         <span className="swhos">
           {who.map((id) => {
@@ -141,11 +153,12 @@ export function StoryStrip({ rings, more, s, onOpen, onAll }: {
     <div className="strip" role="list" aria-label="Дела">
       {rings.map((it, i) => {
         const r = it.ring
-        const state = r.flag === 'you' ? 'нужен ваш ход' : r.hot ? 'горит срок' : r.flag === 'stuck' ? 'застряло' : 'идёт'
+        const state = r.flag === 'you' ? ((r.need ?? 0) > 1 ? `нужны ваши решения: ${r.need}` : 'нужно ваше решение') : r.hot ? 'горит срок' : r.flag === 'stuck' ? 'застряло' : 'идёт'
+        const progress = r.segments ? `, ${r.segments.done} из ${r.segments.n} готово` : ''
         return (
-          <button key={r.id} role="listitem" className={`scell ${r.flag !== 'none' ? 'hot' : ''}`} onClick={() => onOpen(i)} aria-label={`${r.title}: ${state}${r.now ? `, ${r.now}` : ''}`}>
+          <button key={r.id} role="listitem" className={`scell ${r.flag !== 'none' ? 'hot' : ''}`} onClick={() => onOpen(i)} aria-label={`${r.title}: ${state}${progress}${r.now ? `, ${r.now}` : ''}`}>
             <StoryRing it={it} s={s} />
-            <span className={`slab two ${r.important ? 'imp' : ''}`}><b>{r.short ?? ringLabel(r.title)}</b>{r.now && <span className={r.flag === 'you' ? 'you' : ''}>{r.now}</span>}</span>
+            <span className={`slab two ${r.important ? 'imp' : ''}`}><b>{r.short ?? ringLabel(r.title)}</b>{r.now && <span className={r.flag === 'you' ? 'you' : r.hot ? 'hotline' : ''}>{r.now}</span>}</span>
           </button>
         )
       })}

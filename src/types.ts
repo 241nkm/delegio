@@ -99,6 +99,10 @@ export interface Task {
   share?: TaskShare
   /** Как ассистент делал основу: шаги, выборы и почему. Показывается в ленте постом «Процесс». */
   work?: WorkLog
+  /** Дело отменено вместе с проектом (ISO). status остаётся 'done' (дело закрыто), в «сделано» не считается. */
+  cancelled?: string
+  /** Записано без ИИ или без сети: разложить по проектам, когда появится ИИ. */
+  unsorted?: boolean
 }
 
 /** Отчёт ассистента о работе по делу: что сделал, почему так, какие были другие варианты. */
@@ -136,7 +140,9 @@ export interface TaskShare {
 
 export interface MediaRef {
   id: string
-  kind: 'image' | 'video' | 'file'
+  kind: 'image' | 'video' | 'file' | 'audio'
+  /** Длительность видео и голосовых, секунды. */
+  duration?: number
   name: string
   size: number
   at: string
@@ -214,6 +220,12 @@ export interface Message {
   nudge?: 1 | 2 | 3
   /** Бот отправляет сообщение прямо сейчас. */
   sending?: boolean
+  /** Вложения сообщения: файлы на устройстве (lib/media.ts). */
+  media?: MediaRef[]
+  /** Для сообщений человека: когда владелец прочитал. Нет поля — не прочитано. */
+  seen?: string
+  /** system — строка ассистента в чате дела, исполнителю не уходит. */
+  kind?: 'system'
 }
 
 export interface Txn {
@@ -253,6 +265,24 @@ export interface Goal {
   advice?: { text: string; closed?: boolean }
   /** Дело всей группе («Дом: ужин»): имя группы. */
   group?: string
+  /** Нет поля — проект идёт. */
+  status?: 'active' | 'done' | 'cancelled' | 'archived'
+  doneAt?: string
+  /** Ведущий проекта (Person.id). Пусто — ведёт владелец. */
+  leadId?: string
+  /** Как называть проект в сообщениях исполнителям. Нет поля — по сфере: работа — как есть, остальное — не показывать. */
+  shareTitle?: 'own' | 'hide' | 'alias'
+  alias?: string
+}
+
+/** Что ассистент знает о владельце. Только на этом устройстве. */
+export interface ProfileFact {
+  id: string
+  /** «Машина: Тойота Камри». До 80 знаков. */
+  text: string
+  kind: 'fact' | 'choice' | 'style'
+  at: string
+  from: 'said' | 'chosen' | 'edited'
 }
 
 /** Память о сроках: страховка, документы, обслуживание. Ассистент напоминает заранее. */
@@ -342,6 +372,8 @@ export interface Settings {
   notify?: boolean
   /** Где дом и работа: для напоминаний у места. Только на этом устройстве. */
   places?: Partial<Record<PlaceKey, Spot>>
+  /** Обучение: сколько раз отложены решения каждого вида и какие не поднимать наверх. */
+  attn?: { skips: Record<string, number>; muted: string[] }
 }
 
 /** Своя группа людей: «Дом», «Офис», «Друзья». Человек может быть в нескольких. */
@@ -369,5 +401,7 @@ export interface Data {
   memos: Memo[]
   /** Подсказки ассистента, которые владелец отложил: ключ карточки → до какого момента не показывать. */
   hidden: Record<string, string>
+  /** Что ассистент знает о владельце. */
+  profile: ProfileFact[]
   settings: Settings
 }

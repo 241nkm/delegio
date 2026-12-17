@@ -7,6 +7,7 @@ import type { Goal, Person, Task } from '../types'
 import { fmtShort, initials } from '../lib/format'
 import { DealIcon } from './Story'
 import { cleanGlyph } from '../ai/glyph'
+import { countsDone, goalName } from '../core/projects'
 
 export interface Step { text: string; state: 'done' | 'now' | 'next'; at?: string }
 
@@ -70,26 +71,25 @@ export function StepList({ steps, now }: { steps: Step[]; now: Date }) {
   )
 }
 
-/** Адрес дела — первая строка карточки: значок проекта · имя проекта · сфера · шаг k из n. Нажатие открывает проект. */
+/** Адрес дела — первая строка карточки, мелко и серым: значок проекта · имя · сфера · «2 из 5 готово».
+ *  У разового дела адреса нет (слово «Разовое» на каждой карточке — шум). Сфера — только если их больше одной. */
 export function AddressLine({ t, goal, goals, tasks, spaceName, onOpen }: {
   t?: Task; goal?: Goal; goals?: Goal[]; tasks: Task[]; spaceName?: string; onOpen?: (goalId: string) => void
 }) {
   const g = goal ?? (t?.goalId ? goals?.find((x) => x.id === t.goalId) : undefined)
-  if (!g && !spaceName) return null
-  const steps = g ? tasks.filter((x) => x.goalId === g.id) : []
-  const k = t && g ? steps.findIndex((x) => x.id === t.id) + 1 : 0
-  const doneN = steps.filter((x) => x.status === 'done').length
-  const name = g ? (g.short || g.title) : 'Разовое'
-  const step = g ? (k > 0 ? `шаг ${k} из ${steps.length}` : `${doneN} из ${steps.length}`) : ''
+  if (!g || (t?.recur && !goal)) return null
+  const steps = tasks.filter((x) => x.goalId === g.id && !x.recur && !x.cancelled)
+  const doneN = steps.filter(countsDone).length
+  const step = steps.length > 1 ? `${doneN} из ${steps.length} готово` : ''
   const body = (
     <>
-      {g && <DealIcon glyph={cleanGlyph(g.glyph)} icon={g.icon ?? 'flag'} size={14} />}
-      <b>{name}</b>
+      <DealIcon glyph={cleanGlyph(g.glyph)} icon={g.icon ?? 'flag'} size={14} />
+      <b>{goalName(g)}</b>
       {spaceName && <span>· {spaceName}</span>}
       {step && <span>· {step}</span>}
     </>
   )
-  return g && onOpen
+  return onOpen
     ? <button className="dc-addr" onClick={(e) => { e.stopPropagation(); onOpen(g.id) }} aria-label={`Открыть проект ${g.title}`}>{body}</button>
     : <span className="dc-addr">{body}</span>
 }

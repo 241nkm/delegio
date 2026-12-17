@@ -95,7 +95,9 @@ export function orderKey(it: LineItem, d: Pick<Data, 'tasks'>, now: Date, yourMo
   const hot = late || soon || !!it.ring.hot
   const tier = yourMove ? 0 : hot ? 1 : isStuck ? 2 : day <= 0 ? 3 : day === 1 ? 4 : day <= 7 ? 5 : 6
   const imp = it.ring.important || t?.priority === 1 ? 0 : 1
-  return [tier, imp, time(due)]
+  // Последний ключ — дата создания: порядок не скачет, пока ничего не поменялось
+  const born = t?.createdAt ? time(t.createdAt) : 0
+  return [tier, imp, time(due), born]
 }
 
 const cmp = (a: number[], b: number[]) => {

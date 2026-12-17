@@ -8,6 +8,9 @@ import { candidates, roleOfText } from '../ai/roles'
 import { isPending } from '../core/channels'
 import { isOverdue } from '../core/metrics'
 import { taskRing } from '../core/rings'
+import { goalActive, goalName } from '../core/projects'
+import { decideOf } from '../core/attention'
+import { ChatCount, Mark } from './focus'
 import { firstName, fmtDue, fromDateTimeInput, toDateInput, toTimeInput } from '../lib/format'
 import { channelName, useStore } from '../store'
 import type { Prepared, Task } from '../types'
@@ -64,7 +67,6 @@ export function TaskSheet({ task: t }: { task: Task }) {
   const [draft, setDraft] = useState(t.decision?.kind === 'draft' ? t.decision.draft : '')
   const [item, setItem] = useState('')
   const [reply, setReply] = useState('')
-  const [msg, setMsg] = useState('')
   const [allHistory, setAllHistory] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [full, setFull] = useState(false)
@@ -111,6 +113,7 @@ export function TaskSheet({ task: t }: { task: Task }) {
       </div>
 
       {t.share && <SharedBox task={t} />}
+      {t.share?.role === 'assignee' && <p className="tiny muted" style={{ margin: 0 }}>Поручено через AI Assist Pro</p>}
 
       {t.place && !done && (
         <div className="note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -161,14 +164,14 @@ export function TaskSheet({ task: t }: { task: Task }) {
             </>
           ) : person ? (
             <div className="row">
-              <button className="btn dark" onClick={() => a().remind(t.id, true)}>Напомнить</button>
+              <button className="qbtn" onClick={() => a().remind(t.id, true)}>Напомнить</button>
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 1)}>Дать ещё день</button>}
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 3)}>Ещё 3 дня</button>}
               <button className="btn line" onClick={() => a().setAssignee(t.id, undefined)}>Сделаю сам</button>
             </div>
           ) : (
             <div className="row">
-              <button className="btn dark" onClick={() => { a().setStatus(t.id, 'done'); a().openTask(null) }}>Готово</button>
+              <button className="qbtn" onClick={() => { a().setStatus(t.id, 'done'); a().openTask(null) }}>Готово</button>
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 1)}>На завтра</button>}
               {t.due && <button className="btn line" onClick={() => a().shiftDue(t.id, 7)}>Через неделю</button>}
               {best && <button className="btn line" onClick={() => a().setAssignee(t.id, best.person.id)}>Поручить: {firstName(best.person.name)}</button>}
@@ -179,27 +182,33 @@ export function TaskSheet({ task: t }: { task: Task }) {
 
       {d && !done && (
         <div className={`fix f-you`} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <b>{d.kind === 'draft' ? `Сообщение для: ${person?.name ?? 'исполнителя'}${person ? `, ${channelName(person.channel)}` : ''}` : d.text}</b>
+          {(() => { const fa = decideOf(t, a(), now); return fa?.mark ? (
+            <div className="row" style={{ alignItems: 'flex-start', gap: 8 }}>
+              <b className="grow" style={{ fontSize: 17, lineHeight: '23px' }}>{fa.lead} <Mark>{fa.mark}</Mark></b>
+              <ChatCount taskId={t.id} />
+            </div>
+          ) : null })()}
+          {d.kind !== 'accept' && <span className="small" style={{ color: 'var(--text2)' }}>{d.kind === 'draft' ? `${person?.name ?? 'Исполнитель'}${person ? `, ${channelName(person.channel)}` : ''}` : d.text}</span>}
           {d.kind === 'accept' && (
             <>
               {d.note && <div className="small" style={{ color: 'var(--text2)' }}>{d.note}</div>}
               <textarea className="inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Если нужно доработать, напишите что именно" aria-label="Замечание" />
               <div className="row">
-                <button className="btn dark" onClick={() => a().decide(t.id, true)}>Принять</button>
-                <button className="btn line" onClick={() => a().decide(t.id, false, note)}>Вернуть на доработку</button>
+                <button className="qbtn" onClick={() => a().withUndo(() => a().decide(t.id, true))}>Принять</button>
+                <button className="qbtn2" onClick={() => a().withUndo(() => a().decide(t.id, false, note))}>Вернуть с правкой</button>
               </div>
             </>
           )}
           {d.kind === 'reschedule' && (
             <div className="row">
-              <button className="btn dark" onClick={() => a().decide(t.id, true)}>Согласиться: {fmtDue(d.due, d.hasTime, now)}</button>
-              <button className="btn line" onClick={() => a().decide(t.id, false)}>Отказать</button>
+              <button className="qbtn" onClick={() => a().withUndo(() => a().decide(t.id, true))}>Согласиться: {fmtDue(d.due, d.hasTime, now)}</button>
+              <button className="qbtn2" onClick={() => a().withUndo(() => a().decide(t.id, false))}>Отказать</button>
             </div>
           )}
           {d.kind === 'question' && (
             <form className="row" onSubmit={(e) => { e.preventDefault(); a().answer(t.id, answer); setAnswer('') }}>
               <input className="inp grow" style={{ flex: '1 1 200px' }} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Ваш ответ" aria-label="Ваш ответ" />
-              <button className="btn dark" type="submit" disabled={!answer.trim()}>Ответить</button>
+              <button className="qbtn" type="submit" disabled={!answer.trim()}>Ответить</button>
               <button className="btn line" type="button" onClick={() => a().decide(t.id, true)}>Вопрос снят</button>
             </form>
           )}
@@ -207,8 +216,8 @@ export function TaskSheet({ task: t }: { task: Task }) {
             <>
               <textarea className="inp" style={{ minHeight: 120 }} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Текст сообщения" />
               <div className="row">
-                <button className="btn dark" onClick={() => a().sendDraft(t.id, draft)}>Отправить</button>
-                <button className="btn line" onClick={() => a().dropDraft(t.id)}>Скажу сам</button>
+                <button className="qbtn" onClick={() => a().withUndo(() => a().sendDraft(t.id, draft))}>Отправить</button>
+                <button className="qbtn2" onClick={() => a().dropDraft(t.id)}>Скажу сам</button>
               </div>
             </>
           )}
@@ -272,35 +281,15 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
-      {person && thread.length > 0 && (
+      {person && (
         <div className="field">
-          <span className="label">Переписка по делу</span>
-          <div className="thread" aria-live="polite">
-            {thread.map((m) => {
-              const out = m.from === 'assistant'
-              const draft = out && !m.handed && m.via !== 'bot'
-              const where = out
-                ? m.via === 'bot' ? 'Telegram, ушло само' : m.handed ? `${channelName(person.channel)}, отправили вы` : 'Черновик: ещё не отправлено'
-                : m.via === 'bot' ? `${firstName(person.name)} · Telegram` : `${firstName(person.name)} · записано вами`
-              return (
-                <div key={m.id} className={`tmsg ${out ? 'out' : 'in'} ${draft ? 'draft' : ''}`}>
-                  <div className="b">{m.text}</div>
-                  <div className="src">{where} · {fmtDue(m.at, true, now)}</div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
-      {person && !done && (
-        <div className="field">
-          <label htmlFor="t-msg">Написать {firstName(person.name)}</label>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); a().tell(t.id, msg); setMsg('') }}>
-            <input id="t-msg" className="inp grow" style={{ flex: '1 1 180px' }} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Например: «как успехи?»" enterKeyHint="send" />
-            <button className="btn dark" type="submit" disabled={!msg.trim()}>Отправить</button>
-          </form>
-          <span className="tiny muted">{person.tgChat && botOn ? 'Уйдёт через вашего Telegram-бота, ответ вернётся сюда.' : `Откроется ${channelName(person.channel)} с этим текстом, останется нажать «Отправить».`}</span>
+          <button className="chat-open" onClick={() => a().openChat(t.id)}>
+            <span className="grow">
+              <b>Чат с {firstName(person.name)}{thread.length ? ` · ${thread.length}` : ''}</b>
+              <span className="tiny muted">{thread.length ? `${thread[thread.length - 1].from === 'them' ? firstName(person.name) + ': ' : 'Вы: '}${thread[thread.length - 1].text || 'вложение'}` : 'Текст, фото, видео, файлы и голосовые'}</span>
+            </span>
+            <ChatCount taskId={t.id} />
+          </button>
         </div>
       )}
 
@@ -329,9 +318,11 @@ export function TaskSheet({ task: t }: { task: Task }) {
         </div>
       )}
 
+      {full && !done && <MoveRow task={t} />}
+
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <span className="row">
-          {!ai && !(person && d?.kind === 'accept') && <button className={`btn ${person && !done ? 'line' : 'dark'}`} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
+          {!ai && !(person && d?.kind === 'accept') && <button className={person && !done ? 'qbtn2' : 'qbtn'} onClick={() => { a().setStatus(t.id, done ? 'todo' : 'done', person && !done ? 'Принято вами без отчёта исполнителя' : undefined); if (!done) a().openTask(null) }}>{done ? 'Вернуть в работу' : person ? 'Принять как готовое' : 'Готово'}</button>}
           {full && !plan && !t.goalId && !done && !ai && (
             <button className="btn line" onClick={() => { const hit = splitPlan(t.title); a().startFlow({ raw: t.title, title: hit.title, archetype: hit.archetype, fit: hit.fit, spaceId: t.spaceId, fromTaskId: t.id }) }}>Разложить на шаги</button>
           )}
@@ -356,5 +347,21 @@ export function TaskSheet({ task: t }: { task: Task }) {
         {t.history.length > 3 && <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setAllHistory((v) => !v)}>{allHistory ? 'Свернуть' : `Вся история · ${t.history.length}`}</button>}
       </div>}
     </Sheet>
+  )
+}
+
+/** «Проект: …» — сменить проект дела или сделать его разовым. */
+function MoveRow({ task }: { task: Task }) {
+  const goals = useStore((s) => s.goals)
+  const list = goals.filter((g) => goalActive(g) || g.id === task.goalId)
+  if (!list.length) return null
+  return (
+    <label className="row tiny muted" style={{ gap: 8 }}>
+      Проект
+      <select className="input sm" value={task.goalId ?? ''} onChange={(e) => useStore.getState().moveTask(task.id, e.target.value || null)} aria-label="Сменить проект">
+        <option value="">Без проекта</option>
+        {list.map((g) => <option key={g.id} value={g.id}>{goalName(g)}</option>)}
+      </select>
+    </label>
   )
 }

@@ -1,68 +1,87 @@
-// Тарифы: 30 дней Pro без карты, потом «Базовый» без потери записей; подсказки по одному разу.
+// Тарифы: бесплатно для себя и исполнителей; пробный месяц Pro включается первым Pro-действием, а не установкой.
 import { describe, expect, it } from 'vitest'
-import { allows, BASIC_PEOPLE, nudgeOf, planState, PLANS, setPlan, simulate, yearDeal, type PlanRecord } from '../core/plan'
+import { offerLine, planState, PLANS, proGate, setPlan, simulate, usePlan, yearDeal, type PlanRecord } from '../core/plan'
 import { useStore } from '../store'
 
 const START = new Date(2026, 11, 1, 10, 0)
 const at = (day: number) => new Date(START.getTime() + day * 86400000 + 3600000)
-const rec = (extra: Partial<PlanRecord> = {}): PlanRecord => ({ trialStart: START.toISOString(), ...extra })
+const rec = (extra: Partial<PlanRecord> = {}): PlanRecord => ({ v: 2, trialStart: START.toISOString(), ...extra })
 
-describe('пробный месяц', () => {
-  it('30 дней Pro, потом Базовый', () => {
+describe('тариф', () => {
+  it('новый пользователь — бесплатно, пробный не начат', () => {
+    expect(planState({ v: 2 }, at(0))).toMatchObject({ tier: 'free', trial: false, pro: false, fresh: true })
+  })
+
+  it('30 дней Pro с первого Pro-действия, потом бесплатно', () => {
     expect(planState(rec(), at(0))).toMatchObject({ tier: 'pro', trial: true, daysLeft: 30, pro: true })
     expect(planState(rec(), at(29))).toMatchObject({ trial: true, daysLeft: 1 })
-    expect(planState(rec(), at(30))).toMatchObject({ tier: 'basic', trial: false, daysLeft: 0, pro: false })
+    expect(planState(rec(), at(30))).toMatchObject({ tier: 'free', trial: false, pro: false, fresh: false })
   })
 
   it('оплаченный тариф действует до своей даты', () => {
     const paid = rec({ paid: { tier: 'family', until: at(60).toISOString(), period: 'year' } })
-    expect(planState(paid, at(40))).toMatchObject({ tier: 'family', pro: true, trial: false })
-    expect(planState(paid, at(61)).tier).toBe('basic')
+    expect(planState(paid, at(40))).toMatchObject({ tier: 'family', pro: true })
+    expect(planState(paid, at(61)).tier).toBe('free')
   })
 
-  it('в Базовом: до трёх человек и без бота', () => {
-    const basic = planState(rec(), at(31))
-    expect(allows(basic, 'people', BASIC_PEOPLE - 1)).toBe(true)
-    expect(allows(basic, 'people', BASIC_PEOPLE)).toBe(false)
-    expect(allows(basic, 'bot')).toBe(false)
-    expect(allows(planState(rec(), at(5)), 'bot')).toBe(true)
+  it('первое «Поручить» включает пробный, после пробного — блок', () => {
+    simulate('fresh')
+    expect(proGate('delegate')).toBe('trial')
+    expect(usePlan.getState().trialStart).toBeTruthy()
+    expect(proGate('delegate')).toBe('ok')
+    simulate('ended')
+    expect(proGate('delegate')).toBe('blocked')
   })
 
-  it('подсказки: 23-й день, за 2 дня, после конца, 45 и 90 — каждая один раз', () => {
-    expect(nudgeOf(rec(), at(10))).toBeNull()
-    expect(nudgeOf(rec(), at(23))).toBe('offer')
-    expect(nudgeOf(rec({ shown: ['offer'] }), at(24))).toBeNull()
-    expect(nudgeOf(rec({ shown: ['offer'] }), at(28))).toBe('ending')
-    expect(nudgeOf(rec({ shown: ['offer', 'ending'] }), at(30))).toBe('ended')
-    expect(nudgeOf(rec({ shown: ['offer', 'ending', 'ended'] }), at(40))).toBeNull()
-    expect(nudgeOf(rec({ shown: ['offer', 'ending', 'ended'] }), at(46))).toBe('late45')
-    expect(nudgeOf(rec({ shown: ['offer', 'ending', 'ended', 'late45'] }), at(91))).toBe('late90')
-    expect(nudgeOf(rec({ paid: { tier: 'pro', until: at(400).toISOString(), period: 'year' } }), at(23))).toBeNull()
+  it('фоновые действия пробный не включают', () => {
+    simulate('fresh')
+    expect(proGate('bot')).toBe('blocked')
+    expect(proGate('autoNudge')).toBe('blocked')
+    expect(usePlan.getState().trialStart).toBeUndefined()
+  })
+
+  it('строка «Pro бесплатно» — в первый день, в последние 3 дня и раз в неделю', () => {
+    expect(offerLine(rec({ lastOffer: at(0).toISOString() }), at(0))).toMatch(/30 дней/)
+    expect(offerLine(rec({ lastOffer: at(1).toISOString() }), at(3))).toBeNull()
+    expect(offerLine(rec({ lastOffer: at(1).toISOString() }), at(9))).toMatch(/осталось/)
+    expect(offerLine(rec({ lastOffer: at(20).toISOString() }), at(28))).toMatch(/осталось 2 дня/)
+    expect(offerLine({ v: 2 }, at(3))).toBeNull()
   })
 
   it('год дешевле помесячной оплаты на треть', () => {
     const pro = PLANS.find((p) => p.tier === 'pro')!
     expect(yearDeal(pro).save).toBeGreaterThanOrEqual(30)
   })
+
+  it('в текстах нет «Базового» и «до 3 человек»', () => {
+    const all = JSON.stringify(PLANS)
+    expect(all).not.toMatch(/Базов|до 3 человек/)
+  })
 })
 
-describe('ограничения в приложении', () => {
+describe('ворота в приложении', () => {
   const s = () => useStore.getState()
 
-  it('после пробного месяца четвёртого человека не добавить, записи остаются', () => {
+  it('люди бесплатно, поручить после пробного нельзя — дело остаётся на мне', () => {
     s().clearAll()
     simulate('ended')
-    for (const n of ['Аня', 'Борис', 'Вера']) {
-      expect(s().roomForPerson()).toBe(true)
-      s().addPerson({ name: n })
-    }
-    expect(s().roomForPerson()).toBe(false)
-    expect(s().ui.toast?.text).toMatch(/Базов/)
-    s().apply({ kind: 'person', spaceId: s().spaces[0].id, draft: { name: 'Гоша', role: 'бухгалтер', skills: [], facts: [] } } as never, 'Гоша — бухгалтер')
-    expect(s().people.map((p) => p.name)).toEqual(['Аня', 'Борис', 'Вера'])
+    for (const n of ['Аня', 'Борис', 'Вера', 'Гоша']) { expect(s().roomForPerson()).toBe(true); s().addPerson({ name: n }) }
+    const t = s().addTask({ title: 'Сделать отчёт' })
+    s().setAssignee(t.id, s().people[0].id)
+    expect(s().tasks.find((x) => x.id === t.id)?.assigneeId).toBeUndefined()
+    expect(s().ui.more).toBe('plans')
+    expect(s().ui.planReason).toBe('delegate')
+  })
 
+  it('новый пользователь: первое поручение уходит и включает пробный', () => {
+    s().clearAll()
+    simulate('fresh')
+    const p = s().addPerson({ name: 'Дина' })
+    const t = s().addTask({ title: 'Сделать отчёт' })
+    s().setAssignee(t.id, p.id)
+    expect(s().tasks.find((x) => x.id === t.id)?.assigneeId).toBe(p.id)
+    expect(planState(usePlan.getState()).trial).toBe(true)
+    setPlan({ trialStart: undefined })
     simulate('reset')
-    expect(s().roomForPerson()).toBe(true)
-    setPlan({ shown: [] })
   })
 })

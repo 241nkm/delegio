@@ -21,6 +21,8 @@ import { faceBg } from './Story'
 import { RoleWheel } from './PersonIntake'
 import { buildStories } from '../core/stories'
 import { Ring, ringLabel, SendButtons, Sheet, Spark, useNow } from './kit'
+import { attention, peopleSummary, type Attn } from '../core/attention'
+import { ChatCount, Mark, runAnswer } from './focus'
 
 function taskState(t: Task, tasks: Task[], now: Date): { text: string; cls: string } {
   if (t.decision) return { text: t.decision.kind === 'accept' ? 'ждёт приёмки' : t.decision.kind === 'draft' ? 'ждёт вашего «да»' : t.decision.kind === 'reschedule' ? 'просит перенос' : 'есть вопрос', cls: 'tone-mid' }
@@ -30,7 +32,7 @@ function taskState(t: Task, tasks: Task[], now: Date): { text: string; cls: stri
   return { text: t.due ? fmtDue(t.due, t.hasTime, now) : 'без срока', cls: t.due ? 'ok' : 'muted' }
 }
 
-function Row({ id, person, pulse, open, onToggle }: { id: string; person: Person | null; pulse: Pulse; open: boolean; onToggle: () => void }) {
+function Row({ id, person, pulse, open, onToggle, wait, marked }: { id: string; person: Person | null; pulse: Pulse; open: boolean; onToggle: () => void; wait?: Attn; marked?: boolean }) {
   const now = useNow()
   const tasks = useStore((s) => s.tasks)
   const owner = useStore((s) => s.settings.userName)
@@ -58,6 +60,13 @@ function Row({ id, person, pulse, open, onToggle }: { id: string; person: Person
           <span className={`tone-${tr.tone}`}>{tr.arrow} {tr.text}</span>
         </span>
       </button>
+      {wait && (
+        <div className="pwait">
+          <span className="grow small">{marked ? <Mark>{waitText(wait)}</Mark> : <b>{waitText(wait)}</b>}</span>
+          {wait.answers?.[0] && <button className="qbtn" onClick={() => runAnswer(wait, wait.answers![0])}>{wait.answers[0].label}</button>}
+          {person && <ChatCount personId={person.id} />}
+        </div>
+      )}
       {open && (
         <div className="pmore in">
           {person ? (
@@ -79,8 +88,8 @@ function Row({ id, person, pulse, open, onToggle }: { id: string; person: Person
           <div className="note" style={{ marginTop: 4 }}>{insightOf(pulse, person, tasks, now)}</div>
           {person && (
             <div className="row" style={{ marginTop: 4 }}>
-              {talk.length > 0 && <button className="btn dark" onClick={() => a().talkTo(person.id)}>Показать на главном</button>}
-              <button className={`btn ${talk.length ? 'line' : 'dark'}`} onClick={() => a().prefill(`${person.name.split(' ')[0]}, `)}>Поручить</button>
+              {talk.length > 0 && <button className="qbtn" onClick={() => a().talkTo(person.id)}>Показать на главном</button>}
+              <button className={talk.length ? 'qbtn2' : 'qbtn'} onClick={() => a().prefill(`${person.name.split(' ')[0]}, `)}>Поручить</button>
               <button className="btn line" onClick={() => a().openPerson(person.id)}>Профиль</button>
             </div>
           )}
@@ -101,18 +110,24 @@ export function People() {
     [people, tasks, now],
   )
   const me = useMemo(() => pulseOf(null, tasks, now), [tasks, now])
+  const all = useStore()
+  const att = useMemo(() => attention(all, now), [all.tasks, all.goals, all.people, all.messages, all.memos, now]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sum = useMemo(() => peopleSummary(all, now), [att]) // eslint-disable-line react-hooks/exhaustive-deps
+  const waitOf = (id: string) => att.decide.find((x) => x.personId === id)
+  const firstWait = rows.find(({ p }) => waitOf(p.id))?.p.id
   const toggle = (id: string) => useStore.setState((s) => ({ ui: { ...s.ui, focusPersonId: s.ui.focusPersonId === id ? null : id } }))
 
   return (
     <section className="in" aria-label="Люди" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <h1 className="page-h">Люди</h1>
+      {people.length > 0 && <p className="hsum-t" style={{ margin: '0 2px 8px' }}>{sum.mark && <><Mark>{sum.mark}</Mark>{sum.rest ? ', ' : '.'}</>}{sum.rest}</p>}
       <GroupStrip />
       <p className="page-p" style={{ marginBottom: 12 }}>Процент — доля дел, сделанных вовремя, за 8 недель.</p>
       <Row id="me" person={null} pulse={me} open={focus === 'me'} onToggle={() => toggle('me')} />
-      {rows.map(({ p, pulse }) => <Row key={p.id} id={p.id} person={p} pulse={pulse} open={focus === p.id} onToggle={() => toggle(p.id)} />)}
+      {rows.map(({ p, pulse }) => <Row key={p.id} id={p.id} person={p} pulse={pulse} open={focus === p.id} onToggle={() => toggle(p.id)} wait={waitOf(p.id)} marked={p.id === firstWait} />)}
       <div className="row" style={{ marginTop: 8 }}>
         {'contacts' in navigator && (
-          <button className="btn dark" onClick={async () => {
+          <button className="qbtn" onClick={async () => {
             try {
               const nav = navigator as unknown as { contacts: { select(props: string[], o: { multiple: boolean }): Promise<{ name?: string[]; tel?: string[] }[]> } }
               const picked = await nav.contacts.select(['name', 'tel'], { multiple: true })
@@ -403,4 +418,11 @@ export function PersonSheet({ person }: { person: Person }) {
       </div>
     </Sheet>
   )
+}
+
+/** «ждёт, примете ли отчёт · до 18:00» — что человек ждёт от вас. */
+function waitText(a: Attn): string {
+  const what = a.kind === 'accept' ? 'ждёт, примете ли работу' : a.kind === 'reschedule' ? 'просит перенос' : a.kind === 'question' ? 'ждёт ответа на вопрос' : a.kind === 'draft' ? 'поручение не отправлено' : 'ждёт вашего слова'
+  const due = /до .+\?$/.exec(a.mark ?? '')?.[0].replace('?', '')
+  return due ? `${what} · ${due}` : what
 }

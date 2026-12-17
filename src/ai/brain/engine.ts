@@ -8,8 +8,9 @@
 import { create } from 'zustand'
 import { builtinLM, detect, RU, type DeviceInfo } from './device'
 import { modelByKey, modelId, type ModelKey } from './models'
-import { cloudAsk, cloudReady, useCloud } from './cloud'
-import { contextLine, PERSONA } from './persona'
+import { cloudAsk, cloudReady, useCloud, type Provider } from './cloud'
+import type { Use } from './quota'
+import { contextLine, PERSONA, profileLine } from './persona'
 
 export type Backend = 'webllm' | 'chrome'
 export type BrainStatus = 'off' | 'loading' | 'ready' | 'error'
@@ -347,6 +348,12 @@ export interface AskOpts {
   quick?: boolean
   /** Фоновая работа (статьи, подготовка к сроку): ждёт, пока человек не ждёт ответа, и идёт по одной. */
   background?: boolean
+  /** Какая это работа: для квоты Gemini (ai/brain/quota.ts). */
+  use?: Use
+  /** Каких сервисов избегать, если есть другие. */
+  avoid?: Provider[]
+  /** Добавить то, что ассистент знает о человеке (только разбор, планы и помощь по делу). */
+  profile?: boolean
 }
 
 // ───── Живые запросы важнее фоновых ─────
@@ -384,7 +391,7 @@ function useCloudFor(o: AskOpts): boolean {
 }
 
 function cloudSystem(system: string, o: AskOpts, schema?: object): string {
-  return [PERSONA, contextLine(), 'Задача:', system, o.examples ?? '', schema ? `Ответ — один JSON-объект по этой схеме: ${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n')
+  return [PERSONA, contextLine(), o.profile ? profileLine() : '', 'Задача:', system, o.examples ?? '', schema ? `Ответ — один JSON-объект по этой схеме: ${JSON.stringify(schema)}` : ''].filter(Boolean).join('\n\n')
 }
 
 // Модель отвечает по одному запросу за раз: очередь, чтобы ответы не перемешались.
@@ -396,7 +403,7 @@ export async function askJson<T>(system: string, user: string, schema: object, o
   if (!brainReady()) return null
   if (useCloudFor(o)) {
     try {
-      const out = parseJson<T>(await lane(o, () => cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000), fast: o.fast || o.quick, role: o.review ? 'review' : o.fast ? 'fast' : 'heavy' })))
+      const out = parseJson<T>(await lane(o, () => cloudAsk({ system: cloudSystem(system, o, schema), user, json: true, maxTokens: o.maxTokens ?? 500, timeoutMs: Math.min(o.timeoutMs ?? 60000, 45000), fast: o.fast || o.quick, role: o.review ? 'review' : o.fast ? 'fast' : 'heavy', use: o.use, avoid: o.avoid })))
       if (out) return out
     } catch { /* облако не ответило: ниже модель на устройстве */ }
   }
@@ -433,7 +440,7 @@ export async function askText(system: string, user: string, o: AskOpts & { onDel
     try {
       set({ busy: true })
       // Потоком: текст появляется по мере написания, а не через полминуты целиком
-      const out = await lane(o, () => cloudAsk({ system: cloudSystem(system, o), user, json: false, maxTokens: o.maxTokens ?? 900, timeoutMs: 90000, onDelta: o.onDelta }))
+      const out = await lane(o, () => cloudAsk({ system: cloudSystem(system, o), user, json: false, maxTokens: o.maxTokens ?? 900, timeoutMs: 90000, onDelta: o.onDelta, use: o.use, avoid: o.avoid }))
       o.onDelta?.(out)
       return out
     } catch { /* ниже модель на устройстве */ } finally { set({ busy: false }) }

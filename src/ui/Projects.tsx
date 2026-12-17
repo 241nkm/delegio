@@ -6,7 +6,10 @@ import { useMemo, useState } from 'react'
 import { parseDate } from '../ai/dates'
 import { candidates, roleOfText } from '../ai/roles'
 import { isOverdue, sortTasks } from '../core/metrics'
-import { boosts, projectStats, tasksOfGoal, whereNow, type Boost } from '../core/projects'
+import { decideOf } from '../core/attention'
+import { Mark } from './focus'
+import { boosts, goalName, goalStatus, projectStats, recurOfGoal, tasksOfGoal, whereNow, type Boost } from '../core/projects'
+import { recurLabel } from '../core/rings'
 import { dayDiff, firstName, fmtDue, fmtRange, fmtShort, initials, plural } from '../lib/format'
 import { useStore } from '../store'
 import type { Goal, Person, Task } from '../types'
@@ -31,12 +34,15 @@ export function Projects() {
   const [showDone, setShowDone] = useState(false)
 
   const rows = useMemo(() => goals.map((g) => ({ g, st: projectStats(g, tasks, now) })), [goals, tasks, now])
-  const active = rows.filter((r) => r.st.done < r.st.total || !r.st.total).sort((a, b) => (a.st.next?.due ? new Date(a.st.next.due).getTime() : Infinity) - (b.st.next?.due ? new Date(b.st.next.due).getTime() : Infinity))
-  const finished = rows.filter((r) => r.st.total > 0 && r.st.done === r.st.total)
+  const [showArch, setShowArch] = useState(false)
+  // Состояние проекта решает человек («Завершить», «Отменить», «В архив»), а не только доля сделанных шагов
+  const active = rows.filter((r) => goalStatus(r.g) === 'active' && (r.st.done < r.st.total || !r.st.total)).sort((a, b) => (a.st.next?.due ? new Date(a.st.next.due).getTime() : Infinity) - (b.st.next?.due ? new Date(b.st.next.due).getTime() : Infinity))
+  const finished = rows.filter((r) => goalStatus(r.g) === 'done' || goalStatus(r.g) === 'cancelled' || (goalStatus(r.g) === 'active' && r.st.total > 0 && r.st.done === r.st.total))
+  const archived = rows.filter((r) => goalStatus(r.g) === 'archived')
 
   const card = ({ g, st }: (typeof rows)[number]) => (
     <button className="card click proj" key={g.id} onClick={() => openGoal(g.id)}>
-      <span className="top-line"><span className="ttl">{g.title}</span><span className="pct">{st.done} из {st.total}</span></span>
+      <span className="top-line"><span className="ttl">{g.title}</span><span className="pct">{goalStatus(g) === 'cancelled' ? 'отменён' : goalStatus(g) === 'done' ? 'завершён' : `${st.done} из ${st.total} готово`}</span></span>
       <Bar3 ai={st.ai} me={st.me} team={st.team} label={barLabel(st)} />
       {st.next && <span className="small" style={{ color: 'var(--text2)' }}>Дальше: {st.next.title} · {whoOf(st.next, people)}{st.next.due ? ` · ${fmtDue(st.next.due, st.next.hasTime, now)}` : ''}</span>}
       <span className={`tiny ${st.ok ? 'ok' : 'bad'}`} style={{ fontWeight: 600 }}>{st.forecast}</span>
@@ -60,6 +66,12 @@ export function Projects() {
         <>
           <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>Завершённые · {finished.length}</button>
           {showDone && finished.map(card)}
+        </>
+      )}
+      {archived.length > 0 && (
+        <>
+          <button className="link muted" style={{ alignSelf: 'flex-start' }} onClick={() => setShowArch((v) => !v)} aria-expanded={showArch}>Архив · {archived.length}</button>
+          {showArch && archived.map(card)}
         </>
       )}
     </section>
@@ -111,6 +123,10 @@ export function Project({ goal }: { goal: Goal }) {
   const [newName, setNewName] = useState('')
   const [adder, setAdder] = useState(false)
   const where = useMemo(() => whereNow(goal, tasks, people, now), [goal, tasks, people, now])
+  const regular = useMemo(() => recurOfGoal(goal.id, tasks), [goal.id, tasks])
+  const status = goalStatus(goal)
+  const lead = people.find((x) => x.id === goal.leadId)
+  const share = goal.shareTitle ?? (useStore.getState().spaces.find((x) => x.id === goal.spaceId)?.type === 'company' ? 'own' : 'hide')
   const aiOpen = list.filter((t) => t.by === 'assistant' && t.status !== 'done').length
   const aiDone = list.filter((t) => t.by === 'assistant' && t.status === 'done').length
   // Дело группе: по человеку на строку — видно, кто молчит, можно отметить за него или добавить ещё
@@ -161,9 +177,17 @@ export function Project({ goal }: { goal: Goal }) {
       <div>
         <div className="eyebrow">{goal.group ? `Группа «${goal.group}»` : 'Проект'}</div>
         <h1 className="map-h">{goal.title}</h1>
+        {status !== 'active' && (
+          <p className="map-p"><b>{status === 'done' ? 'Проект завершён' : status === 'cancelled' ? 'Проект отменён' : 'Проект в архиве'}</b> · <button className="link" onClick={() => a().reopenGoal(goal.id)}>Вернуть в работу</button></p>
+        )}
         <p className={`map-p ${st.ok ? '' : 'bad'}`} style={{ fontWeight: st.ok ? 400 : 600 }}>{st.forecast}{st.ok && goal.deadline && st.total > st.done && (!st.finish || dayDiff(goal.deadline, new Date(st.finish)) !== 0) ? ` · срок ${fmtShort(goal.deadline, now)}` : ''}</p>
       </div>
 
+      {(() => {
+        const st = useStore.getState()
+        const w = tasks.filter((t) => t.goalId === goal.id && t.status !== 'done' && !t.cancelled).map((t) => decideOf(t, st, now)).find((x) => !!x)
+        return w ? <button className="where wait" onClick={() => st.openTask(w.taskId!)}><b>Ждёт вас</b><span>{w.lead} <Mark>{w.mark}</Mark></span></button> : null
+      })()}
       {where && <div className="where"><b>Где остановились</b><span>{where}</span>{aiOpen + aiDone > 0 && <span className="where-ai">⚡ Ассистент: в работе {aiOpen} · готово {aiDone}</span>}</div>}
       {goal.advice && !goal.advice.closed && (
         <div className="advice"><b>Совет ассистента</b><span>{goal.advice.text}</span>
@@ -192,7 +216,7 @@ export function Project({ goal }: { goal: Goal }) {
                 {people.filter((x) => !group.some((t) => t.assigneeId === x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
               </select>
             ) : <button className="btn line" onClick={() => setAdder(true)}>+ Исполнитель</button>}
-            {group.some((t) => t.status !== 'done') && <button className="btn dark" onClick={() => a().closeGoal(goal.id)}>Всё сделано</button>}
+            {group.some((t) => t.status !== 'done') && <button className="qbtn" onClick={() => a().closeGoal(goal.id)}>Всё сделано</button>}
           </div>
         </div>
       )}
@@ -206,7 +230,7 @@ export function Project({ goal }: { goal: Goal }) {
 
       <div className="card pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <span><span style={{ fontSize: 26, fontWeight: 600 }}>{st.done} из {st.total}</span> <span className="small muted">{plural(st.total, ['шаг', 'шага', 'шагов'])}</span></span>
+          <span><span style={{ fontSize: 26, fontWeight: 600 }}>{st.done} из {st.total}</span> <span className="small muted">готово</span></span>
           <span className="row" style={{ position: 'relative' }}>
             <button className="btn line" onClick={() => setShowBoost((v) => !v)} aria-expanded={showBoost}>Что ускорит?</button>
             <button className="icon-btn" onClick={() => { setMenu((v) => !v); setConfirm(false) }} aria-label="Действия с проектом" aria-expanded={menu}><MoreHorizontal size={20} /></button>
@@ -214,12 +238,20 @@ export function Project({ goal }: { goal: Goal }) {
               <div className="menu" style={{ top: 44 }}>
                 {confirm ? (
                   <>
-                    <div className="small" style={{ padding: '8px 12px' }}>Незакрытые дела проекта тоже удалятся. Сделанные останутся в истории.</div>
-                    <button onClick={() => a().deleteGoal(goal.id)} style={{ color: 'var(--bad)' }}>Удалить проект</button>
-                    <button onClick={() => { setConfirm(false); setMenu(false) }}>Отмена</button>
+                    <div className="small" style={{ padding: '8px 12px' }}>Открытые шаги отменятся (не «сделаны»). Исполнителям, кому поручение уже ушло, подготовлю «отбой».</div>
+                    <button onClick={() => { setMenu(false); a().cancelGoal(goal.id) }} style={{ color: 'var(--bad)' }}>Отменить проект</button>
+                    <button onClick={() => { setConfirm(false); setMenu(false) }}>Не отменять</button>
                   </>
                 ) : (
-                  <button onClick={() => setConfirm(true)}>Удалить проект…</button>
+                  <>
+                    {status === 'active' && <button onClick={() => { setMenu(false); a().finishGoal(goal.id) }}>Завершить проект</button>}
+                    {status === 'active' && <button onClick={() => setConfirm(true)}>Отменить проект…</button>}
+                    {status !== 'archived' && <button onClick={() => { setMenu(false); a().archiveGoal(goal.id) }}>В архив</button>}
+                    <div className="small muted" style={{ padding: '8px 12px 2px' }}>Название для исполнителей</div>
+                    <button aria-pressed={share === 'own'} onClick={() => a().updateGoal(goal.id, { shareTitle: 'own' })}>{share === 'own' ? '✓ ' : ''}Как есть: «{goalName(goal)}»</button>
+                    <button aria-pressed={share === 'hide'} onClick={() => a().updateGoal(goal.id, { shareTitle: 'hide' })}>{share === 'hide' ? '✓ ' : ''}Не показывать</button>
+                    <button aria-pressed={share === 'alias'} onClick={() => { const v = window.prompt('Как называть проект в сообщениях исполнителям?', goal.alias ?? ''); if (v && v.trim()) a().updateGoal(goal.id, { shareTitle: 'alias', alias: v.trim().slice(0, 40) }) }}>{share === 'alias' ? `✓ Другое имя: «${goal.alias}»` : 'Другое имя…'}</button>
+                  </>
                 )}
               </div>
             )}
@@ -267,7 +299,7 @@ export function Project({ goal }: { goal: Goal }) {
                 {renaming === ph.name ? (
                   <form className="row" style={{ paddingBottom: 6 }} onSubmit={(e) => { e.preventDefault(); renamePhase(ph.name, newName) }}>
                     <input className="inp grow" style={{ flex: '1 1 180px' }} autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="Название этапа" />
-                    <button className="btn dark" type="submit">Сохранить</button>
+                    <button className="qbtn" type="submit">Сохранить</button>
                   </form>
                 ) : (
                   <button className="head" onClick={() => setToggled((m) => ({ ...m, [ph.name]: !open }))} aria-expanded={open}>
@@ -300,7 +332,7 @@ export function Project({ goal }: { goal: Goal }) {
                 {open && (adding === ph.name ? (
                   <form className="row" style={{ padding: '10px 0' }} onSubmit={(e) => { e.preventDefault(); addStep(ph.name) }}>
                     <input className="inp grow" style={{ flex: '1 1 200px' }} autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Новый шаг, можно со сроком: «Позвонить подрядчику в пятницу»" aria-label="Новый шаг" />
-                    <button className="btn dark" type="submit" disabled={!draft.trim()}>Добавить</button>
+                    <button className="qbtn" type="submit" disabled={!draft.trim()}>Добавить</button>
                     <button className="btn line" type="button" onClick={() => { setAdding(null); setDraft('') }}>Отмена</button>
                   </form>
                 ) : (
@@ -313,8 +345,34 @@ export function Project({ goal }: { goal: Goal }) {
             </div>
           )
         })}
-        {!list.length && <div className="card empty">В проекте пока нет дел. Добавьте первый шаг.</div>}
+        {!list.length && (
+          <div className="card empty stack" style={{ gap: 10 }}>
+            <span>В проекте пока нет дел. Добавьте первый шаг — или пусть ассистент разложит сам.</span>
+            <span><button className="qbtn" onClick={() => a().startFlow({ raw: goal.title, title: goal.title, archetype: 'generic', fit: 'generic', spaceId: goal.spaceId })}>Разложи на шаги</button></span>
+          </div>
+        )}
       </div>
+      {regular.length > 0 && (
+        <div className="card pad stack" style={{ gap: 8 }} aria-label="Регулярно">
+          <b>Регулярно</b>
+          <span className="tiny muted">Повторяются и в «готово из» не считаются</span>
+          {regular.map((t) => (
+            <button key={t.id} className="row link" style={{ justifyContent: 'space-between', textAlign: 'left', color: 'var(--ink)' }} onClick={() => a().openTask(t.id)}>
+              <span>{t.title}</span><span className="small muted">{recurLabel(t.recur)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!goal.group && (
+        <div className="row small" style={{ gap: 8, alignItems: 'center' }}>
+          <span className="muted">Ведёт:</span>
+          <select className="inp" style={{ width: 'auto', minHeight: 36, padding: '4px 10px' }} value={goal.leadId ?? ''} onChange={(e) => a().setGoalLead(goal.id, e.target.value || undefined)} aria-label="Кто ведёт проект">
+            <option value="">Я</option>
+            {people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+          {lead && <span className="tiny muted">В ленте — только вехи и «застряло»</span>}
+        </div>
+      )}
     </section>
   )
 }

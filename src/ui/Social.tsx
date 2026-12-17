@@ -2,7 +2,7 @@
 // «Процесс»: ассистент рассказывает, что сделал по делу, как и почему выбрал так; можно согласиться,
 // взять другой вариант или сказать, что поправить. Под ответом человека — «Принято», «Долго», «Не так»
 // и комментарий, который уходит ему по делу.
-// «Знания»: статьи по делам в работе (ai/brain/learn.ts), читаются здесь же, пункты — «В дело».
+// «Подсказки от ассистента»: выжимки по делам в работе (ai/brain/learn.ts), одного вида, без ссылок в карточке; пункты — «В дело».
 // Карточки в том же виде, что и карточки дел (.dcard): белые, кольцо-шкала слева, без больших картинок-заливок.
 
 import { BookOpen, Check, ChevronRight, Heart, Lock, Minus, Pencil, Plus, RefreshCw, Send, Sparkles, X } from 'lucide-react'
@@ -176,9 +176,9 @@ export function PeopleReact({ t, person, since }: { t: Task; person: Person; sin
   )
 }
 
-// ───── Знания ─────
+// ───── Подсказки от ассистента ─────
 
-/** Статьи по делам в ленте. Пока лента открыта, по одной ищет следующую, если сегодня ещё можно. */
+/** Подсказки по делам в ленте. Пока лента открыта, по одной ищет следующую, если сегодня ещё можно. */
 export function LearnFeed({ s }: { s: S }) {
   const learn = useLearn()
   const smart = useSmart()
@@ -210,11 +210,11 @@ export function LearnFeed({ s }: { s: S }) {
     if (fresh) {
       const list = useLearn.getState().list
       const made = list.filter((a) => !a.empty).length > before ? list[list.length - 1] : null
-      s.say(made ? `Новая статья: «${made.title}»` : r === 'done' || r === 'none' ? 'Новых статей пока нет: по делам всё есть' : r === 'off' ? 'Статьи ищутся, когда подключён ИИ и есть интернет' : 'Уже ищу статью…')
+      s.say(made ? `Новая подсказка: «${made.title}»` : r === 'done' || r === 'none' ? 'Новых подсказок пока нет: по делам всё есть' : r === 'off' ? 'Подсказки ищутся, когда подключён ИИ и есть интернет' : 'Уже ищу подсказку…')
     }
   }
 
-  // Долистал до конца — подгружаем следующую статью. Только по прокрутке человека, чтобы не тратить ИИ впустую.
+  // Долистал до конца — подгружаем следующую подсказку. Только по прокрутке человека, чтобы не тратить ИИ впустую.
   useEffect(() => {
     if (!learn.prefs.on || more === 'done' || more === 'off') return
     let t = 0
@@ -238,17 +238,18 @@ export function LearnFeed({ s }: { s: S }) {
       {pull > 0 && (
         <div className="pull" style={{ opacity: Math.min(1, pull / PULL_AT), transform: `translate(-50%, ${Math.round(pull / 3)}px)` }} aria-hidden="true">
           <RefreshCw size={18} className={pull >= PULL_AT ? 'on' : ''} style={{ transform: `rotate(${pull * 4}deg)` }} />
-          <span>{pull >= PULL_AT ? 'Отпустите — найду новую статью' : 'Потяните, чтобы обновить статьи'}</span>
+          <span>{pull >= PULL_AT ? 'Отпустите — найду новую подсказку' : 'Потяните, чтобы обновить подсказки'}</span>
         </div>
       )}
+      {(shown.length > 0 || learn.busy) && <div className="fsec-h" style={{ padding: '16px 2px 4px' }}>Подсказки от ассистента</div>}
       {shown.map((a) => <LearnPost key={a.id} a={a} s={s} onRead={() => { setReading(a); patchArticle(a.id, { read: true }) }} onPrivacy={() => setPrivacy(true)} />)}
       <div ref={end} className="lp-end">
         {learn.busy ? (
           <div className="lpost-wait"><span className="spin" /> {shown.length ? 'Ищу ещё по вашим делам…' : 'Ищу полезное по вашим делам…'}</div>
         ) : !ready ? null : more === 'done' ? (
-          <div className="lp-done"><Check size={16} /> Вы в курсе по всем делам. Новые статьи появятся с новыми делами</div>
+          <div className="lp-done"><Check size={16} /> Вы в курсе по всем делам. Новые подсказки появятся с новыми делами</div>
         ) : (
-          <button className="lp-more" onClick={() => void loadMore()}><BookOpen size={16} /> Ещё статьи по делам</button>
+          <button className="lp-more" onClick={() => void loadMore()}><BookOpen size={16} /> Ещё подсказки по делам</button>
         )}
       </div>
       {reading && <Reader a={learn.list.find((x) => x.id === reading.id) ?? reading} s={s} onClose={() => setReading(null)} onNext={(n) => setReading(n)} next={shown.find((x) => x.id !== reading.id && !x.read)} />}
@@ -297,7 +298,7 @@ function usePull(onPull: () => void): number {
   return d
 }
 
-/** К какому делу статья и чьё оно. */
+/** К какому делу подсказка и чьё оно. */
 function whose(a: Article, s: S): { label: string; task?: Task; person?: Person } {
   const [kind, id] = a.key.split(':')
   if (kind === 'goal') {
@@ -311,19 +312,20 @@ function whose(a: Article, s: S): { label: string; task?: Task; person?: Person 
 
 function LearnPost({ a, s, onRead, onPrivacy }: { a: Article; s: S; onRead: () => void; onPrivacy: () => void }) {
   const w = whose(a, s)
+  const add = () => { const n = addToTask(a); s.say(n ? `Добавил в дело: ${n}` : 'Эти пункты уже есть в деле') }
   return (
-    <article className="dcard lpost" aria-label={`Статья: ${a.title}`}>
+    <article className="dcard lpost hint" aria-label={`Подсказка: ${a.title}`}>
+      <button className="hint-tag" onClick={() => (w.task ? s.openTask(w.task.id) : onRead())}>Подсказка · {w.label.replace(/^к /, '')}</button>
       <button className="lp-main" onClick={onRead}>
-        <span className="dc-who"><b>Знания</b> {w.label}<span className="ptag know">Знания</span></span>
-        {a.image ? (
-          <span className="lp-img"><img src={a.image.url} alt="" loading="lazy" referrerPolicy="no-referrer" /></span>
-        ) : null}
         <span className="lp-title">{a.title}</span>
         {a.lead && <span className="lp-lead">{a.lead}</span>}
-        <span className="lp-meta">{a.minutes} мин · {srcLine(a)}</span>
       </button>
+      {a.forTask.length > 0 && <ul className="hint-todo">{a.forTask.slice(0, 3).map((x) => <li key={x}><Check size={14} strokeWidth={2.4} />{x}</li>)}</ul>}
+      {a.fact && <div className="hint-fact"><b>{a.fact.big}</b><span>{a.fact.text}</span></div>}
       <div className="dc-acts">
-        <button className="dc-cta" onClick={onRead}><BookOpen size={17} /> Читать</button>
+        {a.added ? <span className="wp-dec-v"><Check size={14} strokeWidth={3} /> В деле</span> : <button className="qbtn" onClick={add}><Plus size={15} /> В дело</button>}
+        <button className="qbtn2" onClick={onRead}>Читать · {a.minutes} мин</button>
+        <span className="grow" />
         <button className={`dc-btn ic ${a.liked ? 'on' : ''}`} aria-label={a.liked ? 'Полезно' : 'Отметить: полезно'} onClick={() => patchArticle(a.id, { liked: !a.liked })}><Heart size={18} fill={a.liked ? 'currentColor' : 'none'} /></button>
         <button className="dc-btn ic" aria-label="Не то: больше по этому делу не искать" onClick={() => { patchArticle(a.id, { hidden: true }); s.say('Понял, по этому делу больше не ищу') }}><X size={18} /></button>
         <button className="dc-btn ic" aria-label="Что ушло в интернет" onClick={onPrivacy}><Lock size={16} /></button>
@@ -332,52 +334,49 @@ function LearnPost({ a, s, onRead, onPrivacy }: { a: Article; s: S; onRead: () =
   )
 }
 
-function srcLine(a: Article): string {
-  const wiki = a.sources.filter((x) => x.from === 'wiki').length
-  const sci = a.sources.filter((x) => x.from === 'science').length
-  const parts = [wiki ? 'Википедия' : '', sci ? `${sci} ${sci === 1 ? 'исследование' : 'исследования'}` : ''].filter(Boolean)
-  return (parts.join(' + ') || 'знания ассистента') + (a.by === 'ai' && parts.length ? ' · пересказ ассистента' : '')
+/** «Собрано из: drom.ru, zr.ru · дек 2026». */
+function fromLine(a: Article): string {
+  const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
+  const doms = a.domains?.length ? a.domains : [...new Set(a.sources.map((x) => (x.from === 'wiki' ? 'Википедия' : x.from === 'science' ? 'OpenAlex' : x.title)))]
+  const m = a.month ? (() => { const [y, mm] = a.month!.split('-'); return ` · ${MONTHS[Number(mm) - 1] ?? ''} ${y}` })() : ''
+  return doms.length ? `Собрано из: ${doms.join(', ')}${m}` : 'Знания ассистента'
 }
 
-/** Читалка: статья целиком, вывод для дела и «В дело», источники, следующая статья. */
+/** Выжимка на 1–2 минуты: что важно, как сделать, частые ошибки, для вашего дела. Источники — по нажатию. */
 function Reader({ a, s, onClose, next, onNext }: { a: Article; s: S; onClose: () => void; next?: Article; onNext: (a: Article) => void }) {
   const w = whose(a, s)
+  const [src, setSrc] = useState(false)
+  const sec = a.sections
+  const parts: [string, string][] = sec
+    ? [['Что важно', sec.important], ['Как сделать', sec.how], ['Частые ошибки', sec.mistakes], ['Для вашего дела', sec.forYou]]
+    : a.paras.map((p, i) => [i === 0 ? 'Что важно' : '', p] as [string, string])
   return (
-    <Sheet title={w.label || 'Статья'} onClose={onClose}>
+    <Sheet title={w.label ? `Подсказка ${w.label}` : 'Подсказка'} onClose={onClose}>
       <article className="reader">
-        {a.image && (
-          <figure className="rd-img">
-            <img src={a.image.url} alt="" referrerPolicy="no-referrer" />
-            <figcaption><a href={a.image.page} target="_blank" rel="noreferrer">{a.image.credit}</a></figcaption>
-          </figure>
-        )}
         <h1 className="rd-title">{a.title}</h1>
-        <div className="rd-meta">{a.minutes} мин · {a.by === 'ai' ? (a.sources.length ? 'ассистент по источникам' : 'знания ассистента, без источников') : 'Википедия, текст как есть'}</div>
-        {a.question && <div className="rd-q">Отвечает на вопрос: {a.question}</div>}
         {a.lead && <p className="rd-lead">{a.lead}</p>}
-        {a.paras.map((p, i) => (
-          <div key={i}>
-            <p className="rd-p">{p}</p>
-            {i === 1 && a.fact && <div className="rd-fact"><b>{a.fact.big}</b><span>{a.fact.text}</span></div>}
-          </div>
+        {a.fact && <div className="rd-fact"><b>{a.fact.big}</b><span>{a.fact.text}</span></div>}
+        {parts.filter(([, t]) => !!t).map(([h, t], i) => (
+          <section key={i} className="rd-sec">{h && <h2>{h}</h2>}<p className="rd-p">{t}</p></section>
         ))}
         {a.forTask.length > 0 && (
           <section className="rd-mean">
-            <h2>Что это значит для вашего дела</h2>
+            <h2>Что сделать</h2>
             <ul>{a.forTask.map((x) => <li key={x}>{x}</li>)}</ul>
             {a.added ? <div className="wp-dec-v"><Check size={14} strokeWidth={3} /> Добавлено в дело</div>
-              : <button className="dc-cta" onClick={() => { const n = addToTask(a); s.say(n ? `Добавил в дело: ${n}` : 'Эти пункты уже есть в деле') }}><Plus size={17} /> В дело</button>}
+              : <button className="qbtn" onClick={() => { const n = addToTask(a); s.say(n ? `Добавил в дело: ${n}` : 'Эти пункты уже есть в деле') }}><Plus size={15} /> В дело</button>}
           </section>
         )}
-        <section className="rd-src">
-          <h2>Источники</h2>
-          {a.sources.map((x, i) => <a key={x.url} href={x.url} target="_blank" rel="noreferrer">[{i + 1}] {x.title} · {x.from === 'science' ? 'OpenAlex' : 'Википедия'}</a>)}
-          {a.by === 'wiki' && <p className="small muted">Текст Википедии, лицензия CC BY-SA. Авторы — на странице статьи.</p>}
-        </section>
+        <button className="rd-from" onClick={() => setSrc((v) => !v)} aria-expanded={src}>{fromLine(a)}</button>
+        {src && (
+          <section className="rd-src">
+            {a.sources.map((x, i) => <a key={x.url + i} href={x.url} target="_blank" rel="noreferrer">{x.title} — {(() => { try { return new URL(x.url).hostname.replace(/^www\./, '') } catch { return x.url } })()}</a>)}
+          </section>
+        )}
         {next && (
           <button className="rd-next" onClick={() => { patchArticle(next.id, { read: true }); onNext(next) }}>
             <Sparkles size={18} />
-            <span><span className="small muted">Следующая · {whose(next, s).label}</span><b>{next.title}</b></span>
+            <span><span className="small muted">Следующая подсказка · {whose(next, s).label}</span><b>{next.title}</b></span>
             <ChevronRight size={18} />
           </button>
         )}
@@ -386,7 +385,7 @@ function Reader({ a, s, onClose, next, onNext }: { a: Article; s: S; onClose: ()
   )
 }
 
-/** Что уходило в интернет сегодня и настройки ленты знаний. */
+/** Что уходило в интернет сегодня и настройки подсказок. */
 function SentSheet({ onClose }: { onClose: () => void }) {
   const learn = useLearn()
   const now = useNow()
@@ -401,7 +400,7 @@ function SentSheet({ onClose }: { onClose: () => void }) {
         </ul>
       ) : <p className="small muted">Сегодня ничего не уходило.</p>}
       <div className="sent-set">
-        <label className="sent-row"><span>Статьи по моим делам</span><input type="checkbox" checked={learn.prefs.on} onChange={(e) => setLearnPrefs({ on: e.target.checked })} /></label>
+        <label className="sent-row"><span>Подсказки по моим делам</span><input type="checkbox" checked={learn.prefs.on} onChange={(e) => setLearnPrefs({ on: e.target.checked })} /></label>
         <label className="sent-row"><span>И по делам моих людей</span><input type="checkbox" checked={learn.prefs.people} onChange={(e) => setLearnPrefs({ people: e.target.checked })} /></label>
         <div className="sent-row"><span>Сами, без прокрутки, в день</span>
           <span className="stepper">

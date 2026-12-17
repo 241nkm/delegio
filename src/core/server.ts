@@ -288,6 +288,11 @@ function applyShared(rows: SharedRow[]) {
           u.updateTask(r.id, { share, decision: { kind: 'question', text: `${who}: не успеваю${r.note && r.note !== 'Не успеваю' ? ` — «${r.note}»` : ''}` } }, `${who}: не успевает`)
         } else if (r.status === 'todo' && prev && prev !== 'todo') u.updateTask(r.id, { share, status: 'todo' }, `${who}: снова в списке`)
         else u.updateTask(r.id, { share }, r.note && r.note !== local.share?.note ? `${who}: ${r.note}` : undefined)
+        // Заметка исполнителя из приложения падает в чат дела
+        const pid = local.assigneeId
+        if (pid && r.note && r.note !== local.share?.note && !/^(Готово|Не успеваю|Нужно доработать)$/.test(r.note)) {
+          useStore.setState((st) => ({ messages: [...st.messages, { id: `sh:${r.id}:${Date.now()}`, personId: pid, at: new Date().toISOString(), from: 'them' as const, text: r.note!, taskId: r.id, state: 'sent' as const }] }))
+        }
       }
     }
   } finally {
@@ -354,7 +359,9 @@ function outgoing(tasks: Task[], prev: Task[]) {
     if (old === t) continue
     if (!t.share || !old?.share) continue
     if (t.share.role === 'owner') {
-      if (t.status === 'done' && old.status !== 'done' && t.share.status !== 'done') void patchShared(t.id, { status: 'done' })
+      // Проект отменён: у исполнителя дело отменяется, а не «принято»
+      if (t.cancelled && !old.cancelled && t.share.status !== 'cancelled') void patchShared(t.id, { status: 'cancelled' })
+      else if (t.status === 'done' && old.status !== 'done' && t.share.status !== 'done') void patchShared(t.id, { status: 'done' })
       else if (t.status === 'doing' && old.status === 'review' && t.share.status === 'review') void patchShared(t.id, { status: 'doing', note: 'Нужно доработать' })
       else if (SHARED_FIELDS.some((k) => JSON.stringify(t[k]) !== JSON.stringify(old[k]))) void patchShared(t.id, { task: payload(t) })
       // Владелец передал дело другому человеку или взял себе: у прежнего исполнителя дело отменяется.

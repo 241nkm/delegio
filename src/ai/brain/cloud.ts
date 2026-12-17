@@ -5,6 +5,7 @@
 // Если облако не ответило (лимит, нет сети, мусор), работает модель на устройстве или правила.
 
 import { create } from 'zustand'
+import { limitHit, quotaOk, spend, type Use } from './quota'
 
 export type Provider = 'gemini' | 'openrouter' | 'groq' | 'mistral' | 'deepseek' | 'custom'
 
@@ -63,7 +64,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'OpenRouter',
     about: 'Один ключ к десяткам бесплатных моделей: DeepSeek, Llama, Qwen и другие. Сам выберет свободную.',
     url: 'https://openrouter.ai/settings/keys',
-    steps: ['Зарегистрируйтесь на openrouter.ai', 'В разделе Keys нажмите «Create Key»', 'Скопируйте ключ (начинается с sk-or-) и вставьте его ниже'],
+    steps: ['Откройте OpenRouter и войдите через Google', 'В разделе Keys нажмите «Create Key»', 'Скопируйте ключ (начинается с sk-or-) и вернитесь сюда'],
     model: 'openrouter/free',
   },
   {
@@ -71,7 +72,7 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'Groq',
     about: 'Бесплатно, очень быстро. Открытые модели GPT-OSS и Llama, по-русски понимают хорошо.',
     url: 'https://console.groq.com/keys',
-    steps: ['Зарегистрируйтесь на console.groq.com', 'В разделе API Keys нажмите «Create API Key»', 'Скопируйте ключ (начинается с gsk_) и вставьте его ниже'],
+    steps: ['Откройте Groq и войдите через Google (кнопка «Continue with Google»)', 'Нажмите «Create API Key», впишите любое имя и нажмите «Submit»', 'Нажмите «Copy» и вернитесь сюда'],
     model: 'openai/gpt-oss-120b',
   },
   {
@@ -79,16 +80,16 @@ export const PROVIDERS: ProviderInfo[] = [
     label: 'Mistral',
     about: 'Бесплатный тариф Experiment, нужен только телефон для подтверждения. Европейская компания.',
     url: 'https://console.mistral.ai/api-keys',
-    steps: ['Зарегистрируйтесь на console.mistral.ai и включите бесплатный план Experiment: Admin → Billing → Experiment, подтвердите телефон', 'Только после этого в разделе API Keys нажмите «Create new key»', 'Скопируйте ключ и вставьте его ниже. Новый ключ включается 1–3 минуты: подожду сам'],
+    steps: ['Зарегистрируйтесь на console.mistral.ai и включите бесплатный план Experiment: Admin → Billing → Experiment, подтвердите телефон', 'Только после этого в разделе API Keys нажмите «Create new key»', 'Скопируйте ключ и вернитесь сюда. Новый ключ включается 1–3 минуты: подожду сам'],
     model: 'mistral-small-latest',
   },
   {
     id: 'deepseek',
     label: 'DeepSeek',
-    about: 'Очень умный и дешёвый, но не бесплатный: нужно пополнить баланс (разбор дела стоит доли цента).',
+    about: 'Очень умный и дешёвый, но не бесплатный: нужно пополнить баланс от 2 $. Разбор дела стоит доли цента, 2 $ хватает на месяцы. Когда подключён, становится главным мозгом.',
     url: 'https://platform.deepseek.com/api_keys',
-    steps: ['Зарегистрируйтесь на platform.deepseek.com и пополните баланс на пару долларов', 'В разделе API keys нажмите «Create new API key»', 'Скопируйте ключ (начинается с sk-) и вставьте его ниже'],
-    model: 'deepseek-chat',
+    steps: ['Откройте DeepSeek и войдите через Google (кнопка «Log in with Google»). В разделе Top up пополните баланс от 2 $ картой или PayPal', 'В разделе API keys нажмите «Create new API key», впишите любое имя и нажмите «Create»', 'Нажмите «Copy» и вернитесь сюда: ключ подхвачу сам'],
+    model: 'deepseek-flash',
   },
   {
     id: 'custom',
@@ -135,14 +136,20 @@ export const cloudReady = () => allKeys().some(usable)
 
 /** Кто за что отвечает в связке. Быстрый Groq понимает дело на лету, Gemini и OpenRouter строят планы,
  * второй по силе проверяет план за первым. */
-const FAST: Provider[] = ['groq', 'gemini', 'mistral', 'openrouter', 'deepseek', 'custom']
-const STRONG: Provider[] = ['gemini', 'openrouter', 'deepseek', 'mistral', 'groq', 'custom']
+// DeepSeek, если подключён, — главный: разбирает дела и строит планы. Gemini тогда проверяет планы, рисует значки и смотрит картинки.
+const FAST: Provider[] = ['deepseek', 'groq', 'gemini', 'mistral', 'openrouter', 'custom']
+const STRONG: Provider[] = ['deepseek', 'gemini', 'openrouter', 'mistral', 'groq', 'custom']
+/** Для больших планов у DeepSeek берём сильную модель, для всего остального — быструю. */
+export const DEEPSEEK_PRO = 'deepseek-v4-pro'
 
 export function routeOf(kind: 'fast' | 'heavy' | 'review'): CloudPrefs[] {
   const order = kind === 'fast' ? FAST : STRONG
   const xs = allKeys().filter(usable).sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider))
   // Проверяющий — не тот, кто строил: второй в очереди
-  return kind === 'review' ? (xs.length > 1 ? [...xs.slice(1), xs[0]] : []) : xs
+  if (kind === 'review') return xs.length > 1 ? [...xs.slice(1), xs[0]] : []
+  // План DeepSeek строит сильной моделью; не ответила — та же быстрая подхватит следующей в очереди
+  if (kind === 'heavy') return xs.flatMap((p) => p.provider === 'deepseek' && p.model !== DEEPSEEK_PRO ? [{ ...p, model: DEEPSEEK_PRO }, p] : [p])
+  return xs
 }
 
 export const teamSize = () => allKeys().filter(usable).length
@@ -171,6 +178,7 @@ export function classify(status: number, body: string): CloudError {
     /API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED|invalid api key|incorrect api key|invalid_api_key/i.test(all) || status === 401 ? 'auth'
     : /location is not supported|not available in your (country|region)|unsupported_country|region/i.test(all) ? 'region'
     : /SERVICE_DISABLED|has not been used in project|is disabled|API_DISABLED/i.test(all) ? 'disabled'
+    : status === 402 || /insufficient balance/i.test(all) ? 'nofree'
     : status === 429 && /limit:\s*0\b|free_tier|free tier/i.test(all) ? 'nofree'
     : status === 429 || /RESOURCE_EXHAUSTED|quota|rate limit/i.test(all) ? 'limit'
     : status === 404 || /no longer available|not found|is not supported for generateContent|NOT_FOUND|does not exist|model_not_found/i.test(all) ? 'model'
@@ -209,7 +217,7 @@ async function post(url: string, headers: Record<string, string>, body: object, 
   return res.json()
 }
 
-interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string }
+interface Call { system: string; user: string; json: boolean; maxTokens: number; timeoutMs: number; /** Быстрый ответ: модель думает поменьше. */ fast?: boolean; /** Текст по мере написания. */ onDelta?: (text: string) => void; /** Проверка связи: важен ответ 200, текст не важен. */ ping?: boolean; /** Картинка PNG (base64 без префикса) рядом с вопросом: только Gemini. */ image?: string; /** Gemini ищет в Google (поиск Google внутри ответа). */ grounded?: boolean; /** Звук рядом с вопросом (base64): только Gemini. */ audio?: { mime: string; data: string }; /** Какая это работа: для счёта квоты Gemini. */ use?: Use; /** Насколько глубоко думать Gemini. */ think?: 'low' | 'medium' | 'high'; /** Каких сервисов избегать (если есть другие). */ avoid?: Provider[] }
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -218,10 +226,12 @@ const noThinkCfg = new Set<string>()
 
 async function gemini(p: CloudPrefs, c: Call): Promise<string> {
   // Быстрые ответы (понять дело, подобрать фильмы) — с коротким размышлением, иначе ждать 20+ секунд
-  const think = c.fast && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}
+  const level = c.think ?? (c.fast ? 'low' : undefined)
+  const think = level && /^gemini-(3|flash)/.test(p.model) && !noThinkCfg.has(p.model) ? { thinkingConfig: { thinkingLevel: level } } : {}
   const body = (cfg: object) => ({
     systemInstruction: { parts: [{ text: c.system }] },
-    contents: [{ role: 'user', parts: [...(c.image ? [{ inlineData: { mimeType: 'image/png', data: c.image } }] : []), { text: c.user }] }],
+    ...(c.grounded ? { tools: [{ google_search: {} }] } : {}),
+    contents: [{ role: 'user', parts: [...(c.image ? [{ inlineData: { mimeType: 'image/png', data: c.image } }] : []), ...(c.audio ? [{ inlineData: { mimeType: c.audio.mime, data: c.audio.data } }] : []), { text: c.user }] }],
     // Думающие модели тратят часть лимита на размышления: даём запас
     generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(8192, c.maxTokens * 4), ...(c.json ? { responseMimeType: 'application/json' } : {}), ...cfg },
   })
@@ -333,25 +343,59 @@ async function timed(p: CloudPrefs, c: Call): Promise<string> {
   try {
     const out = await once(p, c)
     useLastCall.setState({ provider: p.provider, ms: Math.round(performance.now() - t0) })
+    if (c.use) spend(c.use, p.provider)
     return out
   } catch (e) {
-    if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
+    if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree')) {
+      useCloud.setState((s) => ({ paused: { ...s.paused, [p.provider]: Date.now() + 60_000 } }))
+      if (p.provider === 'gemini' && e.kind === 'limit' && /day|daily|PerDay/i.test(e.detail)) limitHit('gemini')
+    }
     throw e
   }
 }
 
 /** Если быстрый молчит дольше этого, параллельно спрашиваем следующего и берём первый ответ. */
 const HEDGE_MS = 2500
+/** DeepSeek главный и думает дольше Groq: запасного зовём, только если DeepSeek совсем завис. */
+const HEDGE_DEEPSEEK_MS = 9000
+
+/** Просьба найти что-то в интернете: свежие факты нужны из поиска, а не из памяти модели. */
+export const wantsSearch = (text: string) => /в\s+интернете|в\s+сети|загугл|погугл|поищи|найди|найти|узнай|свеж\S*\s+(?:данн|новост|цен)|актуальн/i.test(text)
+
+/** Gemini ищет в Google и коротко пересказывает найденное. Пусто, если Gemini нет или поиск не ответил. */
+async function searchFacts(query: string): Promise<string> {
+  const g = allKeys().filter(usable).find((p) => p.provider === 'gemini')
+  if (!g) return ''
+  try {
+    return (await once(g, {
+      system: 'Ты помощник по поиску. Найди в Google свежие точные факты по запросу и перескажи их по-русски коротко: цифры, названия, даты. Без вступлений.',
+      user: query, json: false, maxTokens: 700, timeoutMs: 20000, fast: true, grounded: true,
+    })).trim()
+  } catch { return '' }
+}
 
 /** Спросить облако. Идём по связке ключей: не ответил один (лимит, сбой, нет модели) — спрашиваем следующего.
  * Для быстрых ответов не ждём зависшего: через 2,5 с подключаем запасного и берём того, кто ответит первым.
  * Бросает CloudError, если не ответил никто; лимит ставит этот сервис на паузу на минуту. */
-export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review' }): Promise<string> {
-  const route = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
+export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review'; search?: boolean }): Promise<string> {
+  const all = routeOf(c.role ?? (c.fast ? 'fast' : 'heavy'))
+  // Квота Gemini бережётся под значки, голос и поиск: работу, которую могут сделать другие, отдаём им
+  const avoid = [...(c.avoid ?? []), ...(c.use && !quotaOk(c.use) ? ['gemini' as Provider] : [])]
+  const kept = avoid.length ? all.filter((p) => !avoid.includes(p.provider)) : all
+  const route = kept.length ? kept : all
   if (!route.length) throw new CloudError('off', 'auth')
+  // «Найди в интернете…»: сначала Gemini ищет в Google, потом главный ИИ (DeepSeek) отвечает по найденному
+  const search = c.role !== 'review' && (c.search ?? wantsSearch(c.user))
+  if (search && route[0].provider !== 'gemini') {
+    const facts = await searchFacts(c.user)
+    if (facts) c = { ...c, user: `${c.user}\n\nСвежие данные из поиска Google (опирайся на них, а не на память):\n${facts}` }
+  } else if (search && route[0].provider === 'gemini' && !c.json) {
+    c = { ...c, grounded: true }
+  }
+  const hedgeMs = route[0].provider === 'deepseek' ? HEDGE_DEEPSEEK_MS : HEDGE_MS
   if ((c.role ?? (c.fast ? 'fast' : 'heavy')) === 'fast' && route.length > 1 && !c.onDelta) {
     // Быстрый ответ: каждому не больше 12 с, запасной стартует, если первый молчит 2,5 с
-    const short = { ...c, timeoutMs: Math.min(c.timeoutMs, 12000) }
+    const short = { ...c, timeoutMs: Math.min(c.timeoutMs, route[0].provider === 'deepseek' ? 25000 : 12000) }
     return new Promise<string>((resolve, reject) => {
       let left = 2
       let done = false
@@ -361,7 +405,7 @@ export async function cloudAsk(c: Call & { role?: 'fast' | 'heavy' | 'review' })
       let second = false
       const start2 = () => { if (second || done) return; second = true; timed(route[1], short).then(win, fail) }
       timed(route[0], short).then(win, (e) => { start2(); fail(e) })
-      setTimeout(start2, HEDGE_MS)
+      setTimeout(start2, hedgeMs)
     }).catch(async (e) => {
       for (const p of route.slice(2)) { try { return await timed(p, c) } catch (x) { e = x } }
       throw e
@@ -427,7 +471,8 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     const listed = draft.provider === 'gemini' && !draft.model ? await geminiModels(key) : null
     const keyOk = !!listed
     if (keyOk) useCloud.setState({ step: 'Ключ рабочий. Подбираю бесплатную модель…' })
-    const tries = listed ? liteFirst(listed).slice(0, 6) : [draft.model]
+    // DeepSeek меняет имена моделей: пробуем нынешнее и прежнее
+    const tries = listed ? liteFirst(listed).slice(0, 6) : draft.provider === 'deepseek' && !input.model?.trim() ? ['deepseek-flash', 'deepseek-chat'] : [draft.model]
     let last: CloudError | null = null
     const seen: CloudError[] = []
     for (const model of tries) {
@@ -451,11 +496,13 @@ export async function connectCloud(input: { provider: Provider; key: string; mod
     throw seen.sort((a, b) => RANK.indexOf(a.kind) - RANK.indexOf(b.kind))[0] ?? last ?? new CloudError('no model', 'model')
   } catch (e) {
     const err = e instanceof CloudError ? e : new CloudError(String(e), 'net', String(e))
-    const text = draft.provider === 'mistral' && err.kind === 'auth' ? MISTRAL_AUTH : human[err.kind]
+    const text = draft.provider === 'mistral' && err.kind === 'auth' ? MISTRAL_AUTH : draft.provider === 'deepseek' && err.kind === 'nofree' ? DEEPSEEK_PAY : human[err.kind]
     useCloud.setState({ checking: false, error: text, detail: err.detail || err.message, step: undefined })
     return false
   }
 }
+
+const DEEPSEEK_PAY = 'Ключ рабочий, но на балансе DeepSeek пока ноль: бесплатного тарифа у DeepSeek нет. Пополните баланс от 2 $ в разделе Top up на platform.deepseek.com и нажмите «Попробовать ещё раз».'
 
 const MISTRAL_AUTH = 'Mistral пока не принимает ключ. Проверьте две вещи: в console.mistral.ai выбран бесплатный план Experiment (Admin → Billing → Experiment, подтверждение по телефону) и ключ создан уже после этого. Новый ключ иногда включается до 5 минут — тогда просто нажмите «Попробовать ещё раз» чуть позже.'
 
@@ -547,7 +594,7 @@ export const ROLE_ABOUT: Partial<Record<Provider, string>> = {
   groq: 'Самый быстрый: понимает новое дело за секунду, пока вы смотрите на экран',
   openrouter: 'Десятки бесплатных моделей: проверяет планы за главным и подменяет его',
   mistral: 'Европейский: проверяет планы и подменяет других, если у них кончился лимит',
-  deepseek: 'Очень умный, но платный: сильные планы и проверка',
+  deepseek: 'Главный мозг, когда подключён: разбирает дела и строит планы. Платный, но копеечный',
 }
 
 /** Чем занят каждый подключённый сервис прямо сейчас. */
@@ -556,7 +603,7 @@ export function teamRoles(): { p: CloudPrefs; does: string }[] {
   const heavy = routeOf('heavy')[0]
   const review = routeOf('review')[0]
   return allKeys().map((p) => {
-    const xs = [fast === p && 'разбирает новые дела', heavy === p && 'строит планы', review === p && 'проверяет планы'].filter(Boolean) as string[]
+    const xs = [fast?.provider === p.provider && 'разбирает новые дела', heavy?.provider === p.provider && 'строит планы', review?.provider === p.provider && 'проверяет планы'].filter(Boolean) as string[]
     return { p, does: xs.length ? xs.join(', ') : 'на подмене, если у других лимит' }
   })
 }
@@ -567,6 +614,8 @@ const DRAWERS: Provider[] = ['gemini', 'openrouter', 'mistral']
 /** Лучшие бесплатные модели Gemini для рисования, по порядку; последней — модель самого человека. */
 const GEMINI_DRAW = ['gemini-3.8-flash', 'gemini-3.6-flash']
 const drawSkip = new Set<string>()
+/** Какая модель нарисовала последний значок: для строки диагностики. */
+export let lastDrawer = ''
 
 /** Попросить нарисовать: идём по художникам и их сильным моделям. Лимит или нет модели — следующая модель, без паузы всего сервиса. */
 export async function drawAsk(c: Call): Promise<string> {
@@ -581,9 +630,13 @@ export async function drawAsk(c: Call): Promise<string> {
       const id = `${p.provider}:${model}`
       if (drawSkip.has(id)) continue
       try {
-        return await once({ ...p, model }, c)
+        const out = await once({ ...p, model }, c)
+        lastDrawer = id
+        if (c.use) spend(c.use, p.provider)
+        return out
       } catch (e) {
         last = e
+        if (p.provider === 'gemini' && e instanceof CloudError && e.kind === 'limit' && /day|daily|PerDay/i.test(e.detail)) limitHit('gemini')
         if (e instanceof CloudError && e.kind === 'model') { drawSkip.add(id); continue }
         if (e instanceof CloudError && (e.kind === 'limit' || e.kind === 'nofree' || e.kind === 'bad' || e.kind === 'net')) continue
         break
@@ -597,3 +650,55 @@ export async function drawAsk(c: Call): Promise<string> {
 export const canDraw = () => allKeys().filter(usable).length > 0
 /** Есть ли художник, который видит картинки (для проверки значка глазами). */
 export const canSee = () => allKeys().filter(usable).some((p) => p.provider === 'gemini')
+
+/** Можно ли расшифровать звук: есть рабочий ключ Gemini. */
+export const canHear = () => allKeys().filter(usable).some((p) => p.provider === 'gemini')
+
+/** Расшифровка записи голоса: лёгкая Gemini слушает звук и пишет текст дословно. Пусто — не вышло. */
+export async function hearAsk(blob: Blob): Promise<string> {
+  const g = allKeys().filter(usable).find((p) => p.provider === 'gemini')
+  if (!g) return ''
+  const data = await blobToBase64(blob)
+  const mime = (blob.type || 'audio/webm').split(';')[0]
+  const models = [...new Set([...liteFirst([g.model]).filter((m) => /lite/.test(m)), 'gemini-flash-lite-latest', g.model])]
+  for (const model of models) {
+    try {
+      const out = await once({ ...g, model }, { system: 'Ты расшифровываешь голосовые заметки.', user: 'Дословная расшифровка по-русски, с пунктуацией, без комментариев и пояснений. Только сам текст.', json: false, maxTokens: 4000, timeoutMs: 90000, fast: true, audio: { mime, data } })
+      spend('hear', 'gemini')
+      return out.trim()
+    } catch (e) {
+      if (e instanceof CloudError && e.kind === 'model') continue
+      return ''
+    }
+  }
+  return ''
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer())
+  let bin = ''
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+export interface Source { title: string; domain: string; date?: string; facts: string[] }
+
+/** Свежие источники по вопросу: один вызов Gemini с поиском Google. Пусто — нет Gemini, квоты или ответа. */
+export async function freshSources(question: string): Promise<Source[]> {
+  const g = allKeys().filter(usable).find((p) => p.provider === 'gemini')
+  if (!g || !quotaOk('search')) return []
+  try {
+    const raw = await once(g, {
+      system: 'Ты исследователь. Ищешь в Google свежие надёжные источники и выписываешь из них факты с цифрами.',
+      user: `Вопрос: ${question}\nНайди 3–5 свежих источников (последние 12–24 месяца; старше — только справочные). Верни ТОЛЬКО JSON-массив без пояснений: [{"title":"…","domain":"site.ru","date":"YYYY-MM","facts":["3–5 фактов с цифрами"]}]`,
+      json: false, maxTokens: 1500, timeoutMs: 30000, fast: true, grounded: true,
+    })
+    spend('search', 'gemini')
+    const m = raw.match(/\[[\s\S]*\]/)
+    const xs = m ? (JSON.parse(m[0]) as Source[]) : []
+    return Array.isArray(xs) ? xs.filter((x) => x && typeof x.domain === 'string' && Array.isArray(x.facts)).map((x) => ({ title: String(x.title ?? '').slice(0, 160), domain: x.domain.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].slice(0, 60), date: typeof x.date === 'string' ? x.date.slice(0, 7) : undefined, facts: x.facts.map(String).slice(0, 5) })).slice(0, 5) : []
+  } catch (e) {
+    if (e instanceof CloudError && e.kind === 'limit') limitHit('gemini')
+    return []
+  }
+}

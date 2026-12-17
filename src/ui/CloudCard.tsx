@@ -4,6 +4,8 @@
 import { useState } from 'react'
 import { allKeys, disconnectCloud, providerOf, setHeavyOnly, teamRoles, useCloud } from '../ai/brain/cloud'
 import { useBrain } from '../ai/brain/engine'
+import { FAIL_TEXT, redrawMissing, useGlyphStats } from '../ai/brain/draw'
+import { fmtShort } from '../lib/format'
 import { KeyForm } from './KeyForm'
 
 export function CloudCard() {
@@ -13,6 +15,7 @@ export function CloudCard() {
   const keys = allKeys(c)
   const roles = teamRoles()
   const p = c.prefs
+  const gs = useGlyphStats()
 
   return (
     <div className="card pad stack" style={{ gap: 12 }} aria-label="Облачный ИИ">
@@ -29,6 +32,10 @@ export function CloudCard() {
               <button className="link muted" onClick={() => disconnectCloud(k.provider)} aria-label={`Отключить ${providerOf(k)?.label}`}>Отключить</button>
             </div>
           ))}
+          <div className="note row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 10 }} aria-label="Значки">
+            <span className="small">Значки: нарисовано {gs.drawn}, не вышло {gs.failed}{gs.last ? <span className="tiny muted" style={{ display: 'block' }}>Последняя причина: {FAIL_TEXT[gs.last.reason]} · {fmtShort(gs.last.at)}{gs.last.model ? ` · ${gs.last.model}` : ''}</span> : null}</span>
+            <button className="link" onClick={() => redrawMissing()}>Нарисовать заново</button>
+          </div>
           <p className="tiny muted" style={{ margin: 0 }}>Что уходит в сервисы: текст дела, ваши ответы на мои вопросы, ваш стиль («коротко» или «подробно») и какие специалисты есть среди ваших людей, без имён.</p>
           {local && p && (
             <label className="row" style={{ flexWrap: 'nowrap', alignItems: 'flex-start', gap: 10 }}>

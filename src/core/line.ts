@@ -62,7 +62,7 @@ export function projectSteps(g: Goal, d: Pick<Data, 'tasks' | 'people' | 'messag
     return i < 0 ? phases.length : i
   }
   const list = d.tasks
-    .filter((t) => t.goalId === g.id)
+    .filter((t) => t.goalId === g.id && !t.recur)
     .sort((a, b) => idx(a) - idx(b) || time(a.startAt ?? a.due) - time(b.startAt ?? b.due) || time(a.due) - time(b.due) || a.createdAt.localeCompare(b.createdAt))
   let last: string | undefined = '\u0000'
   return list.map((t) => {

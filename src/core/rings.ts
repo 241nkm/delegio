@@ -9,6 +9,7 @@ import { stageOf } from './delegation'
 import { nearPlace, PLACE_NEAR } from './place'
 import { memoAlert, memoTitle } from './feed'
 import { isOverdue, riskOf } from './metrics'
+import { countsDone, goalActive, goalName } from './projects'
 import { notSent } from './pulse'
 
 export type Flag = 'none' | 'stuck' | 'you'
@@ -44,7 +45,14 @@ export interface RingInfo {
   now?: string
   /** Короткое имя проекта для подписи. */
   short?: string
+  /** Сколько решений ждут владельца в проекте: цифра в чёрной точке, если больше одного. */
+  need?: number
+  /** Регулярное дело: подпись «каждую неделю», сплошная дуга. */
+  recur?: string
 }
+
+const RECUR_LABEL: Record<string, string> = { daily: 'каждый день', weekdays: 'по будням', weekly: 'каждую неделю', monthly: 'каждый месяц' }
+export const recurLabel = (r?: string | null) => (r ? RECUR_LABEL[r] ?? '' : '')
 
 const SILENT_MS = 48 * 3600e3
 const SOON_MS = 15 * 60e3
@@ -136,17 +144,19 @@ export function taskRing(t: Task, d: Pick<Data, 'people' | 'messages' | 'tasks'>
     : hot ? hot.line
     : flag === 'stuck' && why.includes('молчит') ? 'молчит'
     : [name, t.due ? shortDue(t.due, t.hasTime, now) : t.place ? (t.place === 'home' ? 'дома' : 'на работе') : ''].filter(Boolean).join(' · ')
+  const rl = t.recur ? recurLabel(t.recur) : ''
   return { id: 'task:' + t.id, kind: 'task', title: t.title, pct, flag, why, sub: `${who}${stage ? ` · ${stage.short}` : ''} · ${when}`, taskId: t.id, due: t.due, mine: !p,
-    hot: hot?.badge, important: t.priority === 1, who: whoIds, now: nowLine }
+    hot: hot?.badge, important: t.priority === 1, who: whoIds, now: flag === 'none' && !hot && rl ? rl : nowLine, ...(rl ? { recur: rl } : {}) }
 }
 
 const time = (iso?: string) => (iso ? new Date(iso).getTime() : Infinity)
 
 /** Проект: доля закрытых шагов; знак берётся от самого срочного шага. */
 export function goalRing(g: Goal, d: Pick<Data, 'people' | 'messages' | 'tasks'>, now = new Date()): RingInfo | null {
-  const steps = d.tasks.filter((t) => t.goalId === g.id)
+  // Шаги проекта: регулярные дела и отменённые не считаются — «2 из 5 готово» значит именно готово
+  const steps = d.tasks.filter((t) => t.goalId === g.id && !t.recur && !t.cancelled)
   if (!steps.length) return null
-  const done = steps.filter((t) => t.status === 'done').length
+  const done = steps.filter(countsDone).length
   const open = steps.filter((t) => t.status !== 'done').map((t) => taskRing(t, d, now))
   const byDue = (a: RingInfo, b: RingInfo) => (a.due ? new Date(a.due).getTime() : Infinity) - (b.due ? new Date(b.due).getTime() : Infinity)
   const you = open.filter((r) => r.flag === 'you').sort(byDue)
@@ -166,8 +176,9 @@ export function goalRing(g: Goal, d: Pick<Data, 'people' | 'messages' | 'tasks'>
   return {
     id: 'goal:' + g.id, kind: 'goal', title: g.title, pct: Math.round((done / steps.length) * 100),
     flag, why,
-    sub: `Проект · ${done} из ${steps.length}`, goalId: g.id, taskId: top?.taskId, due: top?.due ?? g.deadline, mine: true,
-    hot: hotStep?.h?.badge, segments: steps.length > 1 && steps.length <= 24 ? { n: steps.length, done } : undefined, who: ids, now: nowLine, short: g.short,
+    sub: `Проект · ${done} из ${steps.length} готово`, goalId: g.id, taskId: top?.taskId, due: top?.due ?? g.deadline, mine: !g.leadId,
+    hot: hotStep?.h?.badge, segments: steps.length > 1 && steps.length <= 10 ? { n: steps.length, done } : undefined, who: g.leadId ? [g.leadId] : ids, now: nowLine, short: goalName(g),
+    need: you.length || undefined,
     important: openSteps.some((t) => t.priority === 1 && !!t.due && dayDiff(t.due, now) <= 1),
   }
 }
@@ -189,12 +200,14 @@ const ORDER: Record<Flag, number> = { you: 0, stuck: 1, none: 2 }
 export function buildRings(d: Pick<Data, 'tasks' | 'goals' | 'people' | 'messages' | 'memos'>, now = new Date()): RingInfo[] {
   const out: RingInfo[] = []
   for (const g of d.goals) {
+    if (!goalActive(g)) continue
     const r = goalRing(g, d, now)
     if (r && r.pct < 100) out.push(r)
   }
   for (const t of d.tasks) {
     if (t.status === 'done' || t.by === 'assistant') continue
-    if (t.goalId && d.goals.some((g) => g.id === t.goalId)) continue
+    // Шаг проекта живёт в кольце проекта; регулярное дело проекта — своим кольцом
+    if (t.goalId && !t.recur && d.goals.some((g) => g.id === t.goalId)) continue
     out.push(taskRing(t, d, now))
   }
   for (const m of d.memos) {
@@ -206,5 +219,5 @@ export function buildRings(d: Pick<Data, 'tasks' | 'goals' | 'people' | 'message
 
 /** Дела, закрытые сегодня: их показываем свёрнуто, чтобы был виден итог дня. */
 export function doneToday(d: Pick<Data, 'tasks' | 'people' | 'messages'>, now = new Date()): RingInfo[] {
-  return d.tasks.filter((t) => t.status === 'done' && t.doneAt && dayDiff(t.doneAt, now) === 0 && t.by !== 'assistant').map((t) => taskRing(t, d, now))
+  return d.tasks.filter((t) => countsDone(t) && t.doneAt && dayDiff(t.doneAt, now) === 0 && t.by !== 'assistant').map((t) => taskRing(t, d, now))
 }

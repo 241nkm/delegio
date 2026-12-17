@@ -5,7 +5,10 @@ import { Mic, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { TimeWheel } from './TimeWheel'
 import { addDays } from '../ai/dates'
-import { parsePhrase, splitTimes, type ParseResult } from '../ai/parser'
+import { parsePhrase, splitDeals, splitTimes, type ParseResult } from '../ai/parser'
+import { DumpReview } from './DumpReview'
+import { startAudio, type AudioRec } from './recorder'
+import { canHear, hearAsk } from '../ai/brain/cloud'
 import { archetypeById, splitPlan } from '../ai/plans'
 import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../lib/format'
 import { useStore, type State } from '../store'
@@ -31,6 +34,24 @@ export interface Recognition {
   start(): void
   stop(): void
   abort?(): void
+}
+
+/** iPhone и iPad (включая iPad, который притворяется Mac). */
+export const isIOS = () => typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+
+/** Что сказать, если микрофон не дали: как разрешить насовсем, чтобы сайт не спрашивал каждый раз. */
+export function micDeniedText(): string {
+  const home = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone)
+  if (isIOS()) return home
+    ? 'Нет доступа к микрофону. Чтобы iPhone не спрашивал каждый раз: Настройки → Приложения → Safari → Микрофон → «Разрешить». Пока можно набрать текстом'
+    : 'Нет доступа к микрофону. Чтобы Safari не спрашивал каждый раз: нажмите «аА» в адресной строке → «Настройки веб-сайта» → Микрофон → «Разрешить»'
+  return 'Нет доступа к микрофону. Разрешите его для этого сайта: значок замка в адресной строке → Микрофон → «Разрешить»'
+}
+
+/** Есть ли голосовой ввод — без создания объекта распознавания (лишние объекты на iPhone дёргают микрофон). */
+export function hasSpeech(): boolean {
+  const w = typeof window !== 'undefined' ? (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }) : {}
+  return !!(w.SpeechRecognition ?? w.webkitSpeechRecognition)
 }
 
 export function recognition(): Recognition | null {
@@ -118,6 +139,13 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   // и дописываем к уже сказанному. Заканчивает запись «Готово», отпущенная кнопка (если держали)
   // или долгая тишина: 12 секунд в начале, 10 секунд после последнего слова.
   const active = useRef(false)
+  const silentRestarts = useRef(0)
+  // Запись звука для точной расшифровки (Gemini): идёт рядом с распознаванием, если есть ключ Gemini
+  const audio = useRef<AudioRec | null>(null)
+  const startedAt = useRef(0)
+  const [elapsed, setElapsed] = useState(0)
+  const [noDump, setNoDump] = useState('')
+  const dumpSave = useRef<(() => void) | null>(null)
   const said = useRef({ base: '', done: '' })
   const [hold, setHold] = useState<null | 'hold' | 'locked'>(null)
   const holdRef = useRef<{ y: number; at: number } | null>(null)
@@ -140,12 +168,31 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     stopRec(hard)
     setListening(false)
     if (!hard) setSpoke(true)
+    const a = audio.current
+    audio.current = null
+    if (a) void a.stop().then(async (blob) => {
+      if (hard || !blob || blob.size < 2000) return
+      const heardText = await hearAsk(blob)
+      if (!heardText) return
+      // Расшифровка Gemini точнее распознавания браузера: заменяем, если она заметно полнее или отличается
+      setText((cur) => {
+        const a1 = cur.trim().split(/\s+/).filter(Boolean)
+        const b1 = heardText.trim().split(/\s+/).filter(Boolean)
+        const common = b1.filter((w) => a1.includes(w)).length
+        const differs = b1.length > a1.length * 1.15 || common < b1.length * 0.8
+        return differs ? heardText : cur
+      })
+    })
   }
   const quiet = (ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { if (active.current && !holdRef.current) hush() }, ms) }
 
-  const listen = () => {
-    const r = recognition()
+  // again — тихий перезапуск без нажатия (телефон сам закончил после паузы). Тот же объект распознавания:
+  // новый объект без нажатия на iPhone заново спрашивает микрофон или получает отказ, и запись «отваливалась».
+  const inst = useRef<Recognition | null>(null)
+  const listen = (again = false) => {
+    const r = again && inst.current ? inst.current : recognition()
     if (!r) { hush(true); return }
+    inst.current = r
     rec.current = r
     r.lang = 'ru-RU'
     r.interimResults = true
@@ -159,30 +206,39 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
         if (e.results[i].isFinal) fin = all
       }
       mine = fin
-      setText(join(said.current.base, said.current.done, all))
-      quiet(10000)
+      const now = join(said.current.base, said.current.done, all)
+      setText(now)
+      silentRestarts.current = 0
+      // Длинная диктовка: человек думает между делами — даём паузу подольше
+      quiet(now.length > 60 ? 25000 : 10000)
     }
     r.onerror = (e) => {
       if (e.error === 'aborted' || e.error === 'no-speech') return // перезапустим в onend
+      const denied = e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture'
+      // Перезапуск без нажатия не разрешили: это не отказ человека. Тихо заканчиваем, сказанное остаётся в поле
+      if (again && denied) { hush(); return }
       hush(true)
-      useStore.getState().say(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Нет доступа к микрофону. Разрешите его в браузере или наберите текстом' : 'Связь с распознаванием прервалась. Сказанное сохранил: допишите голосом или текстом')
+      useStore.getState().say(denied ? micDeniedText() : 'Связь с распознаванием прервалась. Сказанное сохранил: допишите голосом или текстом')
     }
     r.onend = () => {
       said.current.done = join(said.current.done, mine)
       if (rec.current !== r) return
       rec.current = null
       // Телефон закончил сам, а человек ещё говорит или думает: продолжаем слушать
-      if (active.current) window.setTimeout(() => { if (active.current && !rec.current) listen() }, 150)
+      if (active.current && !mine) silentRestarts.current++
+      // Пять перезапусков подряд без единого слова: распознавание отвалилось, заканчиваем и сохраняем сказанное
+      if (active.current && silentRestarts.current >= 5) { hush(); useStore.getState().say('Связь с распознаванием прервалась. Сказанное сохранил'); return }
+      if (active.current) window.setTimeout(() => { if (active.current && !rec.current) listen(true) }, 150)
       else setListening(false)
     }
-    try { r.start() } catch { hush(true) }
+    try { r.start() } catch { if (again) hush(); else hush(true) }
   }
 
   /** Начать запись. append — дописать к тому, что уже есть в поле. */
   const mic = (opts: { append?: boolean; hold?: boolean } = {}) => {
     if (listening && !opts.hold) { hush(); return }
     stopRec(true)
-    if (!recognition()) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
+    if (!hasSpeech()) { useStore.getState().say('В этом браузере нет голосового ввода. Наберите фразу текстом'); input.current?.focus(); return }
     said.current = { base: opts.append ? text : '', done: '' }
     if (!opts.append) setText('')
     active.current = true
@@ -190,7 +246,22 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     if (opts.hold) { holdRef.current = { y: -1, at: Date.now() }; setHold('hold') }
     listen()
     quiet(12000)
+    silentRestarts.current = 0
+    startedAt.current = Date.now()
+    setElapsed(0)
+    // На iPhone запись звука рядом с распознаванием может сломать диктовку: там только распознавание
+    if (canHear() && !isIOS()) void startAudio().then((a) => { if (active.current) audio.current = a; else void a?.stop() })
   }
+  // Таймер записи и жёсткий предел 15 минут
+  useEffect(() => {
+    if (!listening) return
+    const id = window.setInterval(() => {
+      const ms = Date.now() - startedAt.current
+      setElapsed(ms)
+      if (ms > 15 * 60e3) { hush(); useStore.getState().say('Записал 15 минут — это предел одной записи. Сказанное сохранил') }
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [listening]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Как в мессенджерах: держите кнопку и говорите, отпустили — запись закончена.
   // Сдвинули палец вверх — запись закрепилась, можно говорить долго без пальца на экране.
@@ -282,11 +353,15 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     return r.kind === 'task' && r.due ? fmtDue(r.due.toISOString(), r.hasTime) : r.kind === 'event' ? fmtDue(new Date(r.start).toISOString(), true) : 'без срока'
   }, [grp])
   const grpCount = grp ? membersOf(grp.group, people).length : 0
+  // «Выгрузи всё из головы»: в сказанном несколько отдельных дел — показываем их списком
+  const deals = useMemo(() => splitDeals(text, people.map((p) => firstName(p.name))), [text, people])
+  const dump = !listening && !grp && deals.length >= 2 && noDump !== text.trim() && (bare?.kind === 'task' || bare?.kind === 'plan') && !(bare.kind === 'task' && bare.times?.length)
 
   const submit = (value = text, o: Over = {}) => {
     const raw = value.trim()
     if (!raw) return
     const s = useStore.getState()
+    if (dump && value === text && dumpSave.current) { dumpSave.current(); return }
     hush(true)
     // «Дом, ужин сегодня в 19:00» — одно дело всей группе
     const gh = groupHit(raw, s.groups)
@@ -361,8 +436,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   // Открыли большой кнопкой: сразу слушаем (жест пользователя ещё действует), иначе ставим курсор в поле
   useLayoutEffect(() => {
     if (prefill !== null) return
-    if (voice && recognition() && !held) { mic(); return }
-    if (voice && recognition()) {
+    if (voice && hasSpeech() && !held) { mic(); return }
+    if (voice && hasSpeech()) {
       // Большую кнопку могли нажать и держать: тогда отпустили — закончили, повели вверх — закрепили
       mic({ hold: true })
       const up = () => release()
@@ -380,7 +455,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const remind = bare?.kind === 'task' && !project && !bare.assigneeId && !grp
     && (REMIND.test(raw0) || !!bare.place || (sense?.scale === 'quick' && sense?.delegate === false))
   const times = useMemo(() => remindTimes(), [remind]) // eslint-disable-line react-hooks/exhaustive-deps
-  const level: 'remind' | 'task' | 'project' | null = !bare || bare.kind !== 'task' || grp || listening ? null : project ? 'project' : remind ? 'remind' : bare.assigneeId ? null : 'task'
+  const level: 'remind' | 'task' | 'project' | null = !bare || bare.kind !== 'task' || grp || listening || dump ? null : project ? 'project' : remind ? 'remind' : bare.assigneeId ? null : 'task'
   const advice: 'self' | 'delegate' | 'map' = level === 'project' ? 'map' : sense?.delegate && (sense?.fit.length ?? 0) > 0 ? 'delegate' : 'self'
   const placeShown: PlaceKey | null = bare?.kind === 'task' ? bare.place ?? placeK : null
   // Колесо всегда на каком-то времени: из слов («завтра в 15:30»), иначе предложенное. Повернули рукой — не трогаем
@@ -408,7 +483,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
     <section className="compose" role="dialog" aria-label="Новое дело" onPointerDown={() => { if (spoke) setSpoke(false) }}>
       <div className="grab" aria-hidden="true" />
       <div className="compose-head">
-        <b>{listening ? 'Слушаю' : heard ? 'Понял так. Всё верно?' : 'Новое дело'}</b>
+        <b>{listening ? (elapsed >= 60e3 ? `Слушаю · ${Math.floor(elapsed / 60e3)}:${String(Math.floor(elapsed / 1000) % 60).padStart(2, '0')}` : 'Слушаю') : dump ? 'Выгрузили из головы' : heard ? 'Понял так. Всё верно?' : 'Новое дело'}</b>
         <button className="icon-btn" aria-label="Закрыть" onClick={() => { hush(true); onClose() }}><X size={20} /></button>
       </div>
       <div className="bar">
@@ -438,6 +513,8 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
         <div className="under">
           {grp && !listening ? (
             <span className="heard"><b>Всей группе «{grp.group.name}»</b> · {grpCount} {plural(grpCount, ['человек', 'человека', 'человек'])} · {grpWhen}</span>
+          ) : dump ? (
+            <span className="heard"><b>Несколько дел</b> · проверьте список ниже</span>
           ) : heard && !listening ? (
             <>
               <span className="heard">
@@ -448,7 +525,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
                 {thinking && <span className="sense-think"><i className="dots" aria-hidden="true"><b /><b /><b /></i> думаю, чем помочь…</span>}
                 {!thinking && brainOn && think?.title === title && !think.b && <span className="sense-think">Помощник сейчас не ответил, записываю по правилам</span>}
               </span>
-              {recognition() && <button className="pill" title="Добавить к записи подробности голосом" onClick={() => mic({ append: true })}>🎤 Уточнить голосом</button>}
+              {hasSpeech() && <button className="pill" title="Добавить к записи подробности голосом" onClick={() => mic({ append: true })}>🎤 Уточнить голосом</button>}
             </>
           ) : !listening ? (
             examples.map((c) => <button key={c} className="pill" onClick={() => submit(c)}>{c}</button>)
@@ -461,7 +538,12 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
           )}
         </div>
       </div>
-      {heard && !listening && !grp && bare?.kind === 'task' && !project && (
+      {dump && (
+        <DumpReview text={text.trim()} saveRef={dumpSave}
+          onDone={() => { setText(''); setSpoke(false); onClose() }}
+          onBack={() => { setNoDump(text.trim()); setTimeout(() => input.current?.focus(), 50) }} />
+      )}
+      {heard && !listening && !grp && !dump && bare?.kind === 'task' && !project && (
         <div className="sense">
           {level === 'remind' && (
             <div className="lv-block">
@@ -565,7 +647,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
           {canSplit && level !== 'task' && level !== 'remind' && !sense?.help && sense?.deadline !== false && <button className="link split-link" onClick={split}>Разложить на шаги</button>}
         </div>
       )}
-      {heard && !listening && !grp && project && bare?.kind === 'task' ? (
+      {dump ? null : heard && !listening && !grp && project && bare?.kind === 'task' ? (
         <>
           {(sense?.fit.length ?? 0) > 0 && <p className="tiny muted" style={{ padding: '0 6px', margin: 0 }}>Подойдут: {sense!.fit.map((c) => `${firstName(c.person.name)} (${c.why.split(' · ')[0].replace(/^навык /, '')})`).join(', ')}. Предложу им шаги на карте.</p>}
           <div className="lv-opts">
