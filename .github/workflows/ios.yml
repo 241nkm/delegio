@@ -14,6 +14,10 @@ on:
         description: Не собирать заново, отправить последнюю готовую сборку
         type: boolean
         default: false
+      only_group:
+        description: Только добавить последнюю сборку в группу «Тест по ссылке»
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-build
@@ -64,7 +68,7 @@ jobs:
       - name: Проект в Expo (создаётся при первом запуске)
         run: eas init --non-interactive --force
       - name: Сборка
-        if: ${{ !inputs.only_submit }}
+        if: ${{ !inputs.only_submit && !inputs.only_group }}
         env:
           EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -76,7 +80,7 @@ jobs:
         run: python3 scripts/answer-defaults.py eas build --platform ios --profile production --wait
       # Отправка отдельным шагом: ключ API прописываем в профиль отправки, тогда EAS не просит вход в Apple.
       - name: Отправка в TestFlight
-        if: ${{ inputs.submit || inputs.only_submit }}
+        if: ${{ !inputs.only_group && (inputs.submit || inputs.only_submit) }}
         env:
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -92,3 +96,12 @@ jobs:
           json.dump(d, open('eas.json', 'w'), indent=2)
           PY
           eas submit --platform ios --profile production --latest --non-interactive --wait
+      # Сборка сама попадает к тестировщикам по публичной ссылке: в группу «Тест по ссылке» и на бета-проверку
+      - name: В группу TestFlight
+        if: ${{ inputs.submit || inputs.only_submit || inputs.only_group }}
+        env:
+          EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          pip install --quiet 'pyjwt[crypto]'
+          python3 scripts/testflight-group.py
