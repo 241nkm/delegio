@@ -12,6 +12,7 @@ import { initials } from '../../src/lib/format'
 import { useStore } from '../../src/store'
 import { watchReminders } from './reminders'
 import { C } from './theme'
+import { DealChat } from './ui/DealChat'
 import { Flow } from './ui/Flow'
 import { Home } from './ui/Home'
 import { Toast } from './ui/kit'
@@ -61,6 +62,7 @@ function Main() {
       <Toast bottom={ins.bottom + 96} />
       <NewSheet open={!!input} voice={input === 'voice'} onClose={() => setInput(null)} onMap={(raw) => setTimeout(() => setMap(raw), 400)} />
       <TaskSheet target={target} onClose={() => setTarget(null)} onOpen={(x) => { setTarget(null); setTimeout(() => setTarget(x), 350) }} />
+      <DealChat onOpenTask={(id) => setTarget({ taskId: id })} />
       <Flow raw={map} onClose={() => setMap(null)} onDone={(goalId) => { setMap(null); setTimeout(() => setTarget({ goalId }), 400) }} />
     </View>
   )

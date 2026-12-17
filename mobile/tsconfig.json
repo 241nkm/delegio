@@ -2,13 +2,29 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
-    "lib": ["ES2023", "DOM"],
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
     "skipLibCheck": true,
     "paths": {
-      "zustand": ["./node_modules/zustand"],
-      "date-fns": ["./node_modules/date-fns"],
-      "@mlc-ai/web-llm": ["./src/shims/web-llm.ts"]
+      "zustand": [
+        "./node_modules/zustand"
+      ],
+      "date-fns": [
+        "./node_modules/date-fns"
+      ],
+      "@mlc-ai/web-llm": [
+        "./src/shims/web-llm.ts"
+      ],
+      "react": [
+        "./node_modules/@types/react"
+      ]
     }
   },
-  "include": ["index.ts", "src/**/*", "../src/vite-env.d.ts"]
+  "include": [
+    "index.ts",
+    "src/**/*",
+    "../src/vite-env.d.ts"
+  ]
 }

@@ -8,15 +8,16 @@ import { cloudReady } from '../../../src/ai/brain/cloud'
 import { prefetchQuestions } from '../../../src/ai/brain/goal'
 import { addDays } from '../../../src/ai/dates'
 import { splitPlan } from '../../../src/ai/plans'
-import { parsePhrase, splitTimes, type ParseResult } from '../../../src/ai/parser'
+import { parsePhrase, splitDeals, splitTimes, type ParseResult } from '../../../src/ai/parser'
 import { senseOf } from '../../../src/ai/sense'
 import { groupHit, membersOf } from '../../../src/core/groups'
 import { PLACE_NEAR } from '../../../src/core/place'
-import { fmtDate, fmtDue, fmtMoney, plural } from '../../../src/lib/format'
+import { firstName, fmtDate, fmtDue, fmtMoney, plural } from '../../../src/lib/format'
 import { useStore, type State } from '../../../src/store'
 import { C, F } from '../theme'
 import { useVoice } from '../voice'
 import { Avatar, Btn, Chip, Sheet } from './kit'
+import { DumpReview } from './DumpReview'
 import { TimeWheel } from './TimeWheel'
 
 type Mode = 'self' | 'assign' | 'map'
@@ -66,11 +67,13 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   // Откуда время на колесе: из слов, предложено или выбрано рукой (рука главнее всего)
   const [atSrc, setAtSrc] = useState<'words' | 'suggest' | 'manual' | null>(null)
   const [spoke, setSpoke] = useState(false)
+  // «Назад к тексту» из разбора на несколько дел: для этого текста разбор больше не показываем
+  const [noDump, setNoDump] = useState('')
   const v = useVoice((said, final) => { setText(said); if (final) setSpoke(true) })
 
   useEffect(() => {
     if (!open) return
-    setText(''); setMode(null); setWho([]); setDays(undefined); setAt(null); setAtSrc(null); setSpoke(false)
+    setText(''); setMode(null); setWho([]); setDays(undefined); setAt(null); setAtSrc(null); setSpoke(false); setNoDump('')
     if (voice) void v.start()
     else setTimeout(() => input.current?.focus(), 350)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,6 +84,9 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const title = r?.kind === 'task' || r?.kind === 'plan' ? r.title : ''
   const sense = useMemo(() => (title ? senseOf(title, { people: state.people, tasks: state.tasks, spaceId: state.ui.spaceId }) : null), [title, state.people, state.tasks, state.ui.spaceId])
   const grp = useMemo(() => groupHit(text, state.groups), [text, state.groups])
+  // Выгрузили из головы: в тексте два и больше отдельных дел — показываем «Понял так: N дел»
+  const deals = useMemo(() => splitDeals(raw, state.people.map((p) => firstName(p.name))), [raw, state.people])
+  const dump = !v.listening && !grp && deals.length >= 2 && noDump !== raw && (r?.kind === 'task' || r?.kind === 'plan') && !(r.kind === 'task' && r.times?.length)
   const said = r ? describe(r, state) : null
   const isTask = r?.kind === 'task' && !grp
   const project = r?.kind === 'plan' || sense?.scale === 'project'
@@ -88,7 +94,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const chosen: Mode = mode ?? (r?.kind === 'task' && r.assigneeId ? 'assign' : rec)
 
   // Напоминание: колесо всегда на каком-то времени. Из слов («завтра в 15:30»), иначе предложенное. Повернули рукой — не трогаем
-  const remind = r?.kind === 'task' && !project && !r.assigneeId && !grp && (REMIND.test(raw) || !!r.place || (sense?.scale === 'quick' && sense?.delegate === false))
+  const remind = !dump && r?.kind === 'task' && !project && !r.assigneeId && !grp && (REMIND.test(raw) || !!r.place || (sense?.scale === 'quick' && sense?.delegate === false))
   const times = useMemo(() => remindTimes(), [remind]) // eslint-disable-line react-hooks/exhaustive-deps
   const wordsAt = r?.kind === 'task' && r.due ? (() => { const d = new Date(r.due); if (!r.hasTime) d.setHours(9, 0, 0, 0); return d.getTime() })() : 0
   const placeOnly = remind && r?.kind === 'task' && !!r.place && !wordsAt
@@ -110,7 +116,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
   const close = () => { v.stop(); onClose() }
 
   const submit = () => {
-    if (!raw) return
+    if (!raw || dump) return
     v.stop()
     const s = useStore.getState()
     if (grp) { s.sendToGroup(grp.group.id, grp.rest); onClose(); return }
@@ -156,7 +162,8 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
       {grp && (
         <Text style={st.und}>Всей группе «{grp.group.name}»: {membersOf(grp.group, state.people).length} {plural(membersOf(grp.group, state.people).length, ['человек', 'человека', 'человек'])}</Text>
       )}
-      {said && !grp && (
+      {dump && <DumpReview text={raw} onDone={close} onBack={() => setNoDump(raw)} />}
+      {said && !grp && !dump && (
         <View style={st.undRow}>
           <View style={st.kind}><Text style={st.kindT}>{remind ? 'Напоминание' : said.kind}</Text></View>
           <Text style={st.und} numberOfLines={2}>{said.text}</Text>
@@ -181,7 +188,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
         </View>
       )}
 
-      {(isTask || r?.kind === 'plan') && !remind && (
+      {(isTask || r?.kind === 'plan') && !remind && !dump && (
         <>
           <Text style={st.lbl}>{sense?.note ?? (sense?.scale === 'quick' ? 'Быстрое дело' : 'Как поступим?')}</Text>
           <View style={{ gap: 10 }}>
@@ -227,7 +234,7 @@ export function NewSheet({ open, voice, onClose, onMap }: { open: boolean; voice
         </>
       )}
 
-      <Btn big kind="dark" label={chosen === 'map' && (isTask || r?.kind === 'plan') ? 'Разложить' : 'Записать'} onPress={submit} disabled={!raw} style={{ marginTop: 18 }} />
+      {!dump && <Btn big kind="dark" label={chosen === 'map' && (isTask || r?.kind === 'plan') ? 'Разложить' : 'Записать'} onPress={submit} disabled={!raw} style={{ marginTop: 18 }} />}
     </Sheet>
   )
 }
