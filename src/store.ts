@@ -127,6 +127,14 @@ interface Actions {
   sendInChat(taskId: string, text: string, files: File[], duration?: number): Promise<{ message: Message | null; via: 'bot' | 'app' | 'manual' | 'none' }>
   /** Записать ответ исполнителя вручную, с файлами. */
   addTheirs(taskId: string, text: string, files: File[]): Promise<void>
+  /** Совместный шаг: кто делает (я и люди). Один человек — обычное поручение, двое и больше — команда. */
+  setTeam(taskId: string, who: string[]): void
+  /** Вопрос ассистенту в чате шага: ответ приходит туда же, с контекстом проекта. */
+  askAssistant(taskId: string, text: string): Promise<void>
+  /** Заметка шага: закреплена сверху чата, ассистент её тоже читает. */
+  addNote(taskId: string, text: string, priv?: boolean): void
+  /** «Что собрать»: заменить список пунктов. */
+  setNeed(taskId: string, need: Task['need']): void
   /** Написать человеку без дела: через бота, если подключён, иначе открыть его мессенджер с текстом. */
   write(personId: string, text: string): void
   shiftDue(taskId: string, days: number): void
@@ -273,10 +281,14 @@ let polling = false
 export interface AppRelay {
   linked(p: Person): boolean
   /** Отправить текст в чат общего дела. Без сети сообщение ждёт и уйдёт при следующей синхронизации. */
-  send(t: Task, text: string, messageId: string): void
+  send(t: Task, text: string, messageId: string, files?: { blob: Blob; name: string }[]): void
 }
 let appRelay: AppRelay | null = null
 export const setAppRelay = (r: AppRelay | null) => { appRelay = r }
+
+/** Ответ ассистента в чате шага (подключается из ai/brain, чтобы хранилище не зависело от ИИ). */
+let assistantReply: ((taskId: string, text: string) => Promise<string | null>) | null = null
+export const setAssistantReply = (f: typeof assistantReply) => { assistantReply = f }
 
 /** С кем чат по делу: у моего поручения — исполнитель, у поручения мне — тот, кто поручил. */
 export function chatPersonOf(people: Person[], t: Task | undefined): Person | undefined {
@@ -707,13 +719,16 @@ export const useStore = create<State>((set, get) => {
         try { media.push({ ...(await saveMedia(f)), ...(duration && f.type.startsWith('audio/') ? { duration } : {}) }) } catch { get().say(`«${f.name}» больше 60 МБ: отправьте его прямо в мессенджере`) }
       }
       if (!body && !media.length) return { message: null, via: 'none' }
-      const m = push({ personId: p.id, from: 'assistant', text: body, taskId, state: 'sent', ...(media.length ? { media } : {}) })
+      const team = (t.team?.length ?? 0) > 1
+      const m = push({ personId: p.id, from: 'assistant', authorId: 'me', text: body, taskId, state: 'sent', ...(media.length ? { media } : {}), ...(team ? { to: 'team' as const } : {}) })
       if (media.length) patchTask(taskId, { media: [...(t.media ?? []), ...media] })
       patchTask(taskId, {}, `Сообщение для ${firstName(p.name)}${body ? `: «${clip(body)}»` : ''}${media.length ? ` + файлов: ${media.length}` : ''}`)
-      // Общее дело с человеком в приложении: текст уходит в его чат через сервер. Файлы пока только мессенджером
-      if (t.share && appRelay?.linked(p) && body && !media.length) {
+      // Общее дело с человеком в приложении: текст и файлы (фото, PDF, голосовые до 1,5 МБ) уходят через сервер всем участникам
+      if (t.share && appRelay?.linked(p)) {
+        const blobs: { blob: Blob; name: string }[] = []
+        for (const r of media) { const b = await getBlob(r.id); if (b) blobs.push({ blob: b, name: r.name }) }
         patchMessage(m.id, { handed: iso(), via: 'app' })
-        appRelay.send(t, body, m.id)
+        appRelay.send(t, body, m.id, blobs)
         return { message: { ...m, via: 'app' }, via: 'app' }
       }
       const token = get().settings.tgToken
@@ -735,6 +750,55 @@ export const useStore = create<State>((set, get) => {
       }
       return { message: m, via: 'manual' }
     },
+
+    setTeam: (taskId, who) => {
+      const t = task(taskId)
+      if (!t) return
+      const ids = [...new Set(who)]
+      const people = ids.filter((w) => w !== 'me')
+      if (people.length <= 1 && !(people.length === 1 && ids.includes('me'))) {
+        // Один человек или только я — как раньше
+        patchTask(taskId, { team: undefined })
+        get().setAssignee(taskId, people[0])
+        return
+      }
+      if (!gate('delegate')) return
+      const names = people.map((id) => person(id)?.name).filter(Boolean).join(', ')
+      const first = people[0]
+      patchTask(taskId, { team: ids.map((w) => ({ who: w })), assigneeId: first, announced: true, by: undefined }, `Делают вместе: ${ids.includes('me') ? 'вы, ' : ''}${names}`)
+      // Участники проекта: следующие шаги «про них» ставятся на них же
+      if (t.goalId) {
+        const g = get().goals.find((x) => x.id === t.goalId)
+        if (g) {
+          const have = new Set((g.members ?? []).map((m) => m.personId))
+          const add = people.filter((id) => !have.has(id)).map((personId) => ({ personId }))
+          if (add.length) get().updateGoal(g.id, { members: [...(g.members ?? []), ...add] })
+        }
+      }
+      // Тем, у кого нет приложения, — просьба их каналом
+      for (const id of people) {
+        const p = person(id)
+        if (p && !appRelay?.linked(p) && levelWith(p, get().settings) >= 1 && canMessage(p)) post(p.id, say.assign(p, task(taskId)!, get().settings, ctxOf(p, task(taskId)!)), taskId)
+      }
+    },
+
+    askAssistant: async (taskId, text) => {
+      const t = task(taskId)
+      const body = text.trim()
+      if (!t || !body) return
+      push({ personId: '', from: 'assistant', authorId: 'me', text: body, taskId, state: 'sent', handed: iso(), seen: iso() })
+      const reply = await assistantReply?.(taskId, body).catch(() => null)
+      push({ personId: '', from: 'assistant', authorId: 'assistant', kind: 'system', text: reply || 'Не получилось ответить: нет связи с ИИ. Подключите ключ ИИ в настройках или повторите позже.', taskId, state: 'sent', handed: iso(), seen: iso() })
+    },
+
+    addNote: (taskId, text, priv) => {
+      const body = text.trim()
+      if (!body) return
+      push({ personId: '', from: 'assistant', authorId: 'me', kind: 'note', text: body, taskId, state: 'sent', handed: iso(), seen: iso(), ...(priv ? { private: true } : {}) })
+      patchTask(taskId, {}, `Заметка: «${clip(body)}»`)
+    },
+
+    setNeed: (taskId, need) => patchTask(taskId, { need: need?.length ? need : undefined }),
 
     addTheirs: async (taskId, text, files) => {
       const t = task(taskId)

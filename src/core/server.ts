@@ -6,7 +6,9 @@
 
 import { create } from 'zustand'
 import { chatPersonOf, setAppRelay, useStore } from '../store'
-import type { Task, TaskShare } from '../types'
+import type { Message, Rel, Review, Task, TaskShare } from '../types'
+import { kindFor, relOf } from './rel'
+import { crew } from './team'
 
 export const API: string = import.meta.env.VITE_API ?? 'https://delegio-api.delegio.workers.dev'
 const ACCOUNT_KEY = 'delegio:account'
@@ -22,6 +24,14 @@ export interface Contact {
   nick: string
   name: string
   status: 'pending_out' | 'pending_in' | 'accepted' | 'removed'
+  /** Кем он приходится мне (как я записал). */
+  rel?: Rel
+  /** Кем я прихожусь ему (как он меня записал). */
+  theirRel?: Rel
+  /** Я разрешил ему давать мне поручения (undefined — по связи). */
+  canOrder?: boolean
+  /** Он разрешил мне давать ему поручения. */
+  theyAllowOrders?: boolean
 }
 
 interface ServerState {
@@ -94,7 +104,9 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     if (res.status === 401 && data.error === 'bad_token') setAccount(null)
-    throw new ApiError(res.status, data.error ?? 'error', MESSAGES[data.error] ?? data.message ?? 'Сервер не ответил')
+    const err = new ApiError(res.status, data.error ?? 'error', MESSAGES[data.error] ?? data.message ?? 'Сервер не ответил')
+    if (data.pass) (err as ApiError & { pass?: string }).pass = data.pass
+    throw err
   }
   return data as T
 }
@@ -208,7 +220,9 @@ export function ensurePerson(nick: string, name: string): void {
 /** Пригласить по нику прямо из настроек: человек появится в «Людях». */
 export async function inviteByNick(nickRaw: string): Promise<Contact['status']> {
   const nick = nickRaw.trim().toLowerCase().replace(/^@/, '')
-  const r = await api<{ status: Contact['status']; contact: Omit<Contact, 'status'> }>('/v1/contacts/invite', { body: { nick } })
+  const p = useStore.getState().people.find((x) => x.login?.toLowerCase() === nick)
+  const rel = p ? relOf(p) : undefined
+  const r = await api<{ status: Contact['status']; contact: Omit<Contact, 'status'> }>('/v1/contacts/invite', { body: { nick, ...(rel && rel !== 'other' ? { rel } : {}) } })
   mergeContacts([{ ...r.contact, status: r.status }])
   ensurePerson(r.contact.nick, r.contact.name)
   return r.status
@@ -228,6 +242,18 @@ function mergeContacts(list: Contact[]) {
   useServer.setState({ contacts: next })
   // Связь принята (с любой стороны, в том числе по моей ссылке): человек должен быть в «Людях», иначе ему не поручить
   for (const c of list) if (c.status === 'accepted') ensurePerson(c.nick, c.name)
+  // Как человек записал меня и разрешил ли поручать ему — в его профиль: «Вы у Ахмета: сотрудник»
+  const st = useStore.getState()
+  for (const c of list) {
+    const p = st.people.find((x) => x.login?.toLowerCase() === c.nick)
+    if (!p) continue
+    const patch: Partial<typeof p> = {}
+    if (c.theirRel && c.theirRel !== p.theirRel) patch.theirRel = c.theirRel
+    if (c.theyAllowOrders !== p.allowsOrders) patch.allowsOrders = c.theyAllowOrders
+    // Роль пустая, а при приглашении он указал связь — берём её зеркально, чтобы не спрашивать «кто он вам»
+    if (!p.role && !p.rel && c.theirRel) patch.rel = mirror(c.theirRel)
+    if (Object.keys(patch).length) st.updatePerson(p.id, patch)
+  }
 }
 
 // ——— Общие дела ———
@@ -249,6 +275,9 @@ interface SharedRow {
   assignee: { id: string; nick: string }
   status: TaskShare['status']
   note?: string
+  kind?: TaskShare['kind']
+  firm?: boolean
+  members?: TaskShare['members']
   task: Partial<Task> & { title: string }
 }
 
@@ -269,14 +298,14 @@ function applyShared(rows: SharedRow[]) {
       if (r.role === 'assignee') {
         const from = nameOf(r.owner.nick)
         const status: Task['status'] = r.status === 'done' ? 'done' : r.status === 'review' ? 'review' : r.status === 'doing' ? 'doing' : 'todo'
-        const share: TaskShare = { role: 'assignee', status: r.status, nick: r.owner.nick, note: r.note }
+        const share: TaskShare = { role: 'assignee', status: r.status, nick: r.owner.nick, note: r.note, kind: r.kind, firm: r.firm, members: r.members }
         if (r.status === 'cancelled') {
           if (local) useStore.getState().updateTask(r.id, { share, status: 'done', doneAt: now }, `${from}: дело отменено`)
           continue
         }
         if (!local) {
           useStore.getState().addTask({
-            ...pick(r.task), id: r.id, title: r.task.title, status, source: 'messenger', share,
+            ...pick(r.task), id: r.id, title: r.task.title, status, source: 'messenger', share, kind: r.kind,
             history: [{ at: now, text: `Поручил ${from}` }],
           })
         } else {
@@ -286,7 +315,7 @@ function applyShared(rows: SharedRow[]) {
       } else if (local) {
         const who = nameOf(r.assignee.nick)
         const prev = local.share?.status
-        const share: TaskShare = { ...local.share, role: 'owner', status: r.status, nick: r.assignee.nick, note: r.note }
+        const share: TaskShare = { ...local.share, role: 'owner', status: r.status, nick: r.assignee.nick, note: r.note, kind: r.kind ?? local.share?.kind, firm: r.firm, members: r.members }
         if (prev === r.status && local.share?.note === r.note) { if (!local.share) useStore.getState().updateTask(r.id, { share }); continue }
         const u = useStore.getState()
         if (r.status === 'doing') u.updateTask(r.id, { share, status: local.status === 'done' ? 'done' : 'doing', announced: true }, `${who}: в работе`)
@@ -295,8 +324,12 @@ function applyShared(rows: SharedRow[]) {
             share, status: 'review',
             decision: { kind: 'accept', text: `${who}: готово, примите работу${r.note && r.note !== 'Готово' ? ` («${r.note}»)` : ''}`, note: r.note },
           }, `${who}: готово, ждёт приёмки`)
-        } else if (r.status === 'stuck') {
-          u.updateTask(r.id, { share, decision: { kind: 'question', text: `${who}: не успеваю${r.note && r.note !== 'Не успеваю' ? ` — «${r.note}»` : ''}` } }, `${who}: не успевает`)
+        } else if (r.status === 'stuck' || r.status === 'reconsider') {
+          // Просьба пересмотреть: подробности (предложение) приходят событием shared_event, здесь — сама отметка
+          const review: Review = local.review && !local.review.answer ? local.review : { reason: r.note || 'Просит пересмотреть', by: local.assigneeId ?? r.assignee.nick, at: now }
+          u.updateTask(r.id, { share, review }, `${who}: просит пересмотреть`)
+        } else if (r.status === 'declined') {
+          u.updateTask(r.id, { share, decision: { kind: 'question', text: `${who}: не сможет${r.note ? ` — «${r.note}»` : ''}` } }, `${who}: не сможет`)
         } else if (r.status === 'todo' && prev && prev !== 'todo') u.updateTask(r.id, { share, status: 'todo' }, `${who}: снова в списке`)
         else u.updateTask(r.id, { share }, r.note && r.note !== local.share?.note ? `${who}: ${r.note}` : undefined)
         // Заметка исполнителя из приложения падает в чат дела
@@ -340,15 +373,19 @@ function markPending(id: string, body: Record<string, unknown>) {
 
 const creating = new Set<string>()
 
-async function shareTask(t: Task, nick: string) {
+async function shareTask(t: Task, nick: string, members: string[] = []) {
   if (creating.has(t.id)) return
   creating.add(t.id)
   try {
-    await api('/v1/shared', { body: { id: t.id, to: nick, task: payload(t) } })
+    const p = useStore.getState().people.find((x) => x.login?.toLowerCase() === nick)
+    const want = t.kind ?? kindFor(p, t.title)
+    const r = await api<{ kind?: TaskShare['kind'] }>('/v1/shared', { body: { id: t.id, to: nick, task: payload(t), kind: want, firm: !!t.firm, ...(members.length ? { members } : {}) } })
     applying = true
     try {
       const cur = useStore.getState().tasks.find((x) => x.id === t.id)
-      useStore.getState().updateTask(t.id, { share: { role: 'owner', status: 'todo', nick }, announced: true, ...(cur?.decision?.kind === 'draft' ? { decision: undefined } : {}) }, `Отправлено в приложение ${nameOf(nick)}`)
+      const kind = r.kind ?? want
+      useStore.getState().updateTask(t.id, { share: { role: 'owner', status: 'todo', nick, kind, firm: !!t.firm, ...(members.length ? { members: members.map((m) => ({ nick: m, status: 'todo' })) } : {}) }, kind, announced: true, ...(cur?.decision?.kind === 'draft' ? { decision: undefined } : {}) },
+        kind !== want && want === 'order' ? `${nameOf(nick)} принимает от вас только просьбы: отправлено просьбой` : `Отправлено в приложение ${nameOf(nick)}`)
     } finally { applying = false }
     // Текст поручения, подготовленный до отправки дела, уходит первым сообщением в чат дела
     const fresh = useStore.getState().tasks.find((x) => x.id === t.id)
@@ -405,17 +442,18 @@ function shareOpen() {
   const { people, tasks } = useStore.getState()
   const contacts = useServer.getState().contacts
   for (const t of tasks) {
-    if (t.share || !t.assigneeId || t.status === 'done' || t.announced === false || t.by === 'assistant') continue
-    const p = people.find((x) => x.id === t.assigneeId)
-    const c = contactOf(contacts, p?.login)
-    if (c?.status === 'accepted') void shareTask(t, c.nick)
+    if (t.share || t.status === 'done' || t.announced === false || t.by === 'assistant') continue
+    // Общий шаг: все участники с приложением получают одно общее дело
+    const linked = crew(t).filter((w) => w !== 'me').map((id) => people.find((x) => x.id === id)).map((p) => contactOf(contacts, p?.login)).filter((c) => c?.status === 'accepted').map((c) => c!.nick)
+    if (!linked.length) continue
+    void shareTask(t, linked[0], linked.slice(1))
   }
 }
 
 // ——— Чат общего дела ———
 
 const CHAT_OUT = 'delegio:chat-out'
-interface ChatOut { taskId: string; id: string; text: string; at: number }
+interface ChatOut { taskId: string; id: string; text: string; at: number; files?: string[] }
 
 /** Человек на связи: у него есть ник в «Людях» и он принял приглашение. */
 export const isLinked = (login?: string): boolean => {
@@ -432,7 +470,7 @@ export async function flushChat(): Promise<void> {
     let list = read<ChatOut[]>(CHAT_OUT) ?? []
     for (const m of [...list]) {
       try {
-        await api(`/v1/shared/${m.taskId}/messages`, { body: { id: m.id, text: m.text } })
+        await api(`/v1/shared/${m.taskId}/messages`, { body: { id: m.id, text: m.text, ...(m.files?.length ? { files: m.files } : {}) } })
       } catch (e) {
         if (!(e instanceof ApiError) || e.status === 0) break
         if (e.status === 404 && Date.now() - m.at < 3600e3) continue
@@ -443,26 +481,129 @@ export async function flushChat(): Promise<void> {
   } finally { flushing = false }
 }
 
-function relaySend(t: Task, text: string, messageId: string) {
-  const list = read<ChatOut[]>(CHAT_OUT) ?? []
-  if (list.some((x) => x.id === messageId)) return
-  write(CHAT_OUT, [...list, { taskId: t.id, id: messageId, text, at: Date.now() }])
-  void flushChat()
+function relaySend(t: Task, text: string, messageId: string, files?: { blob: Blob; name: string }[]) {
+  const queue = (ids: string[]) => {
+    const list = read<ChatOut[]>(CHAT_OUT) ?? []
+    if (list.some((x) => x.id === messageId)) return
+    write(CHAT_OUT, [...list, { taskId: t.id, id: messageId, text, at: Date.now(), ...(ids.length ? { files: ids } : {}) }])
+    void flushChat()
+  }
+  if (!files?.length) { queue([]); return }
+  // Файлы сначала ложатся на сервер (до 1,5 МБ каждый), затем сообщение уходит со ссылками на них
+  void (async () => {
+    const ids: string[] = []
+    for (const f of files) {
+      try { ids.push(await uploadFile(t.id, f.blob, f.name)) } catch (e) {
+        useStore.getState().say(e instanceof ApiError && e.status === 413 ? `«${f.name}» больше 1,5 МБ: отправьте его прямо в мессенджере` : `«${f.name}» не отправился: нет связи`)
+      }
+    }
+    if (text || ids.length) queue(ids)
+  })()
 }
 
 setAppRelay({ linked: (p) => isLinked(p.login), send: relaySend })
 
 /** Сообщение из приложения другого человека в чат общего дела. */
-function chatIn(m: { taskId: string; msgId: string; text: string; by: string; at?: number }) {
+function chatIn(m: { taskId: string; msgId: string; text: string; by: string; at?: number; files?: string[]; assistant?: boolean; kind?: Message['kind'] }) {
   const st = useStore.getState()
   if (st.messages.some((x) => x.id === m.msgId)) return
   const t = st.tasks.find((x) => x.id === m.taskId)
-  const p = chatPersonOf(st.people, t) ?? st.people.find((x) => x.login?.toLowerCase() === m.by)
-  if (!p) return
+  // В общем шаге автор — тот, чей ник пришёл; ответ ассистента (ИИ в фоне) — от ассистента
+  const author = st.people.find((x) => x.login?.toLowerCase() === m.by)
+  const p = author ?? chatPersonOf(st.people, t)
+  if (!p && !m.assistant) return
   const open = st.ui.chatTaskId === m.taskId
   const at = new Date(m.at ?? Date.now()).toISOString()
-  useStore.setState((s) => ({ messages: [...s.messages, { id: m.msgId, personId: p.id, at, from: 'them' as const, text: m.text, taskId: t?.id, state: 'sent' as const, via: 'app' as const, ...(open ? { seen: new Date().toISOString() } : {}) }] }))
-  if (!open) st.say(`${p.name}: «${m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}»`, t ? { label: 'Открыть', run: () => useStore.getState().openChat(t.id) } : undefined)
+  const msg: Message = {
+    id: m.msgId, personId: p?.id ?? '', at, from: m.assistant ? 'assistant' : 'them', text: m.text, taskId: t?.id, state: 'sent', via: 'app',
+    authorId: m.assistant ? 'assistant' : p!.id, ...(m.assistant ? { kind: 'system' as const } : m.kind ? { kind: m.kind } : {}),
+    ...(m.files?.length ? { files: m.files } : {}), ...(t && (t.team?.length ?? 0) > 1 ? { to: 'team' as const } : {}),
+    ...(open ? { seen: new Date().toISOString() } : {}),
+  }
+  useStore.setState((s) => ({ messages: [...s.messages, msg] }))
+  const who = m.assistant ? 'Ассистент' : p!.name
+  const text = m.text || '📎 Файл'
+  if (!open) st.say(`${who}: «${text.length > 60 ? text.slice(0, 60) + '…' : text}»`, t ? { label: 'Открыть', run: () => useStore.getState().openChat(t.id) } : undefined)
+}
+
+/** Событие по общему делу: просьба пересмотреть с предложением, ответ автора, новый срок у просьбы. */
+function sharedEvent(m: { taskId: string; status?: string; note?: string; by: string; offer?: Review['offer']; reply?: 'revised' | 'kept'; replyText?: string; due?: string }) {
+  const st = useStore.getState()
+  const t = st.tasks.find((x) => x.id === m.taskId)
+  if (!t) return
+  applying = true
+  try {
+    if ((m.status === 'reconsider' || m.status === 'stuck') && t.share?.role === 'owner') {
+      const by = st.people.find((x) => x.login?.toLowerCase() === m.by)?.id ?? t.assigneeId ?? m.by
+      st.updateTask(t.id, { review: { reason: m.note || 'Просит пересмотреть', by, at: new Date().toISOString(), ...(m.offer ? { offer: m.offer } : {}) } })
+    }
+    if (m.reply && t.share?.role === 'assignee') {
+      st.updateTask(t.id, { review: t.review ? { ...t.review, answer: m.reply, answerText: m.replyText } : undefined },
+        m.reply === 'revised' ? `${nameOf(m.by)} пересмотрел дело` : `${nameOf(m.by)} оставил как есть`)
+      if (m.replyText) {
+        const p = st.people.find((x) => x.login?.toLowerCase() === m.by)
+        if (p) useStore.setState((s) => ({ messages: [...s.messages, { id: `rv:${t.id}:${Date.now()}`, personId: p.id, at: new Date().toISOString(), from: 'them', authorId: p.id, text: m.replyText!, taskId: t.id, state: 'sent', via: 'app' }] }))
+      }
+    }
+    if (m.due && t.share?.role === 'owner') st.updateTask(t.id, { due: m.due, postpones: [...(t.postpones ?? []), new Date().toISOString()].slice(-10) }, `${nameOf(m.by)} перенёс`)
+  } finally { applying = false }
+}
+
+const mirror = (r: Rel): Rel => (r === 'employee' || r === 'deputy' ? 'boss' : r === 'boss' ? 'employee' : r === 'child' ? 'parent' : r === 'parent' ? 'child' : r === 'client' ? 'contractor' : r === 'contractor' ? 'client' : r)
+
+// ——— Ответ на поручение и пересмотр ———
+
+/** Исполнитель просит пересмотреть: сначала текст причины в чат дела, затем отметка с предложением. */
+export async function askReconsider(taskId: string, reason: string, text: string, offer?: Review['offer']): Promise<void> {
+  const st = useStore.getState()
+  const t = st.tasks.find((x) => x.id === taskId)
+  if (!t?.share) return
+  const id = `rq${Date.now().toString(36)}`
+  const owner = st.people.find((x) => x.login?.toLowerCase() === t.share!.nick)
+  useStore.setState((s) => ({ messages: [...s.messages, { id, personId: owner?.id ?? '', at: new Date().toISOString(), from: 'assistant', authorId: 'me', text, taskId, state: 'sent', via: 'app' }] }))
+  relaySend(t, text, id)
+  await flushChat()
+  st.updateTask(taskId, { review: { reason, by: 'me', at: new Date().toISOString(), ...(offer ? { offer } : {}) } }, 'Вы попросили пересмотреть')
+  await patchShared(taskId, { status: 'reconsider', note: reason, ...(offer ? { offer } : {}) })
+}
+
+/** Автор ответил на просьбу пересмотреть. revised — с новыми полями дела (срок, объём); kept — с фразой «почему». */
+export async function answerReview(taskId: string, answer: 'revised' | 'kept', text: string, patch: Partial<Task> = {}): Promise<void> {
+  const st = useStore.getState()
+  const t = st.tasks.find((x) => x.id === taskId)
+  if (!t) return
+  const review = t.review ? { ...t.review, answer, answerText: text } : undefined
+  const pid = t.assigneeId
+  if (text && pid) useStore.setState((s) => ({ messages: [...s.messages, { id: `ra${Date.now().toString(36)}`, personId: pid, at: new Date().toISOString(), from: 'assistant', authorId: 'me', text, taskId, state: 'sent', kind: 'review' }] }))
+  applying = true
+  try { st.updateTask(taskId, { ...patch, review }, answer === 'revised' ? 'Пересмотрено' : 'Оставлено как есть') } finally { applying = false }
+  if (t.share?.role === 'owner') {
+    const fresh = useStore.getState().tasks.find((x) => x.id === taskId)!
+    await patchShared(taskId, { reply: answer, replyText: text, status: fresh.status === 'doing' ? 'doing' : 'todo', task: payload(fresh) })
+  } else if (pid && text) {
+    // Человек без приложения: ответ уходит его каналом
+    st.tell(taskId, text)
+  }
+}
+
+/** Просьба: «Позже» — новый срок, «Не смогу» — отказ (у поручения нельзя). */
+export async function requestLater(taskId: string, due: string): Promise<void> {
+  const t = useStore.getState().tasks.find((x) => x.id === taskId)
+  if (!t?.share) return
+  useStore.getState().updateTask(taskId, { due, hasTime: true }, 'Перенесли')
+  await patchShared(taskId, { due })
+}
+export async function requestDecline(taskId: string, reason: string): Promise<void> {
+  const t = useStore.getState().tasks.find((x) => x.id === taskId)
+  if (!t?.share || t.share.kind !== 'request') return
+  await patchShared(taskId, { status: 'declined', note: reason })
+}
+
+/** Настройка связи с человеком: «Может давать мне поручения», «Неверно?» (связь становится равной). */
+export async function setContactRel(nick: string, body: { rel?: Rel; canOrder?: boolean | null; wrong?: boolean }) {
+  const r = await api<{ rel: Rel | null; canOrder: boolean | null }>('/v1/contacts/rel', { body: { nick, ...body } })
+  void syncNow()
+  return r
 }
 
 /** Исполнитель нажал «Не успеваю» в своём приложении. */
@@ -496,10 +637,11 @@ async function doSync() {
     applyShared(r.shared)
     for (const m of r.inbox) {
       if (m.kind === 'shared_msg') chatIn(m as unknown as Parameters<typeof chatIn>[0])
+      else if (m.kind === 'shared_event') sharedEvent(m as unknown as Parameters<typeof sharedEvent>[0])
       else if (m.kind === 'contact_accepted') {
         const by = m.by as { nick: string; name: string }
         useStore.getState().say(`${by.name || '@' + by.nick} принял приглашение: теперь можно поручать дела прямо в приложение`)
-      }
+      } else inboxExtra(m)
     }
     since = r.seq
     write(SEQ_KEY, since)
@@ -509,6 +651,7 @@ async function doSync() {
   shareOpen()
   void flushChat()
   void pushReminders()
+  void pushBgTasks()
 }
 
 // ——— Пуши и напоминания ———
@@ -587,7 +730,7 @@ export function startServerSync(): void {
     if (st.tasks !== prev.tasks) outgoing(st.tasks, prev.tasks)
     shareOpen()
     if (timer) clearTimeout(timer)
-    timer = setTimeout(() => void pushReminders(), 3000)
+    timer = setTimeout(() => { void pushReminders(); void pushBgTasks() }, 3000)
   })
   const tick = () => { if (document.visibilityState === 'visible') void syncNow() }
   window.addEventListener('focus', tick)
@@ -597,4 +740,153 @@ export function startServerSync(): void {
   // Нажатие на уведомление открывает приложение: сразу подтягиваем свежее.
   navigator.serviceWorker?.addEventListener?.('message', (e) => { if ((e.data as { type?: string })?.type === 'sync') void syncNow() })
   tick()
+}
+
+// ——— Входящие нового пакета: ИИ в фоне, гости, новые входы ———
+
+function inboxExtra(m: InboxRow) {
+  const st = useStore.getState()
+  const d = m as Record<string, any>
+  if (m.kind === 'bg_prepared') {
+    // Пока приложение было закрыто, ассистент на сервере подготовил шаги к делу
+    const t = st.tasks.find((x) => x.id === d.taskId)
+    if (!t || t.status === 'done' || t.prepared || t.checklist?.length) return
+    const steps = (d.steps as string[]).map((text, i) => ({ id: `bg${Date.now().toString(36)}${i}`, text, done: false }))
+    st.updateTask(t.id, { checklist: steps, ...(d.tip ? { bgTip: d.tip } : {}) }, 'Ассистент подготовил шаги, пока приложение было закрыто')
+  } else if (m.kind === 'bg_digest') {
+    st.say(`Сводка утра: ${d.text}`)
+  } else if (m.kind === 'guest_msg') {
+    // Участник без приложения написал или прислал файл со своей страницы шага
+    const t = st.tasks.find((x) => x.id === d.taskId)
+    const pid = (d.personId as string) || t?.assigneeId || ''
+    if (st.messages.some((x) => x.id === d.msgId)) return
+    useStore.setState((s) => ({ messages: [...s.messages, { id: d.msgId, personId: pid, at: new Date(d.at ?? Date.now()).toISOString(), from: 'them', authorId: pid, text: d.text ?? '', taskId: t?.id, state: 'sent', via: 'app', ...(d.files?.length ? { files: d.files } : {}), ...(t && (t.team?.length ?? 0) > 1 ? { to: 'team' as const } : {}) }] }))
+    st.say(`${d.name || 'Участник'}: ${d.text ? `«${String(d.text).slice(0, 60)}»` : 'прислал файл'}`, t ? { label: 'Открыть', run: () => useStore.getState().openChat(t.id) } : undefined)
+  } else if (m.kind === 'new_device') {
+    if (Date.now() - Number(d.at ?? 0) < 7 * 86400e3) st.say(`Вход с нового устройства: ${d.how}${d.device ? ` · ${String(d.device).slice(0, 30)}` : ''}. Не вы?`, { label: 'Устройства', run: () => useStore.getState().openMore('settings') }, 12000)
+  } else if (m.kind === 'contact_rel' && d.wrong) {
+    st.say(`${d.by?.name || '@' + d.by?.nick} отметил, что связь указана неверно: теперь между вами просьбы`)
+  } else if (m.kind === 'bg_tg_answer') {
+    st.say(`Ассистент ответил ${d.name} в Telegram: «${String(d.text).slice(0, 60)}»`)
+  }
+}
+
+// ——— ИИ в фоне ———
+
+export interface BgStatus { on: boolean; lastRun: number | null; callsToday: number; error: string | null; tasks: number }
+
+export const bgStatus = () => api<BgStatus>('/v1/bg')
+
+/** Включить: ключи ИИ уходят на сервер (хранятся зашифрованными), ассистент работает при закрытом приложении. */
+export async function bgEnable(keys: { provider: string; key: string; model?: string; base?: string }[]): Promise<void> {
+  await api('/v1/bg', { body: { keys, tz: -new Date().getTimezoneOffset() } })
+  useStore.getState().setSettings({ bg: true })
+  lastBg = ''
+  void pushBgTasks()
+}
+
+/** Выключить: сервер сразу удаляет ключи, список дел и очередь. */
+export async function bgDisable(): Promise<void> {
+  await api('/v1/bg', { method: 'DELETE' }).catch((e) => { if (!(e instanceof ApiError) || e.status === 0) throw e })
+  useStore.getState().setSettings({ bg: false })
+}
+
+let lastBg = ''
+/** Короткий список открытых дел для ассистента на сервере: только то, что нужно для помощи. */
+export async function pushBgTasks(): Promise<void> {
+  const st = useStore.getState()
+  if (!st.settings.bg || !useServer.getState().account) return
+  const items = st.tasks.filter((t) => t.status !== 'done' && t.share?.role !== 'assignee').slice(0, 300).map((t) => ({
+    id: t.id, title: t.title, notes: t.notes?.slice(0, 600), due: t.due, status: t.status,
+    who: t.assigneeId ? st.people.find((p) => p.id === t.assigneeId)?.name : undefined,
+    project: t.goalId ? st.goals.find((g) => g.id === t.goalId)?.title : undefined,
+    prepared: !!(t.prepared || t.checklist?.length), updatedAt: Date.parse(t.history.at(-1)?.at ?? t.createdAt) || Date.now(),
+  }))
+  const key = JSON.stringify(items)
+  if (key === lastBg) return
+  try {
+    await api('/v1/bg/tasks', { method: 'PUT', body: { tasks: items } })
+    lastBg = key
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'bg_off') useStore.getState().setSettings({ bg: false })
+  }
+}
+
+// ——— Вход через Apple и Google, почта, устройства ———
+
+export interface Device { id: string; name: string; createdAt: number; lastSeen: number; current: boolean }
+
+export const devices = () => api<{ devices: Device[] }>('/v1/devices').then((r) => r.devices)
+export const dropDevices = (id?: string) => api<{ removed: number }>(id ? `/v1/devices/${id}` : '/v1/devices', { method: 'DELETE' })
+export const identities = () => api<{ identities: { provider: string; email: string | null }[] }>('/v1/identities').then((r) => r.identities)
+
+/** Вход через Apple/Google. need_nick — аккаунта ещё нет: приложение спросит ник и повторит с ним. */
+export async function oauthLogin(provider: 'google' | 'apple', idToken: string, nick?: string, name?: string): Promise<'ok' | 'need_nick'> {
+  try {
+    const r = await api<Account>('/v1/login/oauth', { body: { provider, idToken, device: deviceName(), ...(nick !== undefined ? { nick, name } : {}) }, auth: false })
+    setAccount(r)
+    await acceptPendingInvite()
+    void syncNow()
+    return 'ok'
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'need_nick') return 'need_nick'
+    throw e
+  }
+}
+
+/** Привязать Apple/Google к уже существующему нику: так аккаунт можно вернуть на новом телефоне. */
+export const linkIdentity = (provider: 'google' | 'apple', idToken: string) => api<{ linked: string; email: string | null }>('/v1/identities', { body: { provider, idToken } })
+
+export const emailEnabled = () => api<{ enabled: boolean }>('/v1/login/email', { auth: false }).then((r) => r.enabled).catch(() => false)
+export const emailCode = (email: string) => api('/v1/login/email', { body: { email }, auth: false })
+export async function emailVerify(email: string, code: string): Promise<{ ok: true } | { pass: string }> {
+  try {
+    const r = await api<Account>('/v1/login/email/verify', { body: { email, code, device: deviceName() }, auth: false })
+    setAccount(r)
+    void syncNow()
+    return { ok: true }
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'need_nick') return { pass: (e as ApiError & { pass?: string }).pass ?? '' }
+    throw e
+  }
+}
+
+// ——— Файлы и гости общего шага ———
+
+/** Загрузить файл в общий шаг (до 1,5 МБ, фото перед этим сжимаются). */
+export async function uploadFile(taskId: string, blob: Blob, name: string): Promise<string> {
+  const acc = useServer.getState().account
+  const res = await fetch(`${API}/v1/files?shared=${encodeURIComponent(taskId)}`, { method: 'POST', headers: { authorization: `Bearer ${acc?.token}`, 'content-type': blob.type || 'application/octet-stream', 'x-name': encodeURIComponent(name) }, body: blob })
+  const d = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ApiError(res.status, d.error ?? 'error', d.message ?? 'Файл не загрузился')
+  return d.id as string
+}
+
+const fileCache = new Map<string, string>()
+/** Файл с сервера как адрес для <img>/<a>: скачивается один раз за сеанс. */
+export async function fileUrl(id: string): Promise<string | null> {
+  if (fileCache.has(id)) return fileCache.get(id)!
+  const acc = useServer.getState().account
+  if (!acc) return null
+  const res = await fetch(`${API}/v1/files/${id}`, { headers: { authorization: `Bearer ${acc.token}` } }).catch(() => null)
+  if (!res?.ok) return null
+  const url = URL.createObjectURL(await res.blob())
+  fileCache.set(id, url)
+  return url
+}
+
+/** Личная ссылка на шаг для участника без приложения: только его пункты, без регистрации. */
+export async function guestLink(taskId: string, personId: string): Promise<string | null> {
+  const st = useStore.getState()
+  const t = st.tasks.find((x) => x.id === taskId)
+  const p = st.people.find((x) => x.id === personId)
+  if (!t?.share || !p) return null
+  const need = (t.need ?? []).filter((n) => n.who === personId).map((n) => ({ id: n.id, what: n.what, status: n.status }))
+  const r = await api<{ token?: string; updated?: boolean }>(`/v1/shared/${taskId}/guests`, { body: { personId, name: p.callName || p.name, need, renew: !t.guests?.[personId] } })
+  if (r.token) {
+    const url = `${appUrl()}#/s/${r.token}`
+    st.updateTask(taskId, { guests: { ...t.guests, [personId]: url } })
+    return url
+  }
+  return t.guests?.[personId] ?? null
 }

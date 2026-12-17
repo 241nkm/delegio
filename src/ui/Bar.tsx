@@ -133,6 +133,14 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
   const [spoke, setSpoke] = useState(false)
   const groups = useStore((s) => s.groups)
   const input = useRef<HTMLTextAreaElement>(null)
+  // Длинная диктовка: строка растёт до ~9 строк, дальше прокручивается и держит в виду последние слова
+  useEffect(() => {
+    const el = input.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 9 * 22 + 16) + 'px'
+    if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight
+  })
   const rec = useRef<Recognition | null>(null)
   const timer = useRef<number | undefined>(undefined)
   // Запись идёт, пока человек сам её не закончит: паузы на подумать её не обрывают.
@@ -521,6 +529,7 @@ export function Bar({ voice, held = false, onClose }: { voice: boolean; held?: b
             aria-label={listening ? 'Закончить запись' : text.trim() ? 'Надиктовать заново: нажмите или держите' : 'Сказать голосом: нажмите или держите'}><Mic size={22} strokeWidth={1.9} /></button>
         </div>
         <div className="under">
+          {listening && text.trim().split(/\s+/).length > 12 && <span className="tiny muted">{text.trim().split(/\s+/).length} слов · слушаю дальше</span>}
           {grp && !listening ? (
             <span className="heard"><b>Всей группе «{grp.group.name}»</b> · {grpCount} {plural(grpCount, ['человек', 'человека', 'человек'])} · {grpWhen}</span>
           ) : dump ? (

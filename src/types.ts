@@ -103,6 +103,62 @@ export interface Task {
   cancelled?: string
   /** Записано без ИИ или без сети: разложить по проектам, когда появится ИИ. */
   unsorted?: boolean
+  /** Совместный шаг: два и больше человек (я, люди). Один исполнитель — как раньше assigneeId. Ассистент в команде всегда, если не noAssistant. */
+  team?: Seat[]
+  /** «Что собрать»: человек × документ/пункт. Закрывается, когда вложение узнано в чате. */
+  need?: NeedItem[]
+  /** Вид поручения из роли человека: поручение (сверху вниз), просьба (между равными), «нужно ваше решение». */
+  kind?: TaskKind
+  /** Автор просил без переноса: у исполнителя «Попросить пересмотреть» только с причиной. */
+  firm?: boolean
+  /** Исполнитель просит пересмотреть поручение: причина, предложение и ответ автора. */
+  review?: Review
+  /** Когда исполнитель переносил дело: 2 за неделю — тихая строка автору, 3 — совет поговорить. */
+  postpones?: string[]
+  /** Владелец убрал ассистента из шага («Без ассистента» в «Ещё»). */
+  noAssistant?: boolean
+  /** false — когда всё собрано, спросить, а не закрывать шаг самому. */
+  autoClose?: boolean
+  /** Личные ссылки участников без приложения: personId → ссылка на страницу шага. */
+  guests?: Record<string, string>
+  /** Помощь, которую ассистент подготовил на сервере, пока приложение было закрыто (ИИ в фоне). */
+  bgTip?: string
+}
+
+/** Место в команде шага. */
+export interface Seat {
+  /** 'me' — владелец, иначе Person.id. */
+  who: string
+  /** Чья часть, словами: «паспорт и ИНН». */
+  part?: string
+}
+
+/** Пункт «Что собрать». */
+export interface NeedItem {
+  id: string
+  what: string
+  /** 'me' или Person.id. */
+  who: string
+  status: 'wait' | 'got' | 'bad'
+  /** Вложение, которым пункт закрыт. */
+  mediaId?: string
+  note?: string
+}
+
+export type TaskKind = 'order' | 'request' | 'decision'
+
+/** Кем человек приходится владельцу: из роли, записанной при добавлении. */
+export type Rel = 'child' | 'parent' | 'spouse' | 'sibling' | 'relative' | 'employee' | 'deputy' | 'boss'
+  | 'colleague' | 'client' | 'contractor' | 'friend' | 'other'
+
+export interface Review {
+  reason: string
+  /** 'me' — просил я (у меня это поручение), иначе Person.id исполнителя. */
+  by: string
+  at: string
+  offer?: { type: 'part' | 'due' | 'person' | 'drop_mine' | 'other'; text: string; due?: string; personId?: string }
+  answer?: 'revised' | 'kept'
+  answerText?: string
 }
 
 /** Отчёт ассистента о работе по делу: что сделал, почему так, какие были другие варианты. */
@@ -130,10 +186,15 @@ export interface WorkDecision {
 export interface TaskShare {
   /** owner — я поручил; assignee — поручили мне. */
   role: 'owner' | 'assignee'
-  status: 'todo' | 'doing' | 'review' | 'done' | 'stuck' | 'cancelled'
+  status: 'todo' | 'doing' | 'review' | 'done' | 'stuck' | 'reconsider' | 'declined' | 'cancelled'
   /** Ник другой стороны. */
   nick: string
   note?: string
+  /** Вид дела, как его решил сервер (поручение может прийти просьбой, если человек запретил поручения). */
+  kind?: TaskKind
+  firm?: boolean
+  /** Общий шаг: ники остальных участников и их отметки. */
+  members?: { nick: string; status: string; note?: string }[]
   /** Отметка, которая не ушла без сети: отправится при следующей синхронизации. */
   pending?: Record<string, unknown>
 }
@@ -194,6 +255,14 @@ export interface Person {
   photo?: string
   /** Логин человека в приложении: по нему отправим приглашение, когда заработает связь приложений. */
   login?: string
+  /** Связь, заданная вручную («Настроить вручную»). Пусто — выводится из role. */
+  rel?: Rel
+  /** Права связи вручную: может ли человек давать мне поручения, переносить без согласования. */
+  rights?: { canOrder?: boolean; freeReschedule?: boolean }
+  /** Как человек записал меня у себя (с сервера): «Вы у Ахмета: сотрудник». */
+  theirRel?: Rel
+  /** Человек разрешил мне давать ему поручения (с сервера). false — мои поручения приходят ему просьбами. */
+  allowsOrders?: boolean
 }
 
 export interface Message {
@@ -224,8 +293,18 @@ export interface Message {
   media?: MediaRef[]
   /** Для сообщений человека: когда владелец прочитал. Нет поля — не прочитано. */
   seen?: string
-  /** system — строка ассистента в чате дела, исполнителю не уходит. */
-  kind?: 'system'
+  /** system — строка ассистента в чате дела, исполнителю не уходит; note — закреплённая заметка; fact — «Запомнил»; review — карточка пересмотра. */
+  kind?: 'system' | 'note' | 'fact' | 'review'
+  /** Кто написал: 'me', 'assistant' или Person.id. Старые сообщения — по from/personId. */
+  authorId?: string
+  /** 'team' — общий чат шага (все участники). */
+  to?: 'team'
+  /** Заметка только для меня. */
+  private?: boolean
+  /** Свёрнутые тихие действия ассистента: «Ассистент подготовил 2 варианта». */
+  fold?: string[]
+  /** Файлы на сервере (общий шаг): id для /v1/files. */
+  files?: string[]
 }
 
 export interface Txn {
@@ -273,6 +352,10 @@ export interface Goal {
   /** Как называть проект в сообщениях исполнителям. Нет поля — по сфере: работа — как есть, остальное — не показывать. */
   shareTitle?: 'own' | 'hide' | 'alias'
   alias?: string
+  /** Участники проекта с ролью («учредитель»): следующие шаги про них ставятся на них же. */
+  members?: { personId: string; role?: string }[]
+  /** Договорённости из чатов шагов: «доли 50/25/25». Видят все следующие шаги. */
+  facts?: { key: string; value: string; fromMsgId?: string; taskId?: string; at: string }[]
 }
 
 /** Что ассистент знает о владельце. Только на этом устройстве. */
@@ -374,6 +457,12 @@ export interface Settings {
   places?: Partial<Record<PlaceKey, Spot>>
   /** Обучение: сколько раз отложены решения каждого вида и какие не поднимать наверх. */
   attn?: { skips: Record<string, number>; muted: string[] }
+  /** Когда последний раз был пуш о заторе: не чаще раза в сутки. */
+  stallPushAt?: string
+  /** false — не отправлять фото документов ИИ для проверки. */
+  docVision?: boolean
+  /** «ИИ в фоне»: ключи на сервере, ассистент работает при закрытом приложении. */
+  bg?: boolean
 }
 
 /** Своя группа людей: «Дом», «Офис», «Друзья». Человек может быть в нескольких. */

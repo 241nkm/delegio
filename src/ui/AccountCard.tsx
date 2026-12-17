@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { acceptInvite, declineInvite, disablePush, enablePush, ensurePerson, inviteByNick, inviteLinkUrl, loginCode, loginWithCode, logout, pendingInvite, pushSupported, register, syncNow, testPush, useServer } from '../core/server'
 import { useStore } from '../store'
+import { GoogleLogin } from './Security'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Не получилось')
 
@@ -22,6 +23,7 @@ export function AccountCard() {
   const [link, setLink] = useState<string | null>(null)
   const [other, setOther] = useState('')
   const invitedBy = pendingInvite()
+  const [retry, setRetry] = useState<((nick: string, name?: string) => Promise<unknown>) | null>(null)
 
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null)
@@ -38,13 +40,19 @@ export function AccountCard() {
         ) : (
           <p className="small">Придумайте ник. По нику родные и сотрудники найдут вас, а поручения будут приходить прямо в их приложение, без пересылки в мессенджер.</p>
         )}
-        <div className="seg" role="group" aria-label="Аккаунт">
+        {retry ? <div className="note">Google подтверждён. Осталось придумать ник — по нему вас найдут родные и коллеги.</div> : (
+          <>
+            <GoogleLogin onNeedNick={(f) => { setRetry(() => f); setMode('new') }} />
+            <span className="tiny muted">Через Google аккаунт легко вернуть на новом телефоне. Номер телефона не нужен. Или по нику:</span>
+          </>
+        )}
+        {!retry && <div className="seg" role="group" aria-label="Аккаунт">
           <button className={mode === 'new' ? 'on' : ''} onClick={() => setMode('new')}>Новый ник</button>
           <button className={mode === 'login' ? 'on' : ''} onClick={() => setMode('login')}>Уже есть ник</button>
-        </div>
+        </div>}
         <form className="stack" style={{ gap: 10 }} onSubmit={(e) => {
           e.preventDefault()
-          void run(() => (mode === 'new' ? register(nick, userName) : loginWithCode(nick, code)))
+          void run(() => (retry ? retry(nick, userName) : mode === 'new' ? register(nick, userName) : loginWithCode(nick, code)))
         }}>
           <div className="field">
             <label htmlFor="acc-nick">Ник</label>

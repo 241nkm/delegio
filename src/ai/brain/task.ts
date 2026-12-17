@@ -14,6 +14,8 @@ export interface TaskBrainInput {
   assignee?: string
   /** Срок словами: «сегодня 18:00». */
   due?: string
+  /** Проект, соседние шаги, договорённости, чат (ai/brain/context.ts). */
+  context?: string
 }
 
 /** Что вернула модель, уже проверенное и приведённое к нашим типам. */
@@ -76,6 +78,8 @@ export function taskPrompt(t: TaskBrainInput): { system: string; user: string } 
   if (t.notes?.trim()) lines.push(`Заметка: ${t.notes.trim().slice(0, 300)}`)
   if (t.assignee) lines.push(`Исполнитель: ${t.assignee}`)
   if (t.due) lines.push(`Срок: ${t.due}`)
+  // Контекст идёт после постоянной части промпта: начало запроса одинаковое, кэш модели работает
+  if (t.context) lines.push(`\nКонтекст (учитывай, это часть большого дела):\n${t.context}`)
   return {
     system: `${TASK_SYSTEM}\n\nПример.\n${EXAMPLE_USER}\nОтвет: ${EXAMPLE_JSON}`,
     user: lines.join('\n'),
